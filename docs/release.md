@@ -41,6 +41,21 @@ Python: `python scripts/checksums.py verify SHA256SUMS.txt` en la carpeta de las
 Los builds de PyInstaller no son reproducibles bit a bit: la suma certifica el archivo publicado,
 no un build hecho en otro equipo.
 
+## ZIP descargado de internet
+
+Al extraer con el Explorador un ZIP descargado, Windows marca cada archivo como «descargado de
+internet» (*Mark of the Web*) y .NET Framework se niega a cargar las DLL de la ventana
+(*Failed to resolve Python.Runtime.Loader.Initialize*). Desde la 1.2.1 el programa lo evita solo:
+
+- `AnonimizeMedical.exe.config` junto al ejecutable permite cargar las DLL propias
+  (`loadFromRemoteSources`), y
+- al iniciar se quita la marca a las DLL de la carpeta del programa (como `Unblock-File`).
+
+Si aun así no abre, muestra un mensaje con la solución manual:
+`Get-ChildItem -Recurse | Unblock-File` en la carpeta, o *Propiedades → Desbloquear* en el ZIP antes
+de extraerlo. El CI de Windows reproduce el caso marcando todos los archivos y exige que la
+ventana cargue (paso «ZIP descargado de internet», con control negativo sin las defensas).
+
 ## Firma
 
 El ejecutable todavía no se firma. Ver [signing.md](signing.md) para activarla.

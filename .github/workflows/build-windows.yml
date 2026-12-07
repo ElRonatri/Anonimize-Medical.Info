@@ -69,6 +69,50 @@ jobs:
           $v = (Get-Item "dist\AnonimizeMedical\AnonimizeMedical.exe").VersionInfo.ProductVersion
           Write-Host "Versión del ejecutable: $v"
           if (-not $v) { throw "El ejecutable no tiene información de versión" }
+      - name: ZIP descargado de internet (marca Mark of the Web)
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          # Reproduce lo que ocurre al extraer con el Explorador un ZIP descargado: cada archivo
+          # lleva el flujo Zone.Identifier (ZoneId=3) y .NET Framework se niega a cargar esas DLL
+          # ("Failed to resolve Python.Runtime.Loader.Initialize"). El .exe principal no se marca:
+          # Windows mostraría su advertencia de seguridad y el CI quedaría esperando un clic.
+          function Set-Motw($dir) {
+            Get-ChildItem -Recurse -File $dir | Where-Object { $_.Name -ne "AnonimizeMedical.exe" } |
+              ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" }
+          }
+          function Invoke-SelfTest($dir, $report) {
+            $p = Start-Process "$dir\AnonimizeMedical.exe" -PassThru -ArgumentList @("--self-test", "--self-test-report", "`"$report`"")
+            $null = $p.Handle
+            if (-not $p.WaitForExit(300000)) { & taskkill /PID $p.Id /T /F | Out-Null; throw "La autoprueba no terminó" }
+            return (Get-Content $report | ConvertFrom-Json)
+          }
+          $base = Join-Path $env:RUNNER_TEMP "motw"
+          New-Item -ItemType Directory -Force $base | Out-Null
+
+          # 1) Control negativo: sin defensas (sin .exe.config ni desbloqueo), el error del usuario.
+          $neg = Join-Path $base "sin-defensas"
+          Copy-Item dist\AnonimizeMedical $neg -Recurse
+          Remove-Item "$neg\AnonimizeMedical.exe.config"
+          Set-Motw $neg
+          $marked = @(Get-ChildItem -Recurse -File "$neg\_internal" -Filter *.dll | Where-Object { Get-Item -LiteralPath $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue }).Count
+          Write-Host "DLL marcadas como descargadas de internet: $marked"
+          $env:ANONIMIZE_NO_UNBLOCK = "1"
+          $negData = Invoke-SelfTest $neg (Join-Path $base "sin-defensas.json")
+          Remove-Item Env:ANONIMIZE_NO_UNBLOCK
+          $reproduced = -not $negData.checks.webview_runtime
+          Write-Host "Control negativo (sin defensas): motor de la ventana carga = $($negData.checks.webview_runtime) · error reproducido = $reproduced"
+
+          # 2) Con las defensas (.exe.config + desbloqueo al iniciar): debe cargar.
+          $pos = Join-Path $base "con-defensas"
+          Copy-Item dist\AnonimizeMedical $pos -Recurse
+          Set-Motw $pos
+          $posData = Invoke-SelfTest $pos (Join-Path $base "con-defensas.json")
+          $left = @(Get-ChildItem -Recurse -File "$pos\_internal" -Filter *.dll | Where-Object { Get-Item -LiteralPath $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue }).Count
+          Write-Host "Con defensas: motor de la ventana carga = $($posData.checks.webview_runtime) · autoprueba ok = $($posData.ok) · DLL aún marcadas = $left"
+          if (-not $posData.checks.webview_runtime) { throw "Con la marca de internet, el motor de la ventana no carga" }
+          if (-not $posData.ok) { throw "La autoprueba falló con los archivos marcados" }
+          "### ZIP descargado (${{ inputs.variant }})`nSin defensas: error reproducido = $reproduced · con defensas: carga = $($posData.checks.webview_runtime)" >> $env:GITHUB_STEP_SUMMARY
       - name: Privacidad en disco (ventana real, dato centinela)
         shell: pwsh
         timeout-minutes: 25
