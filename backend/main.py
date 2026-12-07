@@ -164,6 +164,21 @@ def _ocr_works(engine: str) -> bool:
     return any(p.ocr for p in doc.pages) and "prueba" in text and "hemoglobina" in text
 
 
+def _webview_runtime_loads() -> bool:
+    """Carga el motor de la ventana (pythonnet + WebView2 vía WinForms) sin abrir ninguna ventana.
+
+    Falla, por ejemplo, si Windows bloqueó las DLL de un ZIP descargado de internet.
+    """
+    try:
+        import webview.platforms.winforms  # noqa: F401  (carga Python.Runtime.dll y WebView2)
+    except Exception as exc:
+        from anonymizer.privacy import log_exception
+
+        log_exception(logging.getLogger(__name__), "El motor de la ventana no carga", exc)
+        return False
+    return True
+
+
 def _redacted_pdf_works() -> bool:
     """PDF censurado: el nombre se tapa y la salida no conserva texto (sin red ni archivos)."""
     import pypdfium2 as pdfium
@@ -216,6 +231,8 @@ def self_test(expect_ocr: str | None = None, expect_ner: bool = False) -> dict[s
     checks["network_blocked"] = _network_is_blocked()
     checks["parallel_batch"] = _parallel_batch_works()
     checks["redacted_pdf"] = _redacted_pdf_works()
+    if sys.platform == "win32":
+        checks["webview_runtime"] = _webview_runtime_loads()
     if expect_ocr:
         checks[f"ocr_{expect_ocr}"] = _ocr_works(expect_ocr)
     if expect_ner:
@@ -297,6 +314,11 @@ def main(argv: list[str] | None = None) -> int:
     # Sin descargas ni conexiones externas: sólo se permite la red local (interfaz en 127.0.0.1).
     block_network()
     limit_crash_dumps()  # informes de error de Windows sin el heap (texto de los documentos)
+    if is_frozen() and sys.platform == "win32":
+        import winstart
+
+        # ZIP descargado de internet: .NET no cargaría las DLL marcadas (ver winstart.py).
+        winstart.unblock_own_files(Path(sys.executable).parent)
     if "--dev" in (argv if argv is not None else sys.argv[1:]) and not config.dev:
         logging.getLogger(__name__).warning("--dev se ignora en el ejecutable distribuido")
 
@@ -319,7 +341,18 @@ def main(argv: list[str] | None = None) -> int:
                                  crash=config.probe_crash, hold=config.probe_hold,
                                  deadline=config.probe_deadline)
 
-    run_window(config)
+    try:
+        run_window(config)
+    except Exception as exc:
+        from anonymizer.privacy import log_exception
+
+        log_exception(logging.getLogger(__name__), "No se pudo abrir la ventana", exc)
+        if is_frozen():
+            import winstart
+
+            winstart.show_startup_error(exc)
+            return 1
+        raise
     return 0
 
 

@@ -185,7 +185,7 @@ comprimirla y copiarla a otro equipo).
 
 Cada release (tags `vX.Y.Z`) publica las cuatro variantes como ZIP con `SHA256SUMS.txt`. Para
 verificar una descarga: `Get-FileHash <archivo> -Algorithm SHA256` en PowerShell y compararlo con
-`SHA256SUMS.txt`. Proceso completo en [docs/release.md](docs/release.md). El ejecutable aún no
+`SHA256SUMS.txt`. Desde la 1.2.1 el programa se desbloquea solo si el ZIP se descargó de internet; con versiones anteriores, si al abrirlo aparece *Failed to resolve Python.Runtime.Loader.Initialize*, ejecuta `Get-ChildItem -Recurse | Unblock-File` en la carpeta (o, antes de extraer: clic derecho en el ZIP → Propiedades → Desbloquear). Proceso completo en [docs/release.md](docs/release.md). El ejecutable aún no
 está firmado con Authenticode; cómo activarlo: [docs/signing.md](docs/signing.md).
 
 ### OCR con Tesseract en Windows

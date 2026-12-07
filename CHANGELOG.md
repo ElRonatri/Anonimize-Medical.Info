@@ -7,6 +7,21 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-07
+
+Corrige que **la ventana no abría en Windows si el ZIP se descargó de internet** (error *Failed to
+resolve Python.Runtime.Loader.Initialize*). Si ya extrajiste una versión anterior y te pasó, basta
+con descargar esta; o, en la carpeta extraída, ejecutar en PowerShell
+`Get-ChildItem -Recurse | Unblock-File`.
+
+### Corregido
+- **La ventana no abría si el ZIP se descargó de internet** (*Failed to resolve
+  Python.Runtime.Loader.Initialize*): Windows marca los archivos extraídos y .NET Framework no
+  cargaba las DLL de la ventana. Ahora el ejecutable trae `AnonimizeMedical.exe.config`
+  (`loadFromRemoteSources`) y quita la marca a sus propias DLL al iniciar; si aun así falla,
+  muestra un mensaje en español con la solución. La autoprueba verifica que el motor de la ventana
+  carga, y el CI de Windows reproduce la descarga marcando todos los archivos.
+
 ## [1.2.0] - 2026-11-22
 
 **PDF censurado** (el mismo PDF, página por página, con los datos tapados de forma irreversible) y

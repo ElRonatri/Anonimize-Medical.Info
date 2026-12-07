@@ -130,3 +130,16 @@ exe = EXE(
 )
 
 coll = COLLECT(exe, a.binaries, a.datas, name="AnonimizeMedical", upx=False)
+
+# .NET Framework (WebView2 vía pythonnet) se niega a cargar DLL con la marca "descargado de
+# internet" que deja extraer un ZIP con el Explorador. Con loadFromRemoteSources carga igual las
+# DLL propias del programa (ver backend/winstart.py; además se desbloquean al iniciar).
+(Path(DISTPATH) / "AnonimizeMedical" / "AnonimizeMedical.exe.config").write_text(
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    "<configuration>\n"
+    "  <runtime>\n"
+    '    <loadFromRemoteSources enabled="true"/>\n'
+    "  </runtime>\n"
+    "</configuration>\n",
+    encoding="utf-8",
+)
