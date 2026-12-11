@@ -56,6 +56,8 @@ export const backend = {
   removeItems: (ids) => call('remove_items', ids),
   processText: (text, options) => call('process_text', text, options),
   reprocess: (options, ids = null) => call('reprocess', options, ids),
+  // Vista "todo junto": los documentos indicados anonimizados como uno solo.
+  combineItems: (ids, options) => call('combine_items', ids, options),
   exportFile: (document, fmt, options) => call('export_file', document, fmt, options),
   exportBatch: (documents, fmt, options, genericNames) =>
     call('export_batch', documents, fmt, options, genericNames),

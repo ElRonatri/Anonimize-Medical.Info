@@ -24,8 +24,9 @@ from typing import Any
 from anonymizer import ExtractionError, __version__, anonymize_document, identifiers, load_text, ner, ocr, parallel
 from anonymizer.document import Document
 from anonymizer.exporters import FORMATS, export_bytes
+from anonymizer.pipeline import anonymize_combined
 from anonymizer.privacy import log_exception
-from anonymizer.redact_pdf import ALLOWED_DPI, DEFAULT_DPI, redact_pdf
+from anonymizer.redact_pdf import ALLOWED_DPI, DEFAULT_DPI, redact_pdf, redact_pdfs_combined
 from appdata import PrefStore
 
 # Respuestas y argumentos JSON intercambiados con la interfaz (PyWebView).
@@ -38,6 +39,10 @@ MAX_FILE_BYTES = 80 * 1024 * 1024  # 80 MB por archivo
 # Formatos de exportación: los de texto (exporters.FORMATS) y el PDF censurado (página por página).
 PDF_FORMAT = "pdf"
 EXPORT_FORMATS: dict[str, tuple[str, str]] = {**FORMATS, PDF_FORMAT: ("PDF censurado", ".pdf")}
+# Vista "todo junto": id del resultado combinado y nombre genérico de su archivo (nunca el de un
+# documento: suele incluir el nombre del paciente).
+COMBINED_ID = "combined"
+COMBINED_NAME = "documentos_agrupados"
 # Arrancar procesos cuesta ~0,2-0,4 s; con PDFs de texto livianos (KB) el lote entero tarda menos.
 # Se usa paralelo con OCR forzado, con lotes grandes (los escaneos pesan cientos de KB por página)
 # o si los procesos ya están activos. Medición en docs/benchmarks.md.
@@ -545,6 +550,32 @@ class Api:
             return _error("no_document")
         return {"ok": True, "results": results}
 
+    # ------------------------------------------------------------------ todo junto
+    def _combined_docs(self, item_ids: list[str] | None) -> tuple[list[str], list[Document]]:
+        """Documentos ya procesados, en el orden pedido (los demás se omiten)."""
+        with self._lock:
+            pairs = [(i, self._items[i].doc) for i in dict.fromkeys(item_ids or [])
+                     if i in self._items and self._items[i].status == "done"]
+        found = [(i, doc) for i, doc in pairs if doc is not None]
+        return [i for i, _ in found], [doc for _, doc in found]
+
+    def combine_items(self, item_ids: list[str], options: JSONDict | None = None) -> JSONDict:
+        """Anonimiza varios documentos ya procesados como uno solo (vista "todo junto").
+
+        Un único `Redactor` para todos: la misma persona lleva el mismo marcador en todos los
+        documentos. No se guarda nada: el resultado vive en la interfaz mientras la opción esté activa.
+        """
+        ids, docs = self._combined_docs(item_ids)
+        if not docs:
+            return _error("no_document")
+        try:
+            result, _ = anonymize_combined(docs, options or {})
+        except Exception as exc:  # pragma: no cover
+            log_exception(log, "Error agrupando documentos", exc)
+            return _error("process_error", str(exc))
+        result.update(ok=True, id=COMBINED_ID, ids=ids, file_name=COMBINED_NAME)
+        return {"ok": True, "result": result}
+
     # ------------------------------------------------------------------ exportación
     def _content(self, document: JSONDict, fmt: str, options: JSONDict | None) -> tuple[str, JSONDict]:
         """Texto y metadatos a exportar.
@@ -558,6 +589,12 @@ class Api:
         if document.get("edited"):
             return text, meta
         want = {"txt": "text", "docx": "markdown"}.get(fmt)
+        if document.get("ids") is not None:  # vista "todo junto"
+            _, docs = self._combined_docs(document["ids"])
+            if want and docs and meta.get("format") != want:
+                result, _ = anonymize_combined(docs, {**(options or {}), "output_format": want})
+                return result["text"], {**meta, **result}
+            return text, meta
         with self._lock:
             item = self._items.get(document.get("id") or "")
         if want and item is not None and item.doc is not None and meta.get("format") != want:
@@ -571,12 +608,15 @@ class Api:
             return _error("unsupported_format", fmt)
         if self._window is None:
             return _error("no_window")
-        if fmt == PDF_FORMAT and self._pdf_source(document) is None:
+        combined = document.get("ids") is not None
+        if fmt == PDF_FORMAT and not (self._combined_pdf_sources(document) if combined
+                                      else self._pdf_source(document)):
             return _error("not_pdf")
         label, ext = EXPORT_FORMATS[fmt]
+        name = COMBINED_NAME if combined else document.get("name")
         result = self._window.create_file_dialog(
             _dialog_type("SAVE"),
-            save_filename=f"{safe_stem(document.get('name'))}_anonimizado{ext}",
+            save_filename=f"{safe_stem(name)}_anonimizado{ext}",
             file_types=(f"{label} (*{ext})",),
         )
         if not result:
@@ -584,9 +624,19 @@ class Api:
         target = Path(result[0] if isinstance(result, (list, tuple)) else str(result))
         if target.suffix.lower() != ext:
             target = target.with_name(target.name + ext)
+        return self.export_document(target, document, fmt, options)
+
+    def export_document(self, target: Path, document: JSONDict, fmt: str,
+                        options: JSONDict | None = None) -> JSONDict:
+        """Escribe un resultado (o el resultado "todo junto", si trae `ids`) en `target`."""
+        combined = document.get("ids") is not None
         if fmt == PDF_FORMAT:
+            if combined:
+                return self._write_combined_pdf(target, document, options)
             return self._write_redacted_pdf(target, document, options)
         text, meta = self._content(document, fmt, options)
+        if combined:
+            meta["name"] = COMBINED_NAME  # sin nombres de archivo (suelen llevar el del paciente)
         meta.setdefault("name", document.get("name"))
         return self._write(target, fmt, text, meta)
 
@@ -654,19 +704,53 @@ class Api:
             return None
         return (item, data) if data[:5] == b"%PDF-" else None
 
+    def _combined_pdf_sources(self, document: JSONDict) -> list[tuple[bytes, Document]]:
+        """Los PDFs originales de la vista "todo junto", en su orden (sin el texto pegado ni .txt)."""
+        sources = []
+        for item_id in document.get("ids") or []:
+            source = self._pdf_source({"id": item_id})
+            if source is not None and source[0].doc is not None:
+                sources.append((source[1], source[0].doc))
+        return sources
+
+    @staticmethod
+    def _pdf_settings(options: JSONDict | None) -> tuple[JSONDict, int, bool]:
+        opts = dict(options or {})
+        try:
+            dpi = int(opts.get("pdf_dpi", DEFAULT_DPI))
+        except (TypeError, ValueError):
+            dpi = DEFAULT_DPI
+        return opts, dpi, bool(opts.get("pdf_labels", True))
+
+    def _write_combined_pdf(self, target: Path, document: JSONDict, options: JSONDict | None) -> JSONDict:
+        """Un único PDF censurado con las páginas de todos los PDFs agrupados, en orden."""
+        sources = self._combined_pdf_sources(document)
+        ids, docs = self._combined_docs(document.get("ids"))
+        if not sources:
+            return _error("not_pdf")
+        opts, dpi, labels = self._pdf_settings(options)
+        try:
+            pdf, report = redact_pdfs_combined(sources, docs, opts, dpi=dpi, labels=labels)
+        except Exception as exc:
+            log_exception(log, "Error generando el PDF censurado agrupado", exc)
+            return _error("process_error", str(exc))
+        report["edited_ignored"] = bool(document.get("edited"))
+        report["skipped"] = len(ids) - len(sources)  # texto pegado o .txt: no hay páginas que recrear
+        try:
+            target.write_bytes(pdf)
+        except OSError as exc:
+            return _error("write_error", str(exc))
+        return {"ok": True, "path": str(target), "report": report}
+
     def _write_redacted_pdf(self, target: Path, document: JSONDict, options: JSONDict | None) -> JSONDict:
         source = self._pdf_source(document)
         if source is None:
             return _error("not_pdf")
         item, data = source
         assert item.doc is not None
-        opts = dict(options or {})
+        opts, dpi, labels = self._pdf_settings(options)
         try:
-            dpi = int(opts.get("pdf_dpi", DEFAULT_DPI))
-        except (TypeError, ValueError):
-            dpi = DEFAULT_DPI
-        try:
-            pdf, report = redact_pdf(data, item.doc, opts, dpi=dpi, labels=bool(opts.get("pdf_labels", True)))
+            pdf, report = redact_pdf(data, item.doc, opts, dpi=dpi, labels=labels)
         except Exception as exc:
             log_exception(log, "Error generando el PDF censurado", exc)
             return _error("process_error", str(exc))

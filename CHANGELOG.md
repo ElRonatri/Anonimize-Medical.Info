@@ -7,6 +7,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Agregado
+- **Ver todo junto**: opción (desactivada por defecto y que no se guarda) que agrupa todos los
+  documentos ya procesados (PDF de texto, escaneados con OCR, .txt y texto pegado) en una sola vista,
+  en el orden de la lista y bajo encabezados genéricos («Documento 2 de 3», nunca el nombre del
+  archivo). Mientras está activa, **Copiar** copia todo, **Exportar** guarda un único archivo
+  (.md, .txt, .docx o .json, con nombre `documentos_agrupados_anonimizado`) y el **PDF censurado**
+  une las páginas de todos los PDF en un solo archivo; el texto pegado y los .txt se omiten del
+  PDF con aviso. Elegir un archivo de la lista vuelve a la vista individual.
+- En la vista agrupada la detección usa el texto de todos los documentos: la misma persona lleva el
+  mismo marcador en todos, y un nombre que sólo aparece con su etiqueta en uno (p. ej. «Paciente:»
+  en la epicrisis) también se oculta en los demás, incluido el PDF censurado.
+
 ## [1.2.1] - 2026-12-07
 
 Corrige que **la ventana no abría en Windows si el ZIP se descargó de internet** (error *Failed to

@@ -19,6 +19,7 @@ epicrisis, informes, etc.), **anonimiza los datos del paciente** y devuelve el r
 | Salida | Markdown (títulos, listas, tablas de laboratorio) o texto plano; copiar o **exportar a `.md`, `.txt`, Word `.docx` o `.json`**, un documento o todos a una carpeta (con nombres genéricos opcionales). **PDF censurado:** el mismo PDF, página por página, con los datos tapados de forma irreversible ([docs/pdf-censurado.md](docs/pdf-censurado.md)) |
 | Datos detectados | nombre del paciente, familiares y contactos, RUT/RUN, DNI, NIE, CURP, cédula, SSN, pasaporte, N° de ficha / historia clínica / MRN, fecha de nacimiento, teléfonos, correos, direcciones y localidades, URLs, IPs |
 | Palabras a censurar | caja para escribir exactamente qué palabras o frases ocultar, además de la detección automática o **sólo esas** (modo «Sólo estas palabras», con aviso); también en el PDF censurado |
+| Ver todo junto | opción para agrupar todos los documentos cargados en una sola vista; copiar, exportar y el PDF censurado incluyen todo en un único archivo, con los mismos marcadores para la misma persona en todos |
 | Opcional | nombres de profesionales (médicos, firmantes), todas las fechas |
 | Excepciones | lista de términos que **nunca** se anonimizan (instituciones, fármacos, palabras ocultadas por error) |
 | Detección con IA (opcional) | variante `--ner`: segunda pasada con spaCy para nombres **sin etiqueta** y, si se desea, organizaciones; con umbral de confianza y filtro clínico ([docs/ner.md](docs/ner.md)) |

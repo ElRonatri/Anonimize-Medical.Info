@@ -66,6 +66,7 @@ export default function ResultPanel({
   onExport,
   onExportAll,
   doneCount,
+  combined = false,
   pdfAvailable = false,
   pdfCount = 0,
 }) {
@@ -119,6 +120,7 @@ export default function ResultPanel({
         onExport={onExport}
         onExportAll={onExportAll}
         doneCount={doneCount}
+        combined={combined}
         pdfAvailable={pdfAvailable}
         pdfCount={pdfCount}
       />
