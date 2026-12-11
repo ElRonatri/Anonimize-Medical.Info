@@ -7,6 +7,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
+Nueva opción **Ver todo junto**: todos los documentos en una vista, para copiar y exportar en un
+solo archivo (también el PDF censurado).
+
 ### Agregado
 - **Ver todo junto**: opción (desactivada por defecto y que no se guarda) que agrupa todos los
   documentos ya procesados (PDF de texto, escaneados con OCR, .txt y texto pegado) en una sola vista,
