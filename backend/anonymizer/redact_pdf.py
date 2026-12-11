@@ -34,7 +34,7 @@ from . import ocr
 from .detector import Redactor, compile_terms, norm
 from .document import Document
 from .extract import LINE_TOLERANCE, WIDE_GAP_FACTOR, unrotated_copy
-from .pipeline import anonymize_with_redactor
+from .pipeline import anonymize_combined, anonymize_with_redactor
 from .privacy import log_exception
 
 if TYPE_CHECKING:
@@ -256,20 +256,63 @@ def redact_pdf(data: bytes, doc: Document, options: dict[str, Any] | None = None
 
     Devuelve (bytes del PDF censurado, informe). El informe nunca incluye valores detectados.
     """
-    import pdfplumber
+    result, redactor = anonymize_with_redactor(doc, options)
+    return _redact_sources([(data, doc)], result, redactor, dpi=dpi, labels=labels, progress=progress)
+
+
+def redact_pdfs_combined(sources: list[tuple[bytes, Document]], docs: list[Document],
+                         options: dict[str, Any] | None = None, *, dpi: int = DEFAULT_DPI,
+                         labels: bool = True, progress: Progress | None = None,
+                         ) -> tuple[bytes, dict[str, Any]]:
+    """Un solo PDF censurado con las páginas de varios PDFs (vista "todo junto").
+
+    `docs` son TODOS los documentos agrupados (también los que no son PDF): las decisiones salen
+    de `anonymize_combined`, igual que el texto combinado, y se aplican a cada PDF de `sources`.
+    """
+    result, redactor = anonymize_combined(docs, options)
+    return _redact_sources(sources, result, redactor, dpi=dpi, labels=labels, progress=progress)
+
+
+def _redact_sources(sources: list[tuple[bytes, Document]], result: dict[str, Any], redactor: Redactor, *,
+                    dpi: int, labels: bool, progress: Progress | None) -> tuple[bytes, dict[str, Any]]:
     import pypdfium2 as pdfium
 
     dpi = dpi if dpi in ALLOWED_DPI else DEFAULT_DPI
-    scale = dpi / 72.0
-    result, redactor = anonymize_with_redactor(doc, options)
     # Todo lo que se ocultó en el texto exportado: valor tal como apareció -> marcador.
     originals = {v: e["placeholder"] for e in result["entities"] for v in e["values"]}
-
     report: dict[str, Any] = {"pages": 0, "redactions": 0, "ocr_pages": 0, "annotations_removed": 0,
                               "dpi": dpi, "unlocated": [], "page_errors": []}
     located: set[str] = set()
-    source = pdfium.PdfDocument(data)
     output = pdfium.PdfDocument.new()
+    try:
+        total = sum(len(doc.pages) for _, doc in sources) or 1
+        for data, doc in sources:
+            offset = report["pages"]
+            step = None if progress is None else (lambda i, _n, offset=offset: progress(offset + i, total))
+            _append_redacted(output, data, doc, redactor, originals, report, located,
+                             scale=dpi / 72.0, labels=labels, progress=step)
+        buffer = io.BytesIO()
+        output.save(buffer)
+    finally:
+        output.close()
+
+    # Sólo cuentan los valores que aparecen en estos PDFs (en la vista "todo junto" puede haber
+    # valores que sólo están en un .txt o texto pegado).
+    present = norm("\n".join(doc.full_text() for _, doc in sources))
+    report["unlocated"] = sorted({label for v, label in originals.items()
+                                  if norm(v) not in located and norm(v) in present})
+    return buffer.getvalue(), report
+
+
+def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor, originals: dict[str, str],
+                     report: dict[str, Any], located: set[str], *, scale: float, labels: bool,
+                     progress: Progress | None) -> None:
+    """Agrega a `output` las páginas de `data` censuradas y actualiza el informe."""
+    import pdfplumber
+    import pypdfium2 as pdfium
+
+    first_page = report["pages"]
+    source = pdfium.PdfDocument(data)
     try:
         # Páginas con /Rotate: la capa de texto se lee y se dibuja sobre una copia sin rotar
         # (orientación natural del texto) y la imagen se rota al final; el OCR usa la página rotada.
@@ -296,8 +339,8 @@ def redact_pdf(data: bytes, doc: Document, options: dict[str, Any] | None = None
                     redactions, found = find_redactions(page_map, redactor, originals)
                     located |= found
                 except Exception as exc:  # la página se reproduce igual; el informe lo advierte
-                    log_exception(log, "Error ubicando datos en la página %s", exc, index + 1)
-                    report["page_errors"].append(index + 1)
+                    log_exception(log, "Error ubicando datos en la página %s", exc, first_page + index + 1)
+                    report["page_errors"].append(first_page + index + 1)
 
                 if use_ocr or not rotation:
                     target, post_rotation = page, 0
@@ -326,15 +369,8 @@ def redact_pdf(data: bytes, doc: Document, options: dict[str, Any] | None = None
                 new_page.close()
         if flat is not source:
             flat.close()
-
-        buffer = io.BytesIO()
-        output.save(buffer)
     finally:
-        output.close()
         source.close()
-
-    report["unlocated"] = sorted({label for v, label in originals.items() if norm(v) not in located})
-    return buffer.getvalue(), report
 
 
 def synthetic_text_pdf(lines: list[str]) -> bytes:

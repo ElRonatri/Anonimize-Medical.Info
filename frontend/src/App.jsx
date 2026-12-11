@@ -76,6 +76,12 @@ export default function App() {
   const [job, setJob] = useState(null) // { id, total, completed, current }
   const [updating, setUpdating] = useState(false)
 
+  // Vista "todo junto": opción de la sesión (no se guarda; siempre empieza desactivada). El
+  // resultado agrupado se calcula en el backend con un único anonimizador para todos.
+  const [combined, setCombined] = useState(false)
+  const [combinedResult, setCombinedResult] = useState(null)
+  const [combinedDraft, setCombinedDraft] = useState(null) // { text, edited }
+
   const [message, setMessage] = useState(null) // { kind: 'error' | 'warning' | 'success', text }
   const [copied, setCopied] = useState(false)
 
@@ -285,6 +291,7 @@ export default function App() {
 
   const clearAll = () => {
     backend.removeItems(items.map((i) => i.id))
+    setCombined(false)
     setItems([])
     setResults({})
     setDrafts({})
@@ -293,15 +300,60 @@ export default function App() {
     setMessage(null)
   }
 
-  // ---------------------------------------------------------------- acciones sobre el resultado
-  const selected = items.find((i) => i.id === selectedId) ?? null
-  const result = selected ? results[selected.id] : null
-  const draft = selected ? drafts[selected.id] : null
+  // ---------------------------------------------------------------- todo junto
   const doneItems = items.filter((i) => results[i.id])
+  const canCombine = doneItems.length > 1
+  const showCombined = combined && canCombine
+  const combinedIdsKey = doneItems.map((i) => i.id).join(',')
+
+  // Se recalcula al activarla, al cambiar los documentos terminados o las opciones (no durante un lote).
+  useEffect(() => {
+    if (!showCombined || job) return undefined
+    let stale = false
+    const timer = setTimeout(async () => {
+      setUpdating(true)
+      const res = await backend.combineItems(combinedIdsKey.split(','), requestOptions)
+      setUpdating(false)
+      if (stale) return
+      if (res?.ok) {
+        setCombinedResult(res.result)
+        setCombinedDraft({ text: res.result.text, edited: false })
+      } else {
+        setMessage({ kind: 'error', text: errorText(res?.error) })
+      }
+    }, 150)
+    return () => {
+      stale = true
+      clearTimeout(timer)
+    }
+  }, [showCombined, job, combinedIdsKey, optionsKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (showCombined) return
+    setCombinedResult(null)
+    setCombinedDraft(null)
+  }, [showCombined])
+
+  // Elegir un archivo de la lista vuelve a la vista de ese documento.
+  const selectItem = (id) => {
+    setCombined(false)
+    setSelectedId(id)
+  }
+
+  // ---------------------------------------------------------------- acciones sobre el resultado
+  const selected = showCombined ? null : (items.find((i) => i.id === selectedId) ?? null)
+  const result = showCombined ? combinedResult : selected ? results[selected.id] : null
+  const draft = showCombined ? combinedDraft : selected ? drafts[selected.id] : null
 
   const docPayload = (item) => {
     const { text: _text, ...meta } = results[item.id] || {}
     return { id: item.id, name: item.name, text: drafts[item.id]?.text ?? '', edited: !!drafts[item.id]?.edited, meta }
+  }
+
+  // El backend reconoce el resultado agrupado por `ids` (los documentos, en el orden de la lista).
+  const combinedPayload = () => {
+    const { text: _text, ids, ...meta } = combinedResult || {}
+    return { id: 'combined', ids: ids ?? [], name: '', text: combinedDraft?.text ?? '', edited: !!combinedDraft?.edited, meta }
   }
 
   const closeResponsible = (dontShowAgain) => {
@@ -352,10 +404,11 @@ export default function App() {
   }
 
   const exportOne = async (fmt) => {
-    if (!selected || !result) return
-    const res = await backend.exportFile(docPayload(selected), fmt, requestOptions)
+    if (!result || (!selected && !showCombined)) return
+    const payload = showCombined ? combinedPayload() : docPayload(selected)
+    const res = await backend.exportFile(payload, fmt, requestOptions)
     if (res?.ok && fmt === 'pdf' && res.report) {
-      setMessage(pdfReportMessage(res.report, ''))
+      setMessage(pdfReportMessage(res.report, res.report.skipped ? t('pdfSkippedCombined', res.report.skipped) : ''))
     } else if (res?.ok) {
       const reminder = takeReminder()
       if (reminder) setMessage({ kind: 'info', text: reminder })
@@ -423,8 +476,12 @@ export default function App() {
             mode={mode}
             onModeChange={setMode}
             items={items}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
+            selectedId={showCombined ? null : selectedId}
+            onSelect={selectItem}
+            combined={showCombined}
+            canCombine={canCombine}
+            doneCount={doneItems.length}
+            onCombinedChange={setCombined}
             onRemove={removeItem}
             onClear={clearAll}
             busy={!!job}
@@ -470,18 +527,23 @@ export default function App() {
 
           <ResultPanel
             result={result}
-            title={result ? selected?.name : null}
+            title={showCombined ? t('combinedTitle', doneItems.length) : result ? selected?.name : null}
             text={draft?.text ?? ''}
-            onTextChange={(v) => setDrafts((prev) => ({ ...prev, [selectedId]: { text: v, edited: true } }))}
+            onTextChange={(v) =>
+              showCombined
+                ? setCombinedDraft({ text: v, edited: true })
+                : setDrafts((prev) => ({ ...prev, [selectedId]: { text: v, edited: true } }))
+            }
             edited={!!draft?.edited}
-            loading={!!selected && !result && ['queued', 'processing'].includes(selected.status)}
+            loading={showCombined ? !combinedResult : !!selected && !result && ['queued', 'processing'].includes(selected.status)}
             updating={updating}
             onCopy={copy}
             copied={copied}
             onExport={exportOne}
             onExportAll={exportAll}
             doneCount={doneItems.length}
-            pdfAvailable={isPdfItem(selected)}
+            combined={showCombined}
+            pdfAvailable={showCombined ? doneItems.some(isPdfItem) : isPdfItem(selected)}
             pdfCount={doneItems.filter(isPdfItem).length}
           />
 

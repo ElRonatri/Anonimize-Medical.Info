@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { useI18n } from '../i18n.jsx'
-import { Button, Card, Segmented, cx } from './ui.jsx'
+import { Button, Card, Segmented, Toggle, cx } from './ui.jsx'
 
 const ACCEPTED = /\.(pdf|txt)$/i
 
@@ -108,6 +108,10 @@ export default function InputPanel({
   items,
   selectedId,
   onSelect,
+  combined = false,
+  canCombine = false,
+  doneCount = 0,
+  onCombinedChange,
   onRemove,
   onClear,
   busy,
@@ -211,6 +215,25 @@ export default function InputPanel({
 
         {hasItems && (
           <div>
+            {canCombine && (
+              <div
+                data-testid="combine-toggle"
+                className={cx(
+                  'mb-2 rounded-lg border px-3 py-1',
+                  combined
+                    ? 'border-teal-200 bg-teal-50 dark:border-teal-500/30 dark:bg-teal-500/10'
+                    : 'border-slate-200 dark:border-slate-700',
+                )}
+              >
+                <Toggle
+                  id="combine-all"
+                  checked={combined}
+                  onChange={onCombinedChange}
+                  label={t('combineLabel')}
+                  hint={t('combineHint', doneCount)}
+                />
+              </div>
+            )}
             <ul className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
               {items.map((item) => (
                 <FileRow

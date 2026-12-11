@@ -13,7 +13,9 @@ const FORMATS = [
 // PDF censurado: recrea el PDF original página por página con los datos tapados.
 const PDF_FORMAT = { id: 'pdf', icon: FileLock }
 
-export default function ExportMenu({ onExport, onExportAll, doneCount, pdfAvailable = false, pdfCount = 0 }) {
+// Con `combined` (vista "todo junto"), "este documento" es el resultado agrupado: un único archivo
+// con todo. La exportación por separado a una carpeta se ofrece sólo en la vista de un documento.
+export default function ExportMenu({ onExport, onExportAll, doneCount, combined = false, pdfAvailable = false, pdfCount = 0 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -127,12 +129,12 @@ export default function ExportMenu({ onExport, onExportAll, doneCount, pdfAvaila
           className="absolute right-0 z-30 mt-1.5 w-72 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
           <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-            {t('exportCurrent')}
+            {combined ? t('exportCombined', doneCount) : t('exportCurrent')}
           </div>
           {FORMATS.map((fmt) => item(fmt, () => onExport(fmt.id)))}
           {pdfAvailable && item(PDF_FORMAT, () => onExport(PDF_FORMAT.id))}
 
-          {doneCount > 1 && (
+          {doneCount > 1 && !combined && (
             <>
               <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
               <div className="px-2.5 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">

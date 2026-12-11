@@ -253,5 +253,22 @@
   "censorMissing": "Sin coincidencias: {0}.",
   "censorOnly": "Sólo estas palabras",
   "censorOnlyHint": "Desactiva la detección automática: se censura exactamente tu lista.",
-  "censorOnlyWarning": "Detección automática desactivada: sólo se ocultan las palabras de tu lista. Nombres, RUT, teléfonos u otros datos que no estén en ella quedan visibles."
+  "censorOnlyWarning": "Detección automática desactivada: sólo se ocultan las palabras de tu lista. Nombres, RUT, teléfonos u otros datos que no estén en ella quedan visibles.",
+  "combineLabel": "Ver todo junto",
+  "combineHint": {
+    "one": "Agrupa los {0} documentos en una sola vista.",
+    "other": "Agrupa los {0} documentos en una sola vista. Copiar y exportar (también el PDF censurado) incluyen todo, y la misma persona lleva el mismo marcador en todos."
+  },
+  "combinedTitle": {
+    "one": "Todo junto · {0} documento",
+    "other": "Todo junto · {0} documentos"
+  },
+  "exportCombined": {
+    "one": "Todo junto ({0} documento)",
+    "other": "Todo junto ({0} documentos)"
+  },
+  "pdfSkippedCombined": {
+    "one": "({0} documento sin PDF original no se incluyó en el PDF.)",
+    "other": "({0} documentos sin PDF original no se incluyeron en el PDF.)"
+  }
 }

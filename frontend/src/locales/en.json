@@ -253,5 +253,22 @@
   "censorMissing": "No matches: {0}.",
   "censorOnly": "Only these words",
   "censorOnlyHint": "Turns off automatic detection: exactly your list is redacted.",
-  "censorOnlyWarning": "Automatic detection is off: only the words in your list are hidden. Names, IDs, phones or other data not in it remain visible."
+  "censorOnlyWarning": "Automatic detection is off: only the words in your list are hidden. Names, IDs, phones or other data not in it remain visible.",
+  "combineLabel": "View all together",
+  "combineHint": {
+    "one": "Groups the {0} documents into a single view.",
+    "other": "Groups the {0} documents into a single view. Copy and export (including the redacted PDF) cover everything, and the same person gets the same placeholder in all of them."
+  },
+  "combinedTitle": {
+    "one": "All together · {0} document",
+    "other": "All together · {0} documents"
+  },
+  "exportCombined": {
+    "one": "All together ({0} document)",
+    "other": "All together ({0} documents)"
+  },
+  "pdfSkippedCombined": {
+    "one": "({0} document without an original PDF was not included in the PDF.)",
+    "other": "({0} documents without an original PDF were not included in the PDF.)"
+  }
 }

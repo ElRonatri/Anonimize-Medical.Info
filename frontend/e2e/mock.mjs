@@ -9,11 +9,21 @@ export function mockBackend(fixture, { prefs = null } = {}) {
     ${prefs ? `localStorage.setItem(KEY, ${JSON.stringify(JSON.stringify(prefs))});` : ''}
     const load = () => JSON.parse(localStorage.getItem(KEY) || '{}');
     window.__calls = [];
+    let pasted = 0;
     const base = {
       get_app_info: async () => D.info,
       get_prefs: async () => ({ ok: true, prefs: load() }),
       set_pref: async (k, v) => { const p = load(); p[k] = v; localStorage.setItem(KEY, JSON.stringify(p)); return { ok: true } },
-      process_text: async () => JSON.parse(JSON.stringify(D.process)),
+      process_text: async () => {
+        const r = JSON.parse(JSON.stringify(D.process));
+        pasted += 1;
+        if (pasted > 1) { r.item.id += '-' + pasted; r.result.id = r.item.id; }
+        return r;
+      },
+      // Vista "todo junto": el texto de cada documento bajo su encabezado genérico.
+      combine_items: async (ids) => ({ ok: true, result: { ...JSON.parse(JSON.stringify(D.process.result)),
+        id: 'combined', ids, documents: ids.length,
+        text: ids.map((_, i) => '# Documento ' + (i + 1) + ' de ' + ids.length + '\\n\\n' + D.process.result.text).join('\\n') } }),
       copy_to_clipboard: async () => ({ ok: true }),
       export_file: async () => ({ ok: true }),
       export_batch: async () => ({ ok: true, count: 1, folder: 'C:/tmp' }),

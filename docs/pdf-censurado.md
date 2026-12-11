@@ -23,6 +23,14 @@ pegado ni `.txt`), uno a la vez o todos a una carpeta.
    original. Así se evita el error clásico de dibujar un rectángulo encima de un texto que sigue
    ahí y se puede copiar.
 
+## Todo junto
+
+Con **Ver todo junto** activado, *Exportar → PDF censurado* genera **un solo PDF** con las páginas de
+todos los PDF cargados, en el orden de la lista. Las decisiones salen del texto de todos los
+documentos (`anonymize_combined`, un único `Redactor`): un nombre etiquetado en un documento también
+se tapa en los demás. El texto pegado y los .txt no tienen páginas que recrear: se omiten y el aviso
+lo indica. Implementación: `redact_pdfs_combined` en `backend/anonymizer/redact_pdf.py`.
+
 ## Calidad y tamaño
 
 | Calidad | Resolución | Uso |
