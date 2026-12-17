@@ -171,6 +171,11 @@ class Knowledge:
         self.literals: dict[tuple[str, bool], Literal] = {}
         self.token_keys: dict[str, tuple[str, str]] = {}  # token normalizado -> (cat, key)
         self.name_keys: dict[str, tuple[str, set[str]]] = {}  # key -> (cat, tokens)
+        # token -> personas que lo usan (un apellido puede ser del paciente Y del médico)
+        self.token_owners: dict[str, list[str]] = {}
+        # Nombres completos de profesionales (con o sin anonimizarlos): delimitan el contexto en
+        # el que un apellido compartido es del profesional y no del paciente.
+        self.professional_re: re.Pattern[str] | None = None
         self._counter = 0
         self.text_re: re.Pattern[str] | None = None
         self.digit_re: re.Pattern[str] | None = None
@@ -276,11 +281,13 @@ class Knowledge:
             return
         sig_norm = {norm(t) for t in significant}
 
-        # ¿Corresponde a una persona ya conocida?
+        # ¿Corresponde a una persona ya conocida? Pacientes y profesionales nunca se mezclan:
+        # "Dr. González" no es el paciente González aunque compartan apellido.
         key = None
-        known = [self.token_keys[t] for t in sig_norm if t in self.token_keys]
+        professional = category == "PROFESSIONAL"
+        known = [owner for t in sig_norm if (owner := self._first_owner(t, professional))]
         if known:
-            keys = {k for _, k in known}
+            keys = set(known)
             if len(keys) == 1:
                 existing_key = keys.pop()
                 existing_tokens = self.name_keys[existing_key][1]
@@ -292,6 +299,10 @@ class Knowledge:
             key = f"{category}:{self._counter}"
             self.name_keys[key] = (category, set())
         self.name_keys[key][1].update(sig_norm)
+        for t in sig_norm:
+            owners = self.token_owners.setdefault(t, [])
+            if key not in owners:
+                owners.append(key)
 
         # Nombre completo como literal (prioridad por longitud)
         if len(tokens) > 1:
@@ -308,6 +319,28 @@ class Knowledge:
             self.token_keys[t_norm] = (category, key)
             self._store((f"{key}|{t_norm}", True),
                         Literal(category, key, token, fuzzy_text_pattern(token), name_token=True))
+
+
+    def _first_owner(self, token: str, professional: bool) -> str | None:
+        for key in self.token_owners.get(token, ()):
+            if (self.name_keys[key][0] == "PROFESSIONAL") == professional:
+                return key
+        return None
+
+    def professional_key(self, text: str) -> str | None:
+        """Profesional al que pertenece `text` (un nombre o apellido), si se conoce."""
+        for token in parse_name(text) or text.split():
+            key = self._first_owner(norm(token), True)
+            if key is not None:
+                return key
+        return None
+
+    def set_professionals(self, names: list[str]) -> None:
+        full = {" ".join(tokens) for raw in names
+                if len(tokens := parse_name(raw)) > 1 and sum(_significant(t) for t in tokens) > 1}
+        if full:
+            alternatives = sorted({fuzzy_text_pattern(n, r",?\s+") for n in full}, key=len, reverse=True)
+            self.professional_re = re.compile(rf"(?<![\w])(?:{'|'.join(alternatives)})(?![\w])", re.IGNORECASE)
 
 
 def _end_boundary(value: str) -> str:
@@ -389,6 +422,32 @@ def _match_date(value: str) -> str | None:
     return None
 
 
+def _signature_lines(text: str) -> list[tuple[int, int]]:
+    """Líneas inmediatamente anteriores a una línea de profesión ("Médico Cirujano"): la firma."""
+    lines: list[tuple[int, int]] = []
+    previous: tuple[int, int] | None = None
+    pos = 0
+    for line in text.split("\n"):
+        end = pos + len(line)
+        if line.strip():
+            if previous is not None and rules.PROFESSION_LINE_RE.match(line):
+                lines.append(previous)
+            previous = (pos, end)
+        pos = end + 1
+    return lines
+
+
+def _signature_names(text: str) -> list[str]:
+    """Nombres solos en la línea de firma ("Pedro Salinas Mora" / "Médico Cirujano")."""
+    names = []
+    for start, end in _signature_lines(text):
+        line = text[start:end].strip().rstrip(".")
+        tokens = parse_name(line)
+        if 2 <= len(tokens) and " ".join(tokens) == " ".join(line.replace(",", " ").split()):
+            names.append(line)
+    return names
+
+
 def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> None:
     """Una sola pasada (regex combinada y precompilada) sobre el texto completo en minúsculas.
 
@@ -399,9 +458,16 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> None:
     lowered = rules.lower_same_length(text)
     regex, active = rules.combined_rules(bool(opts.anonymize_professionals),
                                          bool(opts.anonymize_addresses))
+    signatures = _signature_lines(text)
     for m in regex.finditer(lowered):
         group = m.lastgroup or "r0"  # siempre hay un grupo con nombre (r0, r1, ...)
         rule = active[int(group[1:])]
+        if rule.kind == "name" and rule.category != "PROFESSIONAL" and \
+                any(a <= m.start() < b for a, b in signatures):
+            # "Nombre: Pedro Salinas" + "Médico Cirujano" en la línea siguiente: es quien firma.
+            if not opts.anonymize_professionals:
+                continue
+            rule = _SIGNATURE_RULE
         line_end = text.find("\n", m.end())
         line_end = length if line_end < 0 else line_end
         rest = text[m.end():line_end]
@@ -411,6 +477,9 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> None:
             value = _cut_value(text[line_end + 1: length if next_end < 0 else next_end])
         if value:
             _register_value(knowledge, rule, value)
+
+
+_SIGNATURE_RULE = rules.LabelRule("PROFESSIONAL", "name", ())
 
 
 def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> None:
@@ -442,15 +511,26 @@ def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> 
         knowledge.add_value(rule.category, value)
 
 
-def _professional_tokens(text: str) -> set[str]:
-    """Nombres que las reglas identifican como profesionales (etiqueta o tratamiento)."""
-    scratch = Knowledge(set())
-    _extract_labeled(scratch, text, Options(anonymize_professionals=True, anonymize_addresses=False))
+def _professional_names(text: str) -> list[str]:
+    """Nombres que las reglas identifican como profesionales (etiqueta, tratamiento, profesión o
+    firma), se anonimicen o no."""
+    names: list[str] = []
+
+    class _Collector(Knowledge):
+        def add_name(self, category: str, raw: str) -> None:
+            if category == "PROFESSIONAL":
+                names.append(raw)
+
+    _extract_labeled(_Collector(set()), text, Options(anonymize_professionals=True, anonymize_addresses=False))
     for pattern in rules.PROFESSIONAL_PATTERNS:
-        for m in pattern.finditer(text):
-            scratch.add_name("PROFESSIONAL", m.group("name"))
-    return {token for category, tokens in scratch.name_keys.values() if category == "PROFESSIONAL"
-            for token in tokens}
+        names.extend(m.group("name") for m in pattern.finditer(text))
+    names.extend(_signature_names(text))
+    return names
+
+
+def _professional_tokens(text: str) -> set[str]:
+    """Palabras de los nombres de profesionales (para que el NER no los tome como personas)."""
+    return {norm(t) for raw in _professional_names(text) for t in parse_name(raw) if _significant(t)}
 
 
 def _ner_pass(knowledge: Knowledge, text: str, opts: Options, lang: str) -> dict[str, Any]:
@@ -491,10 +571,11 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
 
     _extract_labeled(knowledge, text, opts)
 
+    professionals = _professional_names(text)
+    knowledge.set_professionals(professionals)
     if opts.anonymize_professionals:
-        for pattern in rules.PROFESSIONAL_PATTERNS:
-            for m in pattern.finditer(text):
-                knowledge.add_name("PROFESSIONAL", m.group("name"))
+        for name in professionals:
+            knowledge.add_name("PROFESSIONAL", name)
     for pattern in rules.PERSON_PATTERNS:
         for m in pattern.finditer(text):
             knowledge.add_name("PERSON", m.group("name"))
@@ -615,12 +696,41 @@ class Redactor:
                 rules.ID_CANDIDATE_RE.search(text):
             self._identifier_spans(text, spans)
 
+        spans = self._professional_context(text, spans)
+
         wl = self.knowledge.whitelist_re
         if wl is not None and spans:
             allowed = [(m.start(), m.end()) for m in wl.finditer(text)]
             if allowed:
                 spans = [s for s in spans if not any(a <= s.start and s.end <= b for a, b in allowed)]
         return spans
+
+    def _professional_context(self, text: str, spans: list[Span]) -> list[Span]:
+        """Nombres dentro del nombre de un profesional ("Dr. González", "Enfermera Ana Rojas").
+
+        Un apellido que comparte con el paciente no debe ocultarse como [PACIENTE]: si los
+        profesionales no se anonimizan, queda visible; si se anonimizan, lleva su marcador.
+        """
+        if not any(s.category in NAME_CATEGORIES and s.category != "PROFESSIONAL" for s in spans):
+            return spans
+        ranges = [m.span("name") for pattern in rules.PROFESSIONAL_PATTERNS for m in pattern.finditer(text)]
+        if self.knowledge.professional_re is not None:
+            ranges += [m.span() for m in self.knowledge.professional_re.finditer(text)]
+        if not ranges:
+            return spans
+        out = []
+        for span in spans:
+            # Sólo una palabra suelta (el apellido compartido): el nombre completo de un paciente
+            # nunca queda visible, aunque vaya tras una profesión ("Residente Juan Pérez Soto").
+            inside = span.category in NAME_CATEGORIES and span.category != "PROFESSIONAL" and \
+                len(text[span.start:span.end].split()) == 1 and \
+                any(a <= span.start and span.end <= b for a, b in ranges)
+            if not inside:
+                out.append(span)
+            elif self.opts.anonymize_professionals:
+                key = self.knowledge.professional_key(text[span.start:span.end])
+                out.append(Span(span.start, span.end, "PROFESSIONAL", key, rank=span.rank) if key else span)
+        return out
 
     def _pattern_spans(self, text: str, spans: list[Span], regex: re.Pattern[str], category: str,
                        digits: bool = False) -> None:

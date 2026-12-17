@@ -7,6 +7,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Corregido
+- **Profesionales con el apellido del paciente** salían como `[PACIENTE]` («Dr. Pedro [PACIENTE_1]
+  Salinas», «Control con Dr. [PACIENTE_1]»). Pacientes y profesionales ya no se mezclan: sin
+  «Anonimizar profesionales» el nombre del médico queda visible; con la opción, lleva su marcador
+  `[PROFESIONAL_n]`. Un apellido suelto del paciente («la paciente González») sigue oculto, y el
+  nombre completo del paciente nunca queda visible por estar junto a una profesión.
+- **Firma «Nombre: …» seguida de la profesión** («Médico Cirujano», «Enfermera Universitaria»)
+  se tomaba como un segundo paciente; ahora es el profesional que firma.
+- Con «Anonimizar profesionales» quedaban visibles: iniciales («Dr. P. Salinas»), «Dr(a).»,
+  mayúsculas («DR. PEDRO SALINAS»), profesiones sin dos puntos («Enfermera Ana Rojas»,
+  «Kinesióloga…», «Nutricionista…», «Psicóloga…», «Interno…», «EU», «TENS», «TM»), etiquetas como
+  «Evaluado por:», «Visado por:», «Indicado por:» y el nombre solo en la línea de firma.
+
 ## [1.3.0] - 2026-12-11
 
 Nueva opción **Ver todo junto**: todos los documentos en una vista, para copiar y exportar en un
