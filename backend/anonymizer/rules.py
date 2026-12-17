@@ -18,7 +18,8 @@ PARTICLES = {"de", "del", "la", "las", "los", "y", "e", "da", "das", "do", "dos"
 
 TITLES = {"dr", "dra", "dres", "drs", "sr", "sra", "srta", "sres", "don", "doña", "dña",
           "mr", "mrs", "ms", "miss", "mx", "prof", "lic", "enf", "eu", "klgo", "klga",
-          "tm", "ing", "mg", "ps", "nut", "doctor", "doctora", "señor", "señora"}
+          "tm", "ing", "mg", "ps", "nut", "doctor", "doctora", "señor", "señora",
+          "tens", "qf", "dr(a)"}
 
 # Palabras con mayúscula que NO forman parte de un nombre propio.
 NON_NAME_WORDS = {
@@ -80,7 +81,12 @@ PROFESSIONAL_LABELS = (
     r"realizado\s+por", r"atendido\s+por", r"enfermer[oa](?:\s+responsable)?",
     r"matr[oó]na", r"kinesi[oó]log[oa]", r"tecn[oó]log[oa]\s+m[ée]dic[oa]",
     r"residente", r"cirujan[oa]", r"anestesi[oó]log[oa]", r"anestesista",
-    r"ayudante", r"especialista", r"interconsultor",
+    r"ayudante", r"especialista", r"interconsultor", r"evaluado\s+por", r"visado\s+por",
+    r"aprobado\s+por", r"elaborado\s+por", r"indicado\s+por", r"derivado\s+por", r"tens",
+    r"t[ée]cnico\s+param[ée]dico", r"t[ée]cnico\s+en\s+enfermer[ií]a", r"nutricionista",
+    r"psic[oó]log[oa]", r"fonoaudi[oó]log[oa]", r"terapeuta(?:\s+ocupacional)?",
+    r"odont[oó]log[oa]", r"cirujano\s+dentista", r"qu[ií]mico\s+farmac[ée]utico",
+    r"intern[oa]", r"becad[oa]", r"e\.\s?u\.?", r"matr[oó]n",
     # inglés
     r"attending(?:\s+physician)?", r"physician", r"provider", r"referring\s+(?:physician|provider|doctor)",
     r"ordering\s+(?:physician|provider)", r"primary\s+care\s+(?:physician|provider)", r"pcp",
@@ -305,11 +311,45 @@ _NAME_PIECE = rf"[{UPPER}][{LETTER}'’\-]+"
 _PARTICLE = r"(?:de|del|la|las|los|van|von|da|di)"
 _NAME_SEQ = rf"{_NAME_PIECE}(?:[ \t]+(?:{_PARTICLE}[ \t]+)?(?:{_NAME_PIECE}|[{UPPER}]\.)){{0,4}}"
 
+# Nombre de un profesional: admite iniciales delante ("Dr. P. Salinas").
+_PRO_NAME = rf"(?:[{UPPER}]\.[ \t]*){{0,2}}{_NAME_SEQ}"
+# Nombre con al menos dos palabras (tras una profesión sin dos puntos: "Enfermera Ana Rojas").
+_NAME_SEQ_2 = rf"{_NAME_PIECE}(?:[ \t]+(?:{_PARTICLE}[ \t]+)?(?:{_NAME_PIECE}|[{UPPER}]\.)){{1,4}}"
+
+
+def _cap(word: str) -> str:
+    """Primera letra en mayúscula o minúscula: "enfermera" -> "[Ee]nfermera"."""
+    return f"[{word[0].upper()}{word[0]}]{word[1:]}"
+
+
+# Profesiones que suelen preceder al nombre sin dos puntos ("Kinesióloga Carla Muñoz").
+_ROLES = "|".join([
+    _cap(r"enfermer[oa]") + r"(?:[ \t]+[Uu]niversitari[oa])?", _cap(r"kinesi[oó]log[oa]"),
+    _cap("nutricionista"), _cap(r"matr[oó]na?"), _cap(r"psic[oó]log[oa]"),
+    _cap(r"fonoaudi[oó]log[oa]"), _cap("terapeuta") + r"(?:[ \t]+[Oo]cupacional)?",
+    _cap(r"tecn[oó]log[oa]") + r"[ \t]+[Mm][ée]dic[oa]", _cap(r"intern[oa]"), _cap(r"becad[oa]"),
+    _cap("residente"), _cap(r"odont[oó]log[oa]"), _cap(r"anestesi[oó]log[oa]"),
+    _cap(r"cirujan[oa]") + r"(?:[ \t]+[Dd]entista)?", _cap("nurse"),
+    r"[Mm][ée]dic[oa](?:[ \t]+(?:[Tt]ratante|[Cc]irujan[oa]|[Rr]esidente|[Ii]nternista|[Dd]e[ \t]+[Tt]urno))?",
+])
+
 PROFESSIONAL_PATTERNS = [
-    re.compile(rf"(?<![\w])(?:Dr|Dra|Dres|Prof|Lic|Enf|Klgo|Klga|E\.U|T\.M|Mg|Ps|Nut)\.[ \t]*(?P<name>{_NAME_SEQ})"),
-    re.compile(rf"(?<![\w])(?:Doctora?|Dr|Dra)[ \t]+(?P<name>{_NAME_SEQ})"),
+    re.compile(rf"(?<![\w])(?:Dr\(a\)|Dr|Dra|DR|DRA|Dres|Prof|PROF|Lic|Enf|Klgo|Klga|E\.U|T\.M|Q\.F|Mg|Ps|Nut)"
+               rf"\.[ \t]*(?P<name>{_PRO_NAME})"),
+    re.compile(rf"(?<![\w])(?:Doctora?|DOCTORA?|Dr|Dra|DR|DRA|EU|TENS|TM|QF|Klgo|Klga|Enf|Nut)[ \t]+"
+               rf"(?P<name>{_PRO_NAME})"),
     re.compile(rf"(?P<name>{_NAME_SEQ}),?[ \t]+(?:MD|M\.D\.|DO|D\.O\.|RN|NP|PA-C|PhD|DDS|FACP|FACS)(?![\w])"),
+    re.compile(rf"(?<![\w])(?:{_ROLES})[ \t]+(?P<name>{_NAME_SEQ_2})"),
 ]
+
+# Línea de firma con la profesión ("Médico Cirujano", "Enfermera Universitaria - UCI"): la línea
+# anterior (un nombre solo o "Nombre: ...") es el profesional que firma, no el paciente.
+_ROLE_WORDS = (r"m[ée]dic[oa]|enfermer[oa]|kinesi[oó]log[oa]|nutricionista|matr[oó]na?|psic[oó]log[oa]"
+               r"|fonoaudi[oó]log[oa]|terapeuta|tecn[oó]log[oa]|intern[oa]|becad[oa]|residente"
+               r"|odont[oó]log[oa]|cirujan[oa]|anestesi[oó]log[oa]|tens|t[ée]cnico|qu[ií]mic[oa]"
+               r"|nurse|physician|surgeon")
+PROFESSION_LINE_RE = re.compile(
+    rf"^[ \t]*(?i:{_ROLE_WORDS})(?:[ \t]*[-–,/]?[ \t]+(?:[{UPPER}][{LETTER}.]*|de|en|y|del|la)){{0,5}}[ \t.]*$")
 
 PERSON_PATTERNS = [
     re.compile(rf"(?<![\w])(?:Sr|Sra|Srta|Sres|Mr|Mrs|Ms|Mx)\.?[ \t]+(?P<name>{_NAME_SEQ})"),
