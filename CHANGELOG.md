@@ -7,6 +7,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-17
+
+Nombres de **profesionales**: ya no salen como pacientes y se detectan más formas de nombrarlos.
+
 ### Corregido
 - **Profesionales con el apellido del paciente** salían como `[PACIENTE]` («Dr. Pedro [PACIENTE_1]
   Salinas», «Control con Dr. [PACIENTE_1]»). Pacientes y profesionales ya no se mezclan: sin
