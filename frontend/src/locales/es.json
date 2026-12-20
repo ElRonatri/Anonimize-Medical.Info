@@ -270,5 +270,12 @@
   "pdfSkippedCombined": {
     "one": "({0} documento sin PDF original no se incluyó en el PDF.)",
     "other": "({0} documentos sin PDF original no se incluyeron en el PDF.)"
-  }
+  },
+  "censorAddMenu": "Añadir «{0}» a palabras a censurar",
+  "censorAddTooLong": "Selección demasiado larga para censurar (máx. {0} caracteres)",
+  "censorAdded": "«{0}» se añadió a palabras a censurar.",
+  "censorAlready": "«{0}» ya está en palabras a censurar.",
+  "censorUndo": "Deshacer",
+  "censorUndoHint": "Ctrl+Z para deshacer ({0} s)",
+  "censorUndone": "Se quitó «{0}» de palabras a censurar."
 }

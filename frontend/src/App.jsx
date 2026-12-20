@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CircleCheck, Info, Lock, TriangleAlert, X } from 'lucide-react'
+import { CircleCheck, EyeOff, Info, Lock, TriangleAlert, Undo2, X } from 'lucide-react'
 import Header from './components/Header.jsx'
 import InputPanel from './components/InputPanel.jsx'
 import OptionsPanel from './components/OptionsPanel.jsx'
@@ -40,6 +40,7 @@ const DEFAULT_OPTIONS = {
 const isPdfItem = (item) => item?.kind === 'file' && /\.pdf$/i.test(item?.name || '')
 
 const POLL_MS = 250
+const UNDO_MS = 10_000
 
 // Privacidad: las preferencias se guardan (prefs.json, vía backend), pero NUNCA los términos a
 // ocultar (suelen ser nombres de pacientes): sólo viven durante la sesión. El backend además
@@ -84,6 +85,9 @@ export default function App() {
 
   const [message, setMessage] = useState(null) // { kind: 'error' | 'warning' | 'success', text }
   const [copied, setCopied] = useState(false)
+  // Última palabra añadida con clic derecho: se puede deshacer (Ctrl+Z o botón) durante 10 s.
+  const [censorUndo, setCensorUndo] = useState(null) // { term, until }
+  const [, setTick] = useState(0)
 
   // Privacidad y uso responsable: diálogo de primer uso (sólo se guarda "no volver a mostrar")
   // y recordatorio, una vez por sesión, al copiar o exportar por primera vez.
@@ -428,6 +432,55 @@ export default function App() {
     else if (!res?.cancelled) setMessage({ kind: 'error', text: errorText(res?.error) })
   }
 
+  // ---------------------------------------------------------------- censurar desde la selección
+  const addCensorTerm = (term) => {
+    const key = term.toLocaleLowerCase()
+    if ((options.custom_terms || []).some((w) => w.toLocaleLowerCase() === key)) {
+      setMessage({ kind: 'info', text: t('censorAlready', term) })
+      return
+    }
+    setOptions((o) => ({ ...o, custom_terms: [...(o.custom_terms || []), term] }))
+    setCensorUndo({ term, until: Date.now() + UNDO_MS })
+    setMessage(null)
+  }
+
+  const undoCensorTerm = useCallback(() => {
+    if (!censorUndo || Date.now() > censorUndo.until) return
+    const { term } = censorUndo
+    setOptions((o) => {
+      const list = [...(o.custom_terms || [])]
+      const index = list.lastIndexOf(term)
+      if (index >= 0) list.splice(index, 1)
+      return { ...o, custom_terms: list }
+    })
+    setCensorUndo(null)
+    setMessage({ kind: 'info', text: t('censorUndone', term) })
+  }, [censorUndo, t])
+
+  // Cuenta regresiva y caducidad del "deshacer".
+  useEffect(() => {
+    if (!censorUndo) return undefined
+    const timer = setInterval(() => {
+      if (Date.now() > censorUndo.until) setCensorUndo(null)
+      else setTick((n) => n + 1)
+    }, 250)
+    return () => clearInterval(timer)
+  }, [censorUndo])
+
+  // Ctrl+Z (Cmd+Z) fuera de los campos de texto: en ellos sigue siendo el deshacer normal.
+  useEffect(() => {
+    if (!censorUndo) return undefined
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return
+      const el = e.target
+      if (el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
+      e.preventDefault()
+      undoCensorTerm()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [censorUndo, undoCensorTerm])
+
   const exclude = (entity) => setExcluded((list) => [...list, { category: entity.category, values: entity.values }])
   const restore = (index) => setExcluded((list) => list.filter((_, i) => i !== index))
 
@@ -525,6 +578,30 @@ export default function App() {
             </div>
           )}
 
+          {censorUndo && (
+            <div
+              role="status"
+              data-testid="censor-undo"
+              className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900 dark:border-teal-500/30 dark:bg-teal-500/10 dark:text-teal-100"
+            >
+              <EyeOff className="h-4 w-4 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 break-words">
+                {t('censorAdded', censorUndo.term)}{' '}
+                <span className="text-xs opacity-80">
+                  {t('censorUndoHint', Math.max(1, Math.ceil((censorUndo.until - Date.now()) / 1000)))}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={undoCensorTerm}
+                data-testid="censor-undo-button"
+                className="flex shrink-0 items-center gap-1 rounded-lg border border-teal-300 bg-white px-2 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 dark:border-teal-500/40 dark:bg-slate-900 dark:text-teal-200 dark:hover:bg-slate-800"
+              >
+                <Undo2 className="h-3.5 w-3.5" aria-hidden /> {t('censorUndo')}
+              </button>
+            </div>
+          )}
+
           <ResultPanel
             result={result}
             title={showCombined ? t('combinedTitle', doneItems.length) : result ? selected?.name : null}
@@ -545,6 +622,7 @@ export default function App() {
             combined={showCombined}
             pdfAvailable={showCombined ? doneItems.some(isPdfItem) : isPdfItem(selected)}
             pdfCount={doneItems.filter(isPdfItem).length}
+            onAddCensorTerm={addCensorTerm}
           />
 
           {result && (
