@@ -7,6 +7,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-20
+
+Censurar desde el resultado con **clic derecho** sobre el texto seleccionado, con **Ctrl+Z** para
+deshacer durante 10 segundos.
+
+### Agregado
+- **Censurar desde el resultado con clic derecho**: selecciona con el mouse un texto que quedó
+  visible en el resultado anonimizado, haz clic derecho y elige «Añadir … a palabras a censurar».
+  Se agrega a la caja *Palabras a censurar* y se vuelve a anonimizar al instante (también el PDF
+  censurado). Funciona con la tecla Menú o Mayús+F10, y Esc cierra el menú sin añadir.
+- **Deshacer durante 10 segundos** con **Ctrl+Z** (o el botón «Deshacer» del aviso, con cuenta
+  regresiva). Fuera de ese plazo, Ctrl+Z no quita nada. Dentro de los campos de texto Ctrl+Z sigue
+  siendo el deshacer normal. Lo añadido, como el resto de la lista, no se guarda al cerrar.
+
 ## [1.3.1] - 2026-12-17
 
 Nombres de **profesionales**: ya no salen como pacientes y se detectan más formas de nombrarlos.

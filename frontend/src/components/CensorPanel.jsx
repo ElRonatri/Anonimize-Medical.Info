@@ -27,8 +27,18 @@ export default function CensorPanel({ terms, onlyCustom, onApply, onOnlyCustomCh
   const [draft, setDraft] = useState(applied)
   const [lastApplied, setLastApplied] = useState(applied)
   if (applied !== lastApplied) {
+    // Cambió la lista desde fuera (clic derecho en el resultado o Ctrl+Z): si había texto sin
+    // aplicar, se conserva y sólo se agregan o quitan esas palabras.
+    const before = parse(lastApplied)
+    const after = parse(applied)
     setLastApplied(applied)
-    setDraft(applied)
+    if (draft.trim() === lastApplied.trim()) {
+      setDraft(applied)
+    } else {
+      const removed = new Set(before.filter((w) => !after.includes(w)))
+      const lines = parse(draft).filter((w) => !removed.has(w))
+      setDraft([...lines, ...after.filter((w) => !before.includes(w) && !lines.includes(w))].join('\n'))
+    }
   }
   const dirty = draft.trim() !== applied.trim()
   const apply = () => onApply(parse(draft))

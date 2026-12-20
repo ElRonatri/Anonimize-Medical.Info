@@ -270,5 +270,12 @@
   "pdfSkippedCombined": {
     "one": "({0} document without an original PDF was not included in the PDF.)",
     "other": "({0} documents without an original PDF were not included in the PDF.)"
-  }
+  },
+  "censorAddMenu": "Add “{0}” to words to redact",
+  "censorAddTooLong": "Selection too long to redact (max. {0} characters)",
+  "censorAdded": "“{0}” was added to words to redact.",
+  "censorAlready": "“{0}” is already in words to redact.",
+  "censorUndo": "Undo",
+  "censorUndoHint": "Ctrl+Z to undo ({0} s)",
+  "censorUndone": "“{0}” was removed from words to redact."
 }

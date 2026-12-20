@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { Check, Copy, Eye, EyeOff, FileCheck2, Loader2, Pencil, ScanEye, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { useI18n } from '../i18n.jsx'
 import { categoryClass } from '../categories.js'
 import { Button, Card, cx } from './ui.jsx'
 import ExportMenu from './ExportMenu.jsx'
+import SelectionMenu, { selectionToTerm } from './SelectionMenu.jsx'
 
 const PLACEHOLDER_RE = /(\[[A-Z][A-Z_]*\d*\])/g
 
@@ -69,9 +70,32 @@ export default function ResultPanel({
   combined = false,
   pdfAvailable = false,
   pdfCount = 0,
+  onAddCensorTerm,
 }) {
   const { t } = useI18n()
   const [view, setView] = useState('preview')
+  const [menu, setMenu] = useState(null) // { x, y, term }
+  const preRef = useRef(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
+
+  // Clic derecho (o tecla Menú / Mayús+F10) sobre texto seleccionado: añadirlo a palabras a
+  // censurar. Sin selección se deja el menú normal del sistema.
+  const onContextMenu = (e) => {
+    if (!onAddCensorTerm) return
+    const selection = window.getSelection()
+    if (!selection || selection.isCollapsed || !preRef.current?.contains(selection.anchorNode)) return
+    const term = selectionToTerm(selection.toString())
+    if (!term) return
+    e.preventDefault()
+    let { clientX: x, clientY: y } = e
+    if (!x && !y && selection.rangeCount) {
+      const rect = selection.getRangeAt(0).getBoundingClientRect()
+      x = rect.left
+      y = rect.bottom + 4
+    }
+    setMenu({ x, y, term })
+  }
+
   const [showOriginal, setShowOriginal] = useState(false)
   const canShowOriginal = view === 'preview' && !edited && (result?.entities?.length ?? 0) > 0
   const revealing = showOriginal && canShowOriginal
@@ -192,6 +216,9 @@ export default function ResultPanel({
               </p>
             )}
             <pre
+              ref={preRef}
+              onContextMenu={onContextMenu}
+              data-testid="result-text"
               tabIndex={0}
               aria-label={t('resultTitle')}
               className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-[13px] leading-relaxed text-slate-800 select-text focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-600 dark:text-slate-200"
@@ -206,6 +233,16 @@ export default function ResultPanel({
           </div>
         )}
       </div>
+      <SelectionMenu
+        menu={menu}
+        onClose={closeMenu}
+        onAdd={(term) => {
+          setMenu(null)
+          window.getSelection()?.removeAllRanges()
+          onAddCensorTerm(term)
+          preRef.current?.focus()
+        }}
+      />
     </Card>
   )
 }
