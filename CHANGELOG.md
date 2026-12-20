@@ -7,6 +7,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-20
+
+Censurar desde el resultado con **clic derecho** sobre el texto seleccionado, con **Ctrl+Z** para
+deshacer durante 10 segundos.
+
 ### Agregado
 - **Censurar desde el resultado con clic derecho**: selecciona con el mouse un texto que quedó
   visible en el resultado anonimizado, haz clic derecho y elige «Añadir … a palabras a censurar».
