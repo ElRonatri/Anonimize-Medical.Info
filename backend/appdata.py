@@ -39,6 +39,23 @@ WEBVIEW2_ARGS = (
     "--disable-breakpad",
     "--disable-crash-reporter",
 )
+# «Ahorro de recursos»: un solo proceso de página y sin GPU (la interfaz es liviana; se dibuja
+# igual por software). Se aplica al abrir la ventana.
+LOW_RESOURCE_ARGS = (
+    "--renderer-process-limit=1",
+    "--disable-gpu",
+)
+_low_resources = False
+
+
+def set_low_resources(enabled: bool) -> None:
+    global _low_resources
+    _low_resources = bool(enabled)
+
+
+def webview2_args() -> tuple[str, ...]:
+    """Argumentos del navegador de WebView2 para esta sesión."""
+    return WEBVIEW2_ARGS + (LOW_RESOURCE_ARGS if _low_resources else ())
 
 log = logging.getLogger(__name__)
 
@@ -94,7 +111,7 @@ WEBVIEW2_STATUS: dict[str, Any] = {"hooked": False, "applied": False}
 
 def _append_args(props: Any) -> None:
     current = str(props.AdditionalBrowserArguments or "")
-    missing = [a for a in WEBVIEW2_ARGS if a not in current.split()]
+    missing = [a for a in webview2_args() if a not in current.split()]
     if missing:
         props.AdditionalBrowserArguments = " ".join([current, *missing]).strip()
     WEBVIEW2_STATUS["applied"] = True
@@ -135,7 +152,7 @@ def harden_edgechromium(module: Any) -> bool:
 def configure_webview2_environment(env: dict[str, str] | None = None) -> None:
     """Fija los argumentos del navegador de WebView2 (sin informes de fallos)."""
     target = os.environ if env is None else env
-    target[WEBVIEW2_ARGS_ENV] = " ".join(WEBVIEW2_ARGS)
+    target[WEBVIEW2_ARGS_ENV] = " ".join(webview2_args())
 
 
 # --------------------------------------------------------------------------- preferencias
@@ -189,6 +206,7 @@ PREF_RULES: dict[str, Any] = {
     "theme": lambda v: v if v in ("light", "dark") else None,
     "exportGeneric": lambda v: v if isinstance(v, bool) else None,
     "responsibleUseDismissed": lambda v: v if isinstance(v, bool) else None,
+    "lowResources": lambda v: v if isinstance(v, bool) else None,
     "options": _options,
 }
 

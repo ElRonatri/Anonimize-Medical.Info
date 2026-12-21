@@ -126,6 +126,17 @@ export default async function ui({ browser, url, fixture, check, screenshots }) 
       const storedTerms = await page.evaluate(() => localStorage.getItem('__mock_prefs_json') || '{}')
       check(!storedTerms.includes('Salinas'), 'lo añadido no se guarda al cerrar')
 
+      // Ahorro de recursos: preferencia guardada (la lee el backend) y 1 proceso fijo.
+      await page.getByText('Ahorro de recursos').click()
+      await page.waitForTimeout(150)
+      const lowPref = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'set_pref' && c[1][0] === 'lowResources').pop())
+      check(lowPref?.[1][1] === true, '«Ahorro de recursos» se guarda como preferencia')
+      check((await page.getByTestId('low-resources-note').count()) === 1, 'avisa que la ventana se aligera al reiniciar')
+      check(await page.locator('#low-resources').isChecked(), 'interruptor activado')
+      await page.getByText('Ahorro de recursos').click()
+      await page.waitForTimeout(150)
+      check((await page.getByTestId('low-resources-note').count()) === 0, 'se puede desactivar')
+
       const row = page.locator('li:has(button[aria-current])')
       check((await row.locator('button').count()) === 2 && (await row.locator('[role=button]').count()) === 0, 'fila de documento sin controles anidados')
       check((await row.locator('button').nth(1).getAttribute('aria-label')).startsWith('Quitar'), 'botón quitar nombra el documento')

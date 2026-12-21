@@ -277,5 +277,8 @@
   "censorAlready": "“{0}” is already in words to redact.",
   "censorUndo": "Undo",
   "censorUndoHint": "Ctrl+Z to undo ({0} s)",
-  "censorUndone": "“{0}” was removed from words to redact."
+  "censorUndone": "“{0}” was removed from words to redact.",
+  "lowResources": "Resource saver",
+  "lowResourcesHint": "For computers with little memory: a single process, and OCR memory is freed as soon as it finishes. OCR of large batches takes longer.",
+  "lowResourcesRestart": "The window also uses less memory (no GPU, a single page process) from the next time the program starts."
 }

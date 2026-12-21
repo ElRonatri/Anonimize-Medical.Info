@@ -208,6 +208,21 @@ def _ocr_tesseract(pdf_page: PdfPage, resolution: int = 300) -> list[str]:
     return [line.rstrip() for line in proc.stdout.decode("utf-8", "replace").splitlines()]
 
 
+def release_engines() -> bool:
+    """Libera el motor de OCR cargado en este proceso (modelos de RapidOCR, ~150 MB).
+
+    Se vuelve a cargar solo al siguiente uso. Devuelve True si había algo que liberar.
+    """
+    global _rapid_engine
+    with _lock:
+        loaded, _rapid_engine = _rapid_engine is not None, None
+    if loaded:
+        import gc
+
+        gc.collect()
+    return loaded
+
+
 def _get_rapid() -> Any:  # rapidocr.RapidOCR (dependencia opcional)
     global _rapid_engine
     with _lock:

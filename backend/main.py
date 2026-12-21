@@ -54,6 +54,9 @@ class Config:
     probe_crash: bool = False
     probe_hold: float = 5.0
     probe_deadline: float = 600.0
+    low_resources: bool = False
+    memory_probe: Path | None = None
+    probe_idle: float = 70.0
 
 
 def dev_mode_allowed(requested: bool, frozen: bool) -> bool:
@@ -82,6 +85,13 @@ def parse_args(argv: list[str] | None = None) -> Config:
     probe.add_argument("--probe-crash", action="store_true", help="terminar de golpe al final (simula un fallo)")
     probe.add_argument("--probe-hold", type=float, default=5.0, help="segundos con la ventana abierta al final")
     probe.add_argument("--probe-deadline", type=float, default=600.0, help="plazo máximo de la sonda (segundos)")
+    parser.add_argument("--low-resources", action="store_true",
+                        help="modo «Ahorro de recursos» aunque no esté activado en las preferencias")
+    memory = parser.add_argument_group("sonda de memoria (CI)")
+    memory.add_argument("--memory-probe", type=Path, metavar="INFORME",
+                        help="usar la ventana real, hacer OCR y medir la memoria (JSON; ver memory_probe.py)")
+    memory.add_argument("--probe-idle", type=float, default=70.0,
+                        help="segundos de reposo tras el OCR antes de la última medición")
     args = parser.parse_args(argv)
     if args.privacy_probe and len(args.probe_sentinel.split()) < 3:
         parser.error("--privacy-probe requiere --probe-sentinel con nombre y dos apellidos")
@@ -89,7 +99,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
                   self_test_report=args.self_test_report, expect_ocr=args.expect_ocr,
                   expect_ner=args.expect_ner, privacy_probe=args.privacy_probe,
                   probe_sentinel=args.probe_sentinel, probe_crash=args.probe_crash, probe_hold=args.probe_hold,
-                  probe_deadline=args.probe_deadline)
+                  probe_deadline=args.probe_deadline, low_resources=args.low_resources,
+                  memory_probe=args.memory_probe, probe_idle=args.probe_idle)
 
 
 # --------------------------------------------------------------------------- autoprueba
@@ -256,6 +267,7 @@ def run_window(config: Config, on_loaded: Callable[[Any, Any], None] | None = No
     import webview
 
     import appdata
+    import resources
     from api import Api
 
     dev = config.dev
@@ -268,6 +280,10 @@ def run_window(config: Config, on_loaded: Callable[[Any, Any], None] | None = No
     # iniciar, por si un cierre por error dejó restos. Las preferencias van a prefs.json (backend).
     profile = appdata.webview_profile_dir()
     appdata.cleanup_webview_profile(profile)
+    # «Ahorro de recursos»: la ventana arranca con menos procesos (ver appdata.LOW_RESOURCE_ARGS).
+    prefs = appdata.PrefStore()
+    low = config.low_resources or prefs.load().get(resources.PREF_KEY) is True
+    appdata.set_low_resources(low)
     appdata.configure_webview2_environment()
     if sys.platform == "win32":
         try:  # el mismo módulo que usará webview.start() (queda en caché)
@@ -279,7 +295,7 @@ def run_window(config: Config, on_loaded: Callable[[Any, Any], None] | None = No
         except Exception as exc:
             logging.getLogger(__name__).warning("No se pudo preparar WebView2 (%s)", type(exc).__name__)
 
-    api = Api()
+    api = Api(prefs, low_resources=config.low_resources)
     window = webview.create_window(
         APP_TITLE,
         url=url,
@@ -333,6 +349,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(payload)
         return 0 if report.get("ok") else 1
+
+    if config.memory_probe:
+        import memory_probe
+
+        return memory_probe.run(config, config.memory_probe, run_window, idle=config.probe_idle)
 
     if config.privacy_probe:
         import privacy_probe
