@@ -223,7 +223,6 @@ jobs:
             if ($idle -ne 1) { throw "En reposo ($mode) quedan $idle procesos de la aplicación" }
           }
           if ($a.workers -ne 1) { throw "«Ahorro de recursos» usó $($a.workers) procesos" }
-          if ($a.webview2_args -notcontains "--disable-gpu") { throw "«Ahorro de recursos» sin argumentos de WebView2" }
           $rows = foreach ($k in @("window_open", "ocr_peak", "after_ocr", "idle")) {
             "| $k | $($n.measurements.$k.working_set_mb) MB ($($n.measurements.$k.processes) proc.) | $($a.measurements.$k.working_set_mb) MB ($($a.measurements.$k.processes) proc.) |"
           }

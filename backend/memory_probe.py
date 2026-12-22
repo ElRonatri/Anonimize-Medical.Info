@@ -53,7 +53,7 @@ def run(config: Any, out_path: Path, run_window: Callable[..., None], idle: floa
     def drive(window: Any, api: Any) -> None:
         try:
             report["low_resources"] = api.low_resources()
-            report["webview2_args"] = list(appdata.webview2_args())
+            report["webview2_args"] = list(appdata.WEBVIEW2_ARGS)
             report["ocr_engines"] = ocr.available_engines()
             report["stage"] = "ventana abierta"
             time.sleep(settle)  # la interfaz termina de cargar y WebView2 se estabiliza

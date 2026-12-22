@@ -272,11 +272,6 @@ export default function OptionsPanel({ options, onChange, info, lowResources = f
           label={t('lowResources')}
           hint={t('lowResourcesHint')}
         />
-        {lowResources && (
-          <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-400" data-testid="low-resources-note">
-            {t('lowResourcesRestart')}
-          </p>
-        )}
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400">{t('maxWorkers')}</span>
           <select

@@ -279,6 +279,5 @@
   "censorUndoHint": "Ctrl+Z para deshacer ({0} s)",
   "censorUndone": "Se quitó «{0}» de palabras a censurar.",
   "lowResources": "Ahorro de recursos",
-  "lowResourcesHint": "Para equipos con poca memoria: un solo proceso y el OCR se libera apenas termina. El OCR de lotes grandes tarda más.",
-  "lowResourcesRestart": "La ventana también usa menos memoria (sin GPU, un solo proceso de página) desde el próximo inicio del programa."
+  "lowResourcesHint": "Para equipos con poca memoria: un solo proceso y el OCR se libera apenas termina. El OCR de lotes grandes tarda más."
 }

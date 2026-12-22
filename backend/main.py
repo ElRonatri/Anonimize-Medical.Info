@@ -267,7 +267,6 @@ def run_window(config: Config, on_loaded: Callable[[Any, Any], None] | None = No
     import webview
 
     import appdata
-    import resources
     from api import Api
 
     dev = config.dev
@@ -280,10 +279,7 @@ def run_window(config: Config, on_loaded: Callable[[Any, Any], None] | None = No
     # iniciar, por si un cierre por error dejó restos. Las preferencias van a prefs.json (backend).
     profile = appdata.webview_profile_dir()
     appdata.cleanup_webview_profile(profile)
-    # «Ahorro de recursos»: la ventana arranca con menos procesos (ver appdata.LOW_RESOURCE_ARGS).
     prefs = appdata.PrefStore()
-    low = config.low_resources or prefs.load().get(resources.PREF_KEY) is True
-    appdata.set_low_resources(low)
     appdata.configure_webview2_environment()
     if sys.platform == "win32":
         try:  # el mismo módulo que usará webview.start() (queda en caché)

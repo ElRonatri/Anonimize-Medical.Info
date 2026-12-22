@@ -48,26 +48,13 @@ def test_low_resources_pref_only_accepts_booleans(tmp_path, monkeypatch):
     assert not store.set("lowResources", "si")
 
 
-def test_webview2_args_follow_the_mode():
-    try:
-        appdata.set_low_resources(False)
-        assert appdata.webview2_args() == appdata.WEBVIEW2_ARGS
-        appdata.set_low_resources(True)
-        args = appdata.webview2_args()
-        assert set(appdata.WEBVIEW2_ARGS) <= set(args)  # privacidad: nunca se pierden
-        assert "--renderer-process-limit=1" in args and "--disable-gpu" in args
-        env: dict[str, str] = {}
-        appdata.configure_webview2_environment(env)
-        assert "--disable-gpu" in env[appdata.WEBVIEW2_ARGS_ENV]
-
-        class Props:
-            AdditionalBrowserArguments = "--pywebview"
-
-        props = Props()
-        appdata._append_args(props)
-        assert "--renderer-process-limit=1" in props.AdditionalBrowserArguments
-    finally:
-        appdata.set_low_resources(False)
+def test_low_resources_does_not_touch_the_window(api):
+    # Medido en Windows: limitar procesos o quitar la GPU de WebView2 no bajaba la memoria.
+    # La ventana arranca igual en ambos modos; el ahorro está en el OCR.
+    env: dict[str, str] = {}
+    appdata.configure_webview2_environment(env)
+    assert env[appdata.WEBVIEW2_ARGS_ENV] == " ".join(appdata.WEBVIEW2_ARGS)
+    assert not hasattr(appdata, "set_low_resources")
 
 
 # --------------------------------------------------------------------------- API
