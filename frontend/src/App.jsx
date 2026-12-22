@@ -63,6 +63,8 @@ export default function App() {
   const [info, setInfo] = useState(null)
   const [backendMissing, setBackendMissing] = useState(false)
 
+  // «Ahorro de recursos»: preferencia propia (el backend la lee para el OCR y al abrir la ventana).
+  const [lowResources, setLowResources] = useState(() => loadPref('lowResources', false) === true)
   const [options, setOptions] = useState(() => ({ ...DEFAULT_OPTIONS, ...persistable(loadPref('options', {})) }))
   const [excluded, setExcluded] = useState([])
 
@@ -551,7 +553,16 @@ export default function App() {
             onOnlyCustomChange={(v) => setOptions((o) => ({ ...o, only_custom: v }))}
             entities={result?.entities}
           />
-          <OptionsPanel options={options} onChange={setOptions} info={info} />
+          <OptionsPanel
+            options={options}
+            onChange={setOptions}
+            info={info}
+            lowResources={lowResources}
+            onLowResourcesChange={(v) => {
+              setLowResources(v)
+              savePref('lowResources', v)
+            }}
+          />
         </aside>
 
         <section className="flex min-h-[32rem] flex-col gap-4 lg:min-h-0">

@@ -7,6 +7,22 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-22
+
+### Agregado
+- **Ahorro de recursos** (Opciones → Rendimiento): para equipos con poca memoria. Usa un solo
+  proceso de OCR y lo libera apenas termina cada lote. Medido en Windows con 4 PDF escaneados: el
+  pico baja de ~1300 MB a ~760 MB (−42 %). El OCR de lotes grandes tarda más.
+- Sonda de memoria en el CI de Windows (`--memory-probe`): mide la RAM de todo el árbol de
+  procesos (ventana WebView2 y OCR incluidos) con la ventana abierta, durante y después de un lote
+  de OCR, en modo normal y en «Ahorro de recursos»; el resumen del CI muestra la tabla.
+
+### Cambiado
+- Los procesos de OCR en paralelo y los modelos de OCR se **liberan tras 1 minuto sin uso** (antes
+  quedaban cargados hasta cerrar el programa). Medido en Windows: tras un lote, la memoria vuelve
+  de ~880 MB a ~440 MB, lo mismo que con la ventana recién abierta. El siguiente lote los vuelve a
+  crear.
+
 ## [1.4.0] - 2026-12-20
 
 Censurar desde el resultado con **clic derecho** sobre el texto seleccionado, con **Ctrl+Z** para

@@ -194,6 +194,40 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Se encontró el dato centinela en el disco" }
           Get-ChildItem -Force -Recurse $appDirs -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table
           "### Privacidad en disco (${{ inputs.variant }})`nCentinela no encontrado; perfil borrado; crashpad-handler: $crashpad" >> $env:GITHUB_STEP_SUMMARY
+      - name: Memoria (ventana real + OCR; normal y «Ahorro de recursos»)
+        if: inputs.variant == 'ocr' || inputs.variant == 'tesseract'
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $exe = Resolve-Path "dist\AnonimizeMedical\AnonimizeMedical.exe"
+          $out = Join-Path $env:RUNNER_TEMP "memory-probe"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $env:ANONIMIZE_DATA_DIR = Join-Path $out "datos"
+          $reports = @{}
+          foreach ($mode in @("normal", "ahorro")) {
+            $report = Join-Path $out "$mode.json"
+            $cliArgs = @("--memory-probe", "`"$report`"", "--probe-idle", $(if ($mode -eq "ahorro") { "10" } else { "70" }))
+            if ($mode -eq "ahorro") { $cliArgs += "--low-resources" }
+            $p = Start-Process -FilePath $exe -ArgumentList $cliArgs -PassThru
+            $null = $p.Handle
+            if (-not $p.WaitForExit(420000)) { & taskkill /PID $p.Id /T /F | Out-Null; throw "La sonda de memoria ($mode) no terminó" }
+            Get-Content $report
+            $data = Get-Content $report -Raw | ConvertFrom-Json
+            if (-not $data.ok -or $data.error) { throw "La sonda de memoria ($mode) falló" }
+            $reports[$mode] = $data
+          }
+          $n = $reports["normal"]; $a = $reports["ahorro"]
+          # Tras el reposo sólo debe quedar el proceso principal (los de OCR se cerraron).
+          foreach ($mode in @("normal", "ahorro")) {
+            $idle = $reports[$mode].measurements.idle.by_name."anonimizemedical.exe".processes
+            if ($idle -ne 1) { throw "En reposo ($mode) quedan $idle procesos de la aplicación" }
+          }
+          if ($a.workers -ne 1) { throw "«Ahorro de recursos» usó $($a.workers) procesos" }
+          $rows = foreach ($k in @("window_open", "ocr_peak", "after_ocr", "idle")) {
+            "| $k | $($n.measurements.$k.working_set_mb) MB ($($n.measurements.$k.processes) proc.) | $($a.measurements.$k.working_set_mb) MB ($($a.measurements.$k.processes) proc.) |"
+          }
+          ("### Memoria (${{ inputs.variant }})`n| Etapa | Normal | Ahorro de recursos |`n|---|---|---|`n" + ($rows -join "`n") +
+            "`n`nOCR: normal $($n.ocr_seconds) s con $($n.workers) procesos · ahorro $($a.ocr_seconds) s con 1") >> $env:GITHUB_STEP_SUMMARY
       - name: Variante base sin motores pesados
         if: inputs.variant == 'base'
         shell: pwsh

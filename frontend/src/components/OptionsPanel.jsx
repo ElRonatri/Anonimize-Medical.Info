@@ -68,7 +68,7 @@ function TermList({ id, label, hint, placeholder, value, onApply, tone = 'defaul
   )
 }
 
-export default function OptionsPanel({ options, onChange, info }) {
+export default function OptionsPanel({ options, onChange, info, lowResources = false, onLowResourcesChange }) {
   const { t } = useI18n()
   const set = (key) => (value) => onChange({ ...options, [key]: value })
   const engines = info?.ocr?.engines ?? []
@@ -265,10 +265,18 @@ export default function OptionsPanel({ options, onChange, info }) {
         <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-400">{t('pdfHint')}</p>
 
         <SectionTitle icon={Cpu}>{t('sectionPerformance')}</SectionTitle>
+        <Toggle
+          id="low-resources"
+          checked={!!lowResources}
+          onChange={onLowResourcesChange}
+          label={t('lowResources')}
+          hint={t('lowResourcesHint')}
+        />
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400">{t('maxWorkers')}</span>
           <select
-            value={String(options.max_workers ?? 'auto')}
+            value={lowResources ? '1' : String(options.max_workers ?? 'auto')}
+            disabled={!!lowResources}
             onChange={(e) => set('max_workers')(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}
             className={selectClass}
           >

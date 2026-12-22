@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import resources
 from anonymizer import ExtractionError, __version__, anonymize_document, identifiers, load_text, ner, ocr, parallel
 from anonymizer.document import Document
 from anonymizer.exporters import FORMATS, export_bytes
@@ -47,6 +48,9 @@ COMBINED_NAME = "documentos_agrupados"
 # Se usa paralelo con OCR forzado, con lotes grandes (los escaneos pesan cientos de KB por página)
 # o si los procesos ya están activos. Medición en docs/benchmarks.md.
 PARALLEL_MIN_BYTES = 1024 * 1024
+
+
+_STOP = ""  # en la cola: termina el hilo de trabajo
 
 
 def _dialog_type(name: str) -> Any:
@@ -149,8 +153,10 @@ class Job:
 
 
 class Api:
-    def __init__(self, prefs: PrefStore | None = None) -> None:
+    def __init__(self, prefs: PrefStore | None = None, low_resources: bool = False) -> None:
         self._prefs = prefs or PrefStore()
+        self._force_low = low_resources  # --low-resources (CI); si no, la preferencia
+        self._idle_pending = False  # hay procesos o modelos de OCR que liberar tras el lote
         self._window: Any | None = None  # webview.Window; privado: pywebview no expone atributos que empiezan con "_"
         self._lock = threading.RLock()
         self._items: dict[str, Item] = {}
@@ -176,6 +182,10 @@ class Api:
             return _error("write_error")
         return {"ok": saved} if saved else _error("invalid_pref")
 
+    def low_resources(self) -> bool:
+        """Modo «Ahorro de recursos» (preferencia del usuario o --low-resources)."""
+        return self._force_low or self._prefs.load().get(resources.PREF_KEY) is True
+
     # ------------------------------------------------------------------ info
     def get_app_info(self) -> JSONDict:
         return {
@@ -189,6 +199,7 @@ class Api:
             "ner": ner.info(),
             "cpu_count": parallel.cpu_count(),
             "default_workers": parallel.default_workers(),
+            "low_resources": self.low_resources(),
         }
 
     # ------------------------------------------------------------------ selección de archivos
@@ -252,8 +263,9 @@ class Api:
         with self._lock:
             self._job_counter += 1
             num = self._job_counter
-        job = Job(id=uuid.uuid4().hex[:12], item_ids=ids, options=opts, num=num,
-                  workers=parallel.resolve_workers(opts.get("max_workers")))
+        # Ahorro de recursos: un solo proceso (el OCR corre en este mismo, sin procesos extra).
+        workers = 1 if self.low_resources() else parallel.resolve_workers(opts.get("max_workers"))
+        job = Job(id=uuid.uuid4().hex[:12], item_ids=ids, options=opts, num=num, workers=workers)
         with self._lock:
             self._jobs[job.id] = job
             if not ids:
@@ -303,7 +315,9 @@ class Api:
         return {"ok": True}
 
     def shutdown(self) -> None:
-        """Detiene los procesos de extracción (al cerrar la aplicación)."""
+        """Detiene los procesos de extracción y el hilo de trabajo (al cerrar la aplicación)."""
+        if self._worker is not None and self._worker.is_alive():
+            self._queue.put(_STOP)
         with self._lock:
             pool, self._pool = self._pool, None
         if pool is not None:
@@ -315,9 +329,24 @@ class Api:
                 self._items.pop(i, None)
         return {"ok": True}
 
+    def _release_idle(self) -> None:
+        """Sin lotes pendientes: cierra los procesos de extracción y libera el motor de OCR."""
+        self._idle_pending = False
+        self._discard_pool()
+        ocr.release_engines()
+
     def _work(self) -> None:
         while True:
-            job_id = self._queue.get()
+            if self._idle_pending:
+                try:
+                    job_id = self._queue.get(timeout=resources.idle_release_seconds(self.low_resources()))
+                except queue.Empty:
+                    self._release_idle()
+                    continue
+            else:
+                job_id = self._queue.get()
+            if job_id == _STOP:
+                return
             with self._lock:
                 job = self._jobs.get(job_id)
             if job is None:
@@ -340,6 +369,7 @@ class Api:
             with self._lock:
                 job.current = None
                 job.done = True
+            self._idle_pending = True
 
     # ---------------------------------------------------------------- modo secuencial (1 proceso)
     def _run_sequential(self, job: Job, ids: list[str]) -> None:

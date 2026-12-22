@@ -189,6 +189,7 @@ PREF_RULES: dict[str, Any] = {
     "theme": lambda v: v if v in ("light", "dark") else None,
     "exportGeneric": lambda v: v if isinstance(v, bool) else None,
     "responsibleUseDismissed": lambda v: v if isinstance(v, bool) else None,
+    "lowResources": lambda v: v if isinstance(v, bool) else None,
     "options": _options,
 }
 
