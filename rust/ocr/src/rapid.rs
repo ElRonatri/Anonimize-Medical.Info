@@ -5,6 +5,7 @@
 use crate::geom::{self, Pt};
 use crate::image::{perspective, Image};
 use ort::session::builder::GraphOptimizationLevel;
+use ort::execution_providers::CPUExecutionProvider;
 use ort::session::Session;
 use ort::value::Tensor;
 use std::path::{Path, PathBuf};
@@ -98,7 +99,14 @@ impl Rapid {
     pub fn load(models: &Models, runtime: &Path, threads: Option<usize>) -> Result<Self, String> {
         init_runtime(runtime)?;
         let open = |path: &Path| -> Result<Session, String> {
-            let mut b = Session::builder().map_err(err)?.with_optimization_level(GraphOptimizationLevel::Level3).map_err(err)?;
+            // Sin arena de memoria de la CPU, como RapidOCR (`enable_cpu_mem_arena: false`): la
+            // arena conserva el pico de cada imagen (en Windows, +~500 MB tras un lote de OCR).
+            let mut b = Session::builder()
+                .map_err(err)?
+                .with_optimization_level(GraphOptimizationLevel::Level3)
+                .map_err(err)?
+                .with_execution_providers([CPUExecutionProvider::default().with_arena_allocator(false).build()])
+                .map_err(err)?;
             if let Some(n) = threads {
                 b = b.with_intra_threads(n).map_err(err)?.with_inter_threads(1).map_err(err)?;
             }
