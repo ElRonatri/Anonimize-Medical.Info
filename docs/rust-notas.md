@@ -100,3 +100,32 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
   plantilla). Es más privado; Word lo abre igual.
 - Sin comprimir: un .docx típico pesa ~25 KB más que el de Python (~40 KB).
 - Caracteres de control no válidos en XML: Python fallaría al exportar; Rust los omite.
+
+## Parte 4 · OCR
+
+- Crate `rust/ocr`. Tesseract siempre (llama a su ejecutable; PNG por stdin, texto por stdout,
+  sin temporales, stderr descartado, sin ventana de consola en Windows). RapidOCR con la
+  feature `rapidocr` (compilación "OCR"): mismos modelos ONNX y onnxruntime cargado en
+  ejecución con `ort` 2.0.0-rc.10 (MIT/Apache, `load-dynamic`: no descarga nada al compilar).
+  Suma ~0,5 MB al ejecutable; onnxruntime (~12 MB) y modelos (~31 MB) van sólo en esa variante.
+- Búsqueda: `TESSERACT_CMD`, `tesseract/` junto al exe, PATH, rutas de Windows; modelos en
+  `ANONIMIZE_OCR_MODELS` o `models/rapidocr/` junto al exe; onnxruntime en
+  `ANONIMIZE_ONNXRUNTIME` o junto al exe. `ANONIMIZE_APP_DIR` agrega otra carpeta base.
+- Port propio de lo que RapidOCR toma de OpenCV/pyclipper/shapely: resize lineal en punto fijo,
+  contornos, rectángulo mínimo, expansión redondeada tipo Clipper, recorte en perspectiva
+  bicúbico, clasificador de 180° y decodificación CTC. Sin crates de imagen.
+- `scripts/golden_ocr.py` crea 4 PDF escaneados (normal, otro, imagen al revés y página con
+  /Rotate 90) y guarda líneas, palabras, documento extraído y PDF censurado de Python.
+  **Tesseract: idéntico. RapidOCR: mismo texto, mismo documento y mismos recuadros; cajas a
+  ≤0,43 pt (menos de 1 píxel).**
+- CI instala `tesseract-ocr` + `tesseract-ocr-spa` y `rapidocr==3.10.1`/`onnxruntime==1.29.0`
+  sólo para tomar sus modelos y biblioteca, y exige ambos motores (`ANONIMIZE_REQUIRE_OCR`).
+
+### Para decidir después
+- `release()` libera RapidOCR (lo usará la parte 5 tras el reposo, como en Python).
+- Si la mediabox no empieza en (0,0), Python desplaza las palabras OCR por esa diferencia al
+  censurar; Rust las deja sobre la imagen (lo correcto). Caso raro; sin prueba dorada.
+- No se emula el recorte de pdfplumber cuando `page.bbox != cropbox` (páginas recortadas con
+  `Page.crop`, que la app no usa).
+- La salida de Tesseract depende de su versión y de los `traineddata`: el dorado es de
+  Tesseract 5.3.4 con los datos de Ubuntu 24.04.

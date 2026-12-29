@@ -1,0 +1,23 @@
+[package]
+name = "anonimizer-ocr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Tesseract se usa llamando a su ejecutable (sin crates nuevos).
+# Feature opcional `rapidocr` (compilación "OCR", más pesada): ort (MIT/Apache) con carga dinámica
+# de onnxruntime (MIT), sin descargas al compilar ni en ejecución. Suma ~0,5 MB al ejecutable;
+# onnxruntime (~12 MB) y los modelos (~31 MB) se copian junto a la aplicación sólo en esa
+# compilación.
+[features]
+default = []
+rapidocr = ["dep:ort"]
+
+[dependencies]
+anonimizer-pdf = { path = "../pdf" }
+serde_json = "1"
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic", "std"], optional = true }
+
+[dev-dependencies]
+anonimizer-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }

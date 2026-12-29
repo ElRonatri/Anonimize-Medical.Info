@@ -215,6 +215,14 @@ pub struct Rgb {
 }
 
 pub fn render_rgb(page: &Page, scale: f64) -> Result<Rgb, String> {
+    render_rgb_flags(page, scale, 0)
+}
+
+/// Banderas con las que pdfplumber renderiza para OCR (`to_image`, sin suavizado y con
+/// anotaciones): FPDF_ANNOT | NO_SMOOTHTEXT | NO_SMOOTHIMAGE | NO_SMOOTHPATH.
+pub const OCR_RENDER_FLAGS: i32 = 0x01 | 0x1000 | 0x2000 | 0x4000;
+
+pub fn render_rgb_flags(page: &Page, scale: f64, flags: i32) -> Result<Rgb, String> {
     let b = page.b;
     let (w_pt, h_pt) = page.display_size();
     let (w, h) = ((w_pt * scale).ceil().max(1.0) as i32, (h_pt * scale).ceil().max(1.0) as i32);
@@ -224,7 +232,7 @@ pub fn render_rgb(page: &Page, scale: f64) -> Result<Rgb, String> {
             return Err("render_failed".into());
         }
         b.FPDFBitmap_FillRect(bitmap, 0, 0, w, h, 0xFFFF_FFFF);
-        b.FPDF_RenderPageBitmap(bitmap, page.handle, 0, 0, w, h, 0, 0);
+        b.FPDF_RenderPageBitmap(bitmap, page.handle, 0, 0, w, h, 0, flags as _);
         let stride = b.FPDFBitmap_GetStride(bitmap) as usize;
         let buf = std::slice::from_raw_parts(b.FPDFBitmap_GetBuffer(bitmap) as *const u8, stride * h as usize);
         let mut data = Vec::with_capacity(w as usize * h as usize * 3);

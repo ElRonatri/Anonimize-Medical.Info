@@ -107,12 +107,26 @@ jobs:
         run: |
           pip install pypdfium2
           echo "ANONIMIZE_PDFIUM=$(python -c 'import pypdfium2_raw, pathlib; print(next(pathlib.Path(pypdfium2_raw.__file__).parent.glob("*pdfium*.so")))')" >> "$GITHUB_ENV"
+      # OCR: Tesseract de Ubuntu (el mismo con que se generó rust/golden/ocr.jsonl) y los modelos
+      # y onnxruntime del paquete rapidocr de Python (los mismos que se empaquetan).
+      - name: Motores de OCR para las pruebas
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-spa
+          pip install "rapidocr==3.10.1" "onnxruntime==1.29.0"
+          python - >> "$GITHUB_ENV" <<'PY'
+          import pathlib, rapidocr, onnxruntime
+          print("ANONIMIZE_OCR_MODELS=" + str(pathlib.Path(rapidocr.__file__).parent / "models"))
+          print("ANONIMIZE_ONNXRUNTIME=" + str(next((pathlib.Path(onnxruntime.__file__).parent / "capi").glob("libonnxruntime.so*"))))
+          PY
       - name: Pruebas (mismo resultado que el motor Python)
         env:
           ANONIMIZE_REQUIRE_PDFIUM: "1"
-        run: cargo test --locked
+          ANONIMIZE_REQUIRE_OCR: "1"
+        run: cargo test --locked --release --all-features
       - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --all-features -- -D warnings
 
   build-windows:
     name: Build Windows (${{ matrix.variant }})

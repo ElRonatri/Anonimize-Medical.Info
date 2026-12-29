@@ -18,6 +18,7 @@ samples/
 *.pdf
 # Excepción: PDF sintéticos de las pruebas (datos ficticios) para el corpus dorado de Rust.
 !rust/golden/pdf/*.pdf
+!rust/golden/ocr/*.pdf
 
 # Sistema
 .DS_Store
