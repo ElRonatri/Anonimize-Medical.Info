@@ -195,7 +195,8 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
 
 - En Windows, WebView2 suelta el perfil unos segundos después de cerrar la ventana: al cerrar
   se reintenta hasta ~18 s (al iniciar, 3 s como en Python). La sonda informa cuánto tardó
-  (`profile_cleanup_seconds`). Primera corrida del CI: autoprueba OK en las dos variantes
+  (`profile_cleanup_seconds`). Ojo: tras cerrar la última ventana no hay que llamar
+  `app.exit` (con el bucle ya terminado, Tauri hace `process::exit` y corta la limpieza). Primera corrida del CI: autoprueba OK en las dos variantes
   (RapidOCR incluido), interfaz, OCR, exportación y PDF censurado OK; sólo fallaba el borrado.
 
 ### Para decidir después
@@ -204,3 +205,22 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
 - No hay variante `rust` con Tesseract empaquetado (Python sí tiene `tesseract`). La Rust
   usa el Tesseract del equipo si está instalado.
 - Sin instalador (NSIS de Tauri está configurado pero el CI publica un ZIP, como Python).
+
+## Parte 7 · NER (no se hizo)
+
+- Queda fuera, como permitía el plan. La variante NER de Python usa spaCy (`xx_ent_wiki_sm`),
+  que no existe en Rust. Igualarla exigiría convertir o cambiar el modelo (por ejemplo a ONNX
+  con `ort`), con otro tamaño y otro resultado: no pasaría las pruebas doradas.
+- La versión Rust informa `ner.available = false`; la interfaz ya oculta la opción en ese caso.
+
+### Para decidir después
+- Si se quiere NER en Rust: elegir un modelo ONNX de NER en español (licencia y tamaño), como
+  variante optativa (`rust-ner`), y aceptar que no será idéntico a spaCy.
+
+## Pendientes generales (al volver)
+- Revisar a mano la app Windows (ZIP del artefacto `AnonimizeMedical-windows-rust*` del CI):
+  diálogos, copiar al portapapeles, arrastrar archivos.
+- Comparar memoria y tamaño con la variante Python en el resumen del CI.
+- Lotes en paralelo (ver parte 5).
+- Fallas al azar vistas en el CI, ajenas a la versión Rust: `test_parallel` (Python 3.10,
+  tiempos) y axe «claro · resultado» (contraste de un botón, quizá en plena transición).

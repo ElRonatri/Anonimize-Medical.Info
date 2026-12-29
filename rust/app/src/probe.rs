@@ -186,11 +186,13 @@ fn b64(data: &[u8]) -> String {
     anonimizer_api::api::b64encode(data)
 }
 
-/// Cierra como el usuario: primero la ventana (WebView2 cierra su navegador), luego la app.
+/// Cierra como el usuario: al destruir la última ventana termina el bucle de Tauri y `main`
+/// borra el perfil y escribe el informe final. No se llama `app.exit` después: con el bucle ya
+/// terminado, Tauri haría `process::exit` y cortaría esa limpieza.
 fn close(app: &AppHandle, window: &WebviewWindow) {
-    let _ = window.destroy();
-    std::thread::sleep(Duration::from_secs(1));
-    app.exit(0);
+    if window.destroy().is_err() {
+        app.exit(0);
+    }
 }
 
 pub struct Privacy {
