@@ -91,6 +91,19 @@ jobs:
       - run: npm run test:e2e
         working-directory: frontend
 
+  rust:
+    name: Rust (motor, pruebas doradas)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pruebas (mismo resultado que el motor Python)
+        run: cargo test --locked
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
   build-windows:
     name: Build Windows (${{ matrix.variant }})
     needs: [lint, test, test-ner, frontend]
