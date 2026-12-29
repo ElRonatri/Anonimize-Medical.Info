@@ -279,5 +279,7 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
 - Windows (CI, 4 PDF escaneados, 3 hilos): pico 1093 MB (antes 872 MB con una sesión; Python
   1185 MB). OCR 7,8 s en paralelo frente a 8,4 s con 1 hilo en la misma corrida (la corrida
   anterior dio 3,4 s y 3,8 s: el equipo del CI varía mucho).
-- Por decidir: si no hay ganancia clara, volver a una sola sesión compartida (es un cambio de
-  una línea en `run_job`: `configure_rapid(1, None)` también en paralelo).
+- **Decisión: se volvió a una sola sesión compartida** también en paralelo
+  (`configure_rapid(1, None)` en `run_job`). El grupo de sesiones queda: los hilos esperan su
+  turno para RapidOCR, y Tesseract sigue en paralelo. Para probar otra vez varias sesiones
+  basta cambiar ese 1.
