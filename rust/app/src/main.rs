@@ -2,14 +2,24 @@
 //! abre una ventana privada y se reenvían las llamadas de la interfaz al comando `api`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod probe;
+
 use anonimizer_api::prefs::{cleanup_profile, webview_profile_dir};
 use anonimizer_api::{selftest, Api, PrefStore, Window};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
 const ACCEPTED: &[&str] = &["pdf", "txt"];
+
+/// Argumentos de WebView2 (Windows): sin informes de fallos (Crashpad) ni rebote al desplazar.
+/// Reemplazan los de Tauri, así que se repiten los suyos (`msWebOOUI,msPdfOOUI,msSmartScreenProtection`).
+#[cfg(windows)]
+const WEBVIEW2_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,ElasticOverscroll \
+--disable-breakpad --disable-crash-reporter";
 
 #[derive(Default)]
 struct Args {
@@ -17,10 +27,21 @@ struct Args {
     self_test_report: Option<PathBuf>,
     expect_ocr: Option<String>,
     low_resources: bool,
+    privacy: Option<PathBuf>,
+    sentinel: String,
+    crash: bool,
+    hold: f64,
+    deadline: f64,
+    memory: Option<PathBuf>,
+    idle: f64,
+}
+
+fn number(it: &mut impl Iterator<Item = String>, name: &str) -> Result<f64, String> {
+    it.next().and_then(|v| v.parse().ok()).ok_or(format!("{name}: falta un número"))
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut args = Args::default();
+    let mut args = Args { hold: 5.0, deadline: 600.0, idle: 70.0, ..Args::default() };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -34,8 +55,18 @@ fn parse_args() -> Result<Args, String> {
                 args.expect_ocr = Some(engine);
             }
             "--low-resources" => args.low_resources = true,
+            "--privacy-probe" => args.privacy = Some(it.next().ok_or("falta la carpeta de la sonda")?.into()),
+            "--probe-sentinel" => args.sentinel = it.next().ok_or("falta el centinela")?,
+            "--probe-crash" => args.crash = true,
+            "--probe-hold" => args.hold = number(&mut it, "--probe-hold")?,
+            "--probe-deadline" => args.deadline = number(&mut it, "--probe-deadline")?,
+            "--memory-probe" => args.memory = Some(it.next().ok_or("falta la ruta del informe")?.into()),
+            "--probe-idle" => args.idle = number(&mut it, "--probe-idle")?,
             other => return Err(format!("argumento desconocido: {other}")),
         }
+    }
+    if args.privacy.is_some() && args.sentinel.split_whitespace().count() < 3 {
+        return Err("--probe-sentinel debe tener tres palabras (p. ej. 'Zxqwerty Centinela Qwmzk')".into());
     }
     Ok(args)
 }
@@ -81,6 +112,9 @@ impl Window for TauriWindow {
 /// Único comando expuesto: la interfaz llama `invoke('api', {method, args})`.
 #[tauri::command]
 async fn api(state: tauri::State<'_, Api>, method: String, args: Vec<Value>) -> Result<Value, String> {
+    if method == probe::PROBE_UI_METHOD && probe::store_ui_result(args.first().cloned().unwrap_or(Value::Null)) {
+        return Ok(json!({"ok": true}));
+    }
     let api = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || api.call(&method, &args)).await.map_err(|e| e.to_string())
 }
@@ -115,13 +149,27 @@ fn main() {
     let profile = webview_profile_dir();
     cleanup_profile(&profile);
     let low = args.low_resources;
+    let privacy = args.privacy.clone().map(|dir| {
+        std::sync::Arc::new(probe::Privacy::start(probe::PrivacyArgs {
+            dir,
+            sentinel: args.sentinel.clone(),
+            crash: args.crash,
+            hold: args.hold,
+            deadline: args.deadline,
+        }))
+    });
+    let memory = args.memory.clone().map(|report| {
+        std::sync::Arc::new(probe::Memory::start(probe::MemoryArgs { report, idle: args.idle, deadline: args.deadline }))
+    });
+    let (privacy_setup, memory_setup) = (privacy.clone(), memory.clone());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![api])
         .setup(move |app| {
             let handle = app.handle().clone();
-            app.manage(Api::new(PrefStore::new(None), low, Some(Box::new(TauriWindow(handle)))));
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let api = Api::new(PrefStore::new(None), low, Some(Box::new(TauriWindow(handle.clone()))));
+            app.manage(api.clone());
+            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Anonimize Medical")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(900.0, 600.0)
@@ -130,17 +178,36 @@ fn main() {
                 .data_directory(webview_profile_dir())
                 .disable_drag_drop_handler() // la zona de soltar es HTML5 (como en PyWebView)
                 .devtools(cfg!(debug_assertions))
-                .build()?;
+                .on_page_load(|_, payload| {
+                    if payload.event() == PageLoadEvent::Finished {
+                        probe::PAGE_LOADED.store(true, Ordering::Relaxed);
+                    }
+                });
+            #[cfg(windows)]
+            let builder = builder.additional_browser_args(WEBVIEW2_ARGS);
+            let window = builder.build()?;
+            if let Some(p) = privacy_setup.clone() {
+                std::thread::spawn(move || p.drive(&handle, &window, &api));
+            } else if let Some(m) = memory_setup.clone() {
+                std::thread::spawn(move || m.drive(&handle, &api));
+            }
             Ok(())
         })
         .build(context)
         .expect("no se pudo iniciar la ventana");
-    app.run(move |handle, event| {
+    let code = app.run_return(move |handle, event| {
         if let RunEvent::Exit = event {
             if let Some(api) = handle.try_state::<Api>() {
                 api.shutdown();
             }
-            cleanup_profile(&profile);
         }
     });
+    // La ventana ya cerró: se borra el perfil (reintenta mientras WebView2 suelta los archivos).
+    cleanup_profile(&profile);
+    let code = match (&privacy, &memory) {
+        (Some(p), _) => p.finish(),
+        (_, Some(m)) => m.exit_code(),
+        _ => code,
+    };
+    std::process::exit(code);
 }

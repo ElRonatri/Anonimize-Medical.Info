@@ -11,6 +11,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Versión experimental en Rust + Tauri (rama `claude/tauri-rust`, carpeta `rust/`). La interfaz
   detecta la ventana Tauri en `api.js` y usa el mismo backend con un solo comando `api`. La
   versión Python no cambia. Detalle en `docs/rust-notas.md`.
+- CI de Windows para la versión Rust (`build-windows-rust.yml`): autoprueba, sondas de privacidad
+  y de memoria con la ventana real, ZIP y SHA-256.
 
 ## [1.5.0] - 2026-12-22
 

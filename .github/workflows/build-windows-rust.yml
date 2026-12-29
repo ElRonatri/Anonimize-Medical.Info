@@ -1,0 +1,251 @@
+name: Build Windows (Rust)
+
+# Workflow reutilizable de la versión Rust + Tauri (rust/app). Compila el ejecutable, arma la
+# carpeta con pdfium (y onnxruntime + modelos en la variante OCR), corre la autoprueba, la sonda de
+# privacidad con la ventana real, la de memoria (variante OCR) y publica el ZIP con su SHA-256.
+# Todo lo que se descarga (pdfium, onnxruntime, modelos) se baja aquí, al compilar; la app nunca
+# descarga nada.
+
+on:
+  workflow_call:
+    inputs:
+      variant:
+        description: "rust | rust-ocr"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows (${{ inputs.variant }})
+    runs-on: windows-latest
+    env:
+      DIST: dist\AnonimizeMedical
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Interfaz
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Ejecutable (cargo)
+        working-directory: rust
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          $features = if ("${{ inputs.variant }}" -eq "rust-ocr") { @("--features", "rapidocr") } else { @() }
+          cargo build --locked --release -p anonimize-medical @features
+      - name: Carpeta de la aplicación (pdfium, OCR)
+        shell: pwsh
+        run: |
+          # pdfium: la misma DLL que empaqueta la versión Python (pypdfium2).
+          pip install pypdfium2
+          New-Item -ItemType Directory -Force $env:DIST | Out-Null
+          Copy-Item rust\target\release\anonimize-medical.exe "$env:DIST\AnonimizeMedical.exe"
+          $raw = python -c "import pypdfium2_raw, pathlib; print(pathlib.Path(pypdfium2_raw.__file__).parent)"
+          Copy-Item (Join-Path $raw "pdfium.dll") $env:DIST
+          Copy-Item LICENSE "$env:DIST\LICENSE.txt"
+          if ("${{ inputs.variant }}" -eq "rust-ocr") {
+            # Los mismos modelos ONNX y onnxruntime que la variante «ocr» de Python.
+            pip install "rapidocr==3.10.1" "onnxruntime==1.29.0"
+            $models = python -c "import rapidocr, pathlib; print(pathlib.Path(rapidocr.__file__).parent / 'models')"
+            $capi = python -c "import onnxruntime, pathlib; print(pathlib.Path(onnxruntime.__file__).parent / 'capi')"
+            New-Item -ItemType Directory -Force "$env:DIST\models\rapidocr" | Out-Null
+            Copy-Item (Join-Path $models "*.onnx") "$env:DIST\models\rapidocr"
+            Copy-Item (Join-Path $capi "onnxruntime.dll") $env:DIST
+            $shared = Join-Path $capi "onnxruntime_providers_shared.dll"
+            if (Test-Path $shared) { Copy-Item $shared $env:DIST }
+          }
+          Get-ChildItem -Recurse $env:DIST | Select-Object FullName, Length | Format-Table -AutoSize
+      - name: Autoprueba del ejecutable (sin ventana ni red)
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP "self-test.json"
+          $env:ANONIMIZE_DATA_DIR = Join-Path $env:RUNNER_TEMP "selftest-data"
+          $cliArgs = @("--self-test", "--self-test-report", "`"$report`"")
+          if ("${{ inputs.variant }}" -eq "rust-ocr") { $cliArgs += @("--expect-ocr", "rapidocr") }
+          $p = Start-Process -FilePath "$env:DIST\AnonimizeMedical.exe" -ArgumentList $cliArgs -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(300000)) { & taskkill /PID $p.Id /T /F | Out-Null; throw "La autoprueba no terminó" }
+          Get-Content $report
+          if ($p.ExitCode -ne 0) { throw "La autoprueba falló (código $($p.ExitCode))" }
+          if (Test-Path $env:ANONIMIZE_DATA_DIR) { throw "La autoprueba escribió en la carpeta de datos" }
+          $v = (Get-Item "$env:DIST\AnonimizeMedical.exe").VersionInfo.ProductVersion
+          Write-Host "Versión del ejecutable: $v"
+          if (-not $v) { throw "El ejecutable no tiene información de versión" }
+      - name: Privacidad en disco (ventana real, dato centinela)
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          function Wait-Probe($proc, $seconds, $label) {
+            $null = $proc.Handle
+            if (-not $proc.WaitForExit($seconds * 1000)) {
+              & taskkill /PID $proc.Id /T /F | Out-Null
+              throw "La sonda ($label) no terminó en $seconds s"
+            }
+            return $proc.ExitCode
+          }
+          # Centinela único por ejecución (se arma al vuelo: no aparece completo en este script).
+          $up = 'ABCDEFHKMNPRSTUVWXZ'.ToCharArray(); $low = 'acdefhkmnprstuvwxz'.ToCharArray()
+          $tok = "$($up | Get-Random)" + (-join (1..9 | ForEach-Object { $low | Get-Random }))
+          $sentinel = "Zxqwerty Centinela $tok"
+          $exe = Resolve-Path "$env:DIST\AnonimizeMedical.exe"
+          $out = Join-Path $env:RUNNER_TEMP "privacy-probe"
+          $wvProfile = Join-Path $env:LOCALAPPDATA "AnonimizeMedical\WebView2"
+          $since = (Get-Date).AddSeconds(-2)
+
+          # Control positivo del escáner.
+          $ctl = "Kontrol" + (-join (1..8 | ForEach-Object { $low | Get-Random }))
+          $ctlFile = Join-Path $env:LOCALAPPDATA "control-escaner.bin"
+          [System.IO.File]::WriteAllBytes($ctlFile, [System.Text.Encoding]::Unicode.GetBytes("x $ctl y"))
+          & ./scripts/scan_residue.ps1 -Token $ctl -Since $since -Roots @($env:LOCALAPPDATA)
+          if ($LASTEXITCODE -ne 1) { throw "El escáner no detectó el control positivo" }
+          Remove-Item $ctlFile
+
+          # 1) Cierre abrupto: el perfil de WebView2 queda en disco...
+          $crash = Start-Process $exe -PassThru -ArgumentList @(
+            "--privacy-probe", "`"$out\crash`"", "--probe-sentinel", "`"$sentinel`"", "--probe-crash",
+            "--probe-hold", "1", "--probe-deadline", "420")
+          $crashCode = Wait-Probe $crash 480 "cierre abrupto"
+          Get-Content "$out\crash\probe-report.json" -ErrorAction SilentlyContinue
+          if ($crashCode -ne 3) { throw "La sonda con cierre abrupto terminó con código $crashCode (se esperaba 3)" }
+          Start-Sleep 5
+          $orphans = @(Get-Process AnonimizeMedical -ErrorAction SilentlyContinue)
+          if ($orphans.Count) { $orphans | Stop-Process -Force; throw "Quedaron $($orphans.Count) procesos tras el cierre abrupto" }
+          $leftover = Test-Path $wvProfile
+          Write-Host "Perfil tras el cierre abrupto: $(if ($leftover) { 'presente (se limpiará al iniciar)' } else { 'ausente' })"
+          Start-Sleep 5
+
+          # 2) ...y la siguiente ejecución normal lo limpia al iniciar y al cerrar.
+          $p = Start-Process $exe -PassThru -ArgumentList @(
+            "--privacy-probe", "`"$out\normal`"", "--probe-sentinel", "`"$sentinel`"", "--probe-hold", "6",
+            "--probe-deadline", "420")
+          $null = $p.Handle
+          $cmdlines = @{}
+          $limit = (Get-Date).AddSeconds(480)
+          while (-not $p.HasExited) {
+            if ((Get-Date) -gt $limit) { & taskkill /PID $p.Id /T /F | Out-Null; throw "La sonda no terminó en 480 s" }
+            Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue |
+              Where-Object { $_.CommandLine -like "*AnonimizeMedical*" } |
+              ForEach-Object { $cmdlines[$_.ProcessId] = $_.CommandLine }
+            Start-Sleep -Milliseconds 300
+          }
+          $p.WaitForExit()
+          Get-Content "$out\normal\probe-report.json"
+          $browser = $cmdlines.Values | Where-Object { $_ -notmatch "--type=" } | Select-Object -First 1
+          $crashpad = @($cmdlines.Values | Where-Object { $_ -match "--type=crashpad-handler" }).Count
+          Write-Host "Procesos de WebView2 observados: $($cmdlines.Count) · crashpad-handler: $crashpad"
+          Write-Host "Navegador: $(if ($browser) { ($browser -split ' ' | Where-Object { $_ -match '^--(user-data-dir|disable-breakpad|disable-crash-reporter|disable-features|incognito|inprivate)' }) -join ' ' })"
+          if ($p.ExitCode -ne 0) { throw "La sonda de privacidad falló (código $($p.ExitCode))" }
+          if (-not $cmdlines.Count) { throw "No se observó WebView2: la ventana no llegó a abrirse" }
+          if (-not $browser -or $browser -notmatch "--disable-breakpad") { throw "WebView2 arrancó sin --disable-breakpad" }
+          Start-Sleep 3
+          if (Test-Path $wvProfile) { throw "El perfil de WebView2 sigue en disco tras cerrar" }
+
+          # 3) Búsqueda del centinela en %TEMP%, %LOCALAPPDATA% y %APPDATA% (texto plano y UTF-16).
+          $appDirs = @((Join-Path $env:APPDATA "AnonimizeMedical"), (Join-Path $env:LOCALAPPDATA "AnonimizeMedical"))
+          & ./scripts/scan_residue.ps1 -Token $tok -Since $since `
+            -Roots @($env:TEMP, $env:LOCALAPPDATA, $env:APPDATA) -Always $appDirs
+          if ($LASTEXITCODE -ne 0) { throw "Se encontró el dato centinela en el disco" }
+          Get-ChildItem -Force -Recurse $appDirs -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table
+          "### Privacidad en disco (${{ inputs.variant }})`nCentinela no encontrado; perfil borrado; crashpad-handler: $crashpad" >> $env:GITHUB_STEP_SUMMARY
+      - name: Memoria (ventana real + OCR; normal y «Ahorro de recursos»)
+        if: inputs.variant == 'rust-ocr'
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          # La app marca cada etapa en el informe; aquí se mide desde fuera todo el árbol de
+          # procesos (aplicación + WebView2) mientras dura cada una.
+          function Get-TreeMemory($root) {
+            $all = @(Get-CimInstance Win32_Process)
+            $tree = @{ [uint32]$root = $true }
+            do {
+              $added = $false
+              foreach ($q in $all) {
+                if ($tree.ContainsKey([uint32]$q.ParentProcessId) -and -not $tree.ContainsKey([uint32]$q.ProcessId)) {
+                  $tree[[uint32]$q.ProcessId] = $true; $added = $true
+                }
+              }
+            } while ($added)
+            $procs = @($all | Where-Object { $tree.ContainsKey([uint32]$_.ProcessId) })
+            $byName = @{}
+            foreach ($q in $procs) {
+              $n = $q.Name.ToLower()
+              if (-not $byName[$n]) { $byName[$n] = @{ processes = 0; working_set_mb = 0.0 } }
+              $byName[$n].processes++; $byName[$n].working_set_mb += $q.WorkingSetSize / 1MB
+            }
+            return @{ processes = $procs.Count
+                      working_set_mb = [math]::Round((($procs | Measure-Object WorkingSetSize -Sum).Sum) / 1MB, 1)
+                      private_mb = [math]::Round((($procs | Measure-Object PrivatePageCount -Sum).Sum) / 1MB, 1)
+                      by_name = $byName }
+          }
+          $exe = Resolve-Path "$env:DIST\AnonimizeMedical.exe"
+          $out = Join-Path $env:RUNNER_TEMP "memory-probe"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $env:ANONIMIZE_DATA_DIR = Join-Path $out "datos"
+          $results = @{}
+          foreach ($mode in @("normal", "ahorro")) {
+            $report = Join-Path $out "$mode.json"
+            $cliArgs = @("--memory-probe", "`"$report`"", "--probe-idle", $(if ($mode -eq "ahorro") { "10" } else { "70" }))
+            if ($mode -eq "ahorro") { $cliArgs += "--low-resources" }
+            $p = Start-Process -FilePath $exe -ArgumentList $cliArgs -PassThru
+            $null = $p.Handle
+            $m = @{}
+            $limit = (Get-Date).AddSeconds(420)
+            while (-not $p.HasExited) {
+              if ((Get-Date) -gt $limit) { & taskkill /PID $p.Id /T /F | Out-Null; throw "La sonda de memoria ($mode) no terminó" }
+              try { $stage = (Get-Content $report -Raw -ErrorAction Stop | ConvertFrom-Json).stage } catch { $stage = $null }
+              if ($stage -in @("window_open", "ocr_peak", "after_ocr", "idle")) {
+                $sample = Get-TreeMemory $p.Id
+                if ($stage -ne "ocr_peak" -or -not $m[$stage] -or $sample.working_set_mb -gt $m[$stage].working_set_mb) { $m[$stage] = $sample }
+              }
+              Start-Sleep -Milliseconds 500
+            }
+            $p.WaitForExit()
+            Get-Content $report
+            $data = Get-Content $report -Raw | ConvertFrom-Json
+            if ($p.ExitCode -ne 0 -or -not $data.ok) { throw "La sonda de memoria ($mode) falló" }
+            foreach ($k in @("window_open", "ocr_peak", "after_ocr", "idle")) { if (-not $m[$k]) { throw "Sin medición en la etapa $k ($mode)" } }
+            $idleApp = $m["idle"].by_name["anonimizemedical.exe"].processes
+            if ($idleApp -ne 1) { throw "En reposo ($mode) hay $idleApp procesos de la aplicación" }
+            $results[$mode] = @{ data = $data; m = $m }
+            $m | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $out "$mode-medidas.json")
+          }
+          $n = $results["normal"]; $a = $results["ahorro"]
+          $rows = foreach ($k in @("window_open", "ocr_peak", "after_ocr", "idle")) {
+            "| $k | $($n.m[$k].working_set_mb) MB ($($n.m[$k].processes) proc.) | $($a.m[$k].working_set_mb) MB ($($a.m[$k].processes) proc.) |"
+          }
+          ("### Memoria (${{ inputs.variant }})`n| Etapa | Normal | Ahorro de recursos |`n|---|---|---|`n" + ($rows -join "`n") +
+            "`n`nOCR: normal $($n.data.ocr_seconds) s · ahorro $($a.data.ocr_seconds) s (lotes secuenciales)") >> $env:GITHUB_STEP_SUMMARY
+      - name: Tamaño de la variante
+        shell: pwsh
+        run: |
+          $bytes = (Get-ChildItem -Recurse $env:DIST | Measure-Object -Sum Length).Sum
+          $exe = (Get-Item "$env:DIST\AnonimizeMedical.exe").Length
+          $mb = [math]::Round($bytes / 1MB, 1); $exeMb = [math]::Round($exe / 1MB, 1)
+          Write-Host "Tamaño ${{ inputs.variant }}: $mb MB (ejecutable $exeMb MB)"
+          "| ${{ inputs.variant }} | $mb MB (ejecutable $exeMb MB) |" >> $env:GITHUB_STEP_SUMMARY
+      - name: ZIP + SHA-256
+        shell: pwsh
+        run: |
+          $version = python -c "import sys; sys.path.insert(0, 'backend'); import anonymizer; print(anonymizer.__version__)"
+          New-Item -ItemType Directory -Force release | Out-Null
+          $zip = "release\AnonimizeMedical-$version-windows-${{ inputs.variant }}.zip"
+          Compress-Archive -Path $env:DIST -DestinationPath $zip
+          python scripts/checksums.py create release -o "release\SHA256SUMS-${{ inputs.variant }}.txt"
+          "**${{ inputs.variant }}**: ``$(Get-Content "release\SHA256SUMS-${{ inputs.variant }}.txt")``" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AnonimizeMedical-windows-${{ inputs.variant }}
+          path: release/
+          retention-days: 7

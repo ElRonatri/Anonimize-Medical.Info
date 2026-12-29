@@ -51,20 +51,27 @@ fn redacted_pdf_works() -> bool {
         && !out.windows(8).any(|w| w == b"Ficticia")
 }
 
-/// OCR real, sin conexión, sobre una página escaneada sintética (el PDF censurado es sólo imagen).
+/// PDF escaneado sintético (sólo imagen, sin capa de texto): la página de `synthetic_text_pdf`
+/// pasada a imagen a 200 ppp, sin censurar nada.
+pub fn scanned_pdf(lines: &[&str]) -> Option<Vec<u8>> {
+    let data = synthetic_text_pdf(lines);
+    let doc = load_bytes("texto.pdf", &data, OcrMode::Off, None, None).ok()?;
+    let settings = Settings { dpi: 200, labels: false, ocr: None };
+    let nothing = Options { only_custom: true, ..Options::default() }; // sin términos: no tapa nada
+    redact_pdf(&data, &doc, &nothing, &settings, None).ok().map(|(pdf, _, _)| pdf)
+}
+
+/// OCR real, sin conexión, sobre una página escaneada sintética.
 fn ocr_works(api: &Api, engine: &str) -> bool {
     let ocr = api.ocr();
     if !ocr.available_engines().contains(&engine) {
         return false;
     }
-    let data = synthetic_text_pdf(&["Control de rutina sin novedades", "Hemoglobina 13.1 g/dL"]);
-    let Ok(doc) = load_bytes("texto.pdf", &data, OcrMode::Off, None, None) else { return false };
-    let settings = Settings { dpi: 200, labels: false, ocr: None };
-    let Ok((scan, _, _)) = redact_pdf(&data, &doc, &Options::default(), &settings, None) else { return false };
+    let Some(scan) = scanned_pdf(&["Nombre: Juana Prueba", "Hemoglobina 13.1 g/dL"]) else { return false };
     let Some(e) = ocr.engine(Some(engine)) else { return false };
     let Ok(doc) = load_bytes("autoprueba.pdf", &scan, OcrMode::Force, Some(&e), None) else { return false };
     let text = doc.full_text().to_lowercase();
-    doc.pages.iter().any(|p| p.ocr) && text.contains("rutina") && text.contains("hemoglobina")
+    doc.pages.iter().any(|p| p.ocr) && text.contains("prueba") && text.contains("hemoglobina")
 }
 
 /// `frontend_bundled`: lo informa la ventana (la interfaz va incrustada en el ejecutable).

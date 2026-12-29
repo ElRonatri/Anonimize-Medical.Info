@@ -158,3 +158,15 @@ jobs:
     uses: ./.github/workflows/build-windows.yml
     with:
       variant: ${{ matrix.variant }}
+
+  build-windows-rust:
+    name: Build Windows Rust (${{ matrix.variant }})
+    needs: [rust, frontend]
+    strategy:
+      fail-fast: false
+      matrix:
+        # Versión Rust + Tauri (optativa). «rust-ocr» agrega RapidOCR (onnxruntime + modelos).
+        variant: [rust, rust-ocr]
+    uses: ./.github/workflows/build-windows-rust.yml
+    with:
+      variant: ${{ matrix.variant }}

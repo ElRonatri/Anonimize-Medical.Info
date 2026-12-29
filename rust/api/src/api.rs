@@ -641,6 +641,12 @@ impl Api {
         self.inner.ocr.release();
     }
 
+    /// Texto extraído de un archivo (sin anonimizar). Sólo para las sondas del CI, que lo
+    /// revisan en memoria y nunca lo escriben.
+    pub fn document_text(&self, item_id: &str) -> Option<String> {
+        self.state().items.get(item_id).and_then(|i| i.doc.as_ref().map(|d| d.full_text()))
+    }
+
     pub fn remove_items(&self, item_ids: Vec<String>) -> Value {
         let mut st = self.state();
         for i in &item_ids {

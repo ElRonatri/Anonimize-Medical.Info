@@ -43,6 +43,8 @@ name = "anonimize-medical"
 version = "1.5.0"
 dependencies = [
  "anonimizer-api",
+ "anonimizer-core",
+ "anonimizer-pdf",
  "serde_json",
  "tauri",
  "tauri-build",

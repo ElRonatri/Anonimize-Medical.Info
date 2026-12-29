@@ -16,6 +16,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anonimizer-api = { path = "../api" }
+anonimizer-core = { path = "../core" }
+anonimizer-pdf = { path = "../pdf" }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"

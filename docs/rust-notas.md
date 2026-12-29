@@ -173,3 +173,29 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
   los bloquea en tiempo de ejecución). Se podría revisar con `cargo tree` en el CI.
 - En Linux, webkit crea caché en el perfil aun en incógnito; se borra al cerrar normal. Si el
   proceso muere, se borra al siguiente inicio (igual que Python con WebView2).
+
+## Parte 6 · CI Windows
+
+- `.github/workflows/build-windows-rust.yml` (variantes `rust` y `rust-ocr`), llamado desde
+  `ci.yml` tras los jobs `rust` y `frontend`. Pasos: interfaz, `cargo build --release`, carpeta
+  `dist\AnonimizeMedical` (exe + `pdfium.dll` de pypdfium2; en `rust-ocr` también
+  `onnxruntime.dll` y los `.onnx` de rapidocr 3.10.1), autoprueba, sonda de privacidad
+  (cierre abrupto + normal + búsqueda del centinela), memoria (sólo `rust-ocr`), tamaño, ZIP y
+  SHA-256. Todo se baja al compilar; la app no descarga nada.
+- Sondas en `rust/app/src/probe.rs` (`--privacy-probe`, `--memory-probe`), mismas opciones
+  que Python. La de privacidad maneja la interfaz real con el mismo JavaScript; el resultado
+  vuelve por `invoke('api', {method: '__probe_ui'})`, que sólo se acepta durante la sonda.
+- Memoria: la app marca la etapa en su informe y el CI mide el árbol de procesos desde fuera
+  (Python la medía desde dentro). Mismas etapas y misma tabla en el resumen.
+- WebView2 arranca con `--disable-breakpad --disable-crash-reporter` (más los
+  `--disable-features` que Tauri pone por defecto, porque `additional_browser_args` los
+  reemplaza).
+- Probado en Linux con Xvfb: sonda de privacidad completa (9 comprobaciones), cierre abrupto
+  (código 3, el perfil se borra al siguiente inicio) y sonda de memoria.
+
+### Para decidir después
+- No hay prueba de «ZIP descargado» (Mark of the Web): era un problema de .NET al cargar
+  DLL marcadas; el ejecutable Rust no usa .NET. Se puede agregar si aparece algo.
+- No hay variante `rust` con Tesseract empaquetado (Python sí tiene `tesseract`). La Rust
+  usa el Tesseract del equipo si está instalado.
+- Sin instalador (NSIS de Tauri está configurado pero el CI publica un ZIP, como Python).
