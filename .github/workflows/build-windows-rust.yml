@@ -225,6 +225,7 @@ jobs:
           $rows = foreach ($k in @("window_open", "ocr_peak", "after_ocr", "idle")) {
             "| $k | $($n.m[$k].working_set_mb) MB ($($n.m[$k].processes) proc.) | $($a.m[$k].working_set_mb) MB ($($a.m[$k].processes) proc.) |"
           }
+          $rows | ForEach-Object { Write-Host $_ }  # también en el log (el resumen no se lee por API)
           ("### Memoria (${{ inputs.variant }})`n| Etapa | Normal | Ahorro de recursos |`n|---|---|---|`n" + ($rows -join "`n") +
             "`n`nOCR: normal $($n.data.ocr_seconds) s · ahorro $($a.data.ocr_seconds) s (lotes secuenciales)") >> $env:GITHUB_STEP_SUMMARY
       - name: Tamaño de la variante
