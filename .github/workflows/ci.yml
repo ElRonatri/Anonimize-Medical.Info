@@ -99,7 +99,17 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      # pdfium: la misma biblioteca que trae pypdfium2 (y que usa la versión Python).
+      - name: pdfium para las pruebas de PDF
+        run: |
+          pip install pypdfium2
+          echo "ANONIMIZE_PDFIUM=$(python -c 'import pypdfium2_raw, pathlib; print(next(pathlib.Path(pypdfium2_raw.__file__).parent.glob("*pdfium*.so")))')" >> "$GITHUB_ENV"
       - name: Pruebas (mismo resultado que el motor Python)
+        env:
+          ANONIMIZE_REQUIRE_PDFIUM: "1"
         run: cargo test --locked
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings

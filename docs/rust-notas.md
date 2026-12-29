@@ -40,3 +40,44 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
 - `ANONIMIZE_RULES_DIR` (reglas externas) todavía no existe en Rust: las reglas vienen
   embebidas. ¿Hace falta cargar reglas propias del usuario?
 - NER (spaCy) no está; `ner.used` siempre es `false` (parte 7).
+
+## Parte 2 · Leer PDF/TXT y PDF censurado
+
+- Crate nuevo `rust/pdf` (`anonimizer-pdf`): lectura de TXT y PDF, tablas, mapa de
+  caracteres y PDF censurado.
+- `scripts/golden_pdf.py` graba los 40 PDF de las pruebas Python y 27 PDF censurados
+  (`rust/golden/pdf/`, `rust/golden/pdf.jsonl`, ~1 MB).
+- **Iguales a Python:** las 48 páginas dan los mismos bloques (líneas y tablas, páginas
+  rotadas 90/180/270) y la misma decisión de OCR; los 27 PDF censurados dan los mismos
+  recuadros, marcadores e informe.
+- pdfium se carga en tiempo de ejecución: `ANONIMIZE_PDFIUM`, junto al ejecutable o la del
+  sistema. En el CI se usa la de pypdfium2 (la misma que usa la app Python).
+  Las pruebas de PDF se omiten sin pdfium, salvo con `ANONIMIZE_REQUIRE_PDFIUM=1` (CI).
+- Crates nuevos: pdfium-render 0.9 (MIT/Apache, sin la función de imágenes) y
+  jpeg-encoder 0.7 (MIT/Apache/Zlib, sin dependencias). El PDF de salida lo escribe un
+  módulo propio (`writer.rs`): sólo imágenes JPEG, sin texto, metadatos ni anotaciones.
+- Marcadores sobre los recuadros: fuente de mapa de bits 5x7 propia (A–Z, 0–9, `_[]`),
+  sin archivo de fuente. Se ve más "pixelada" que la de Pillow.
+- `cargo run --release -p anonimizer-pdf --example redact_case -- N salida.pdf` genera el caso
+  N del corpus para revisarlo a ojo.
+
+### Cómo se imita a pdfplumber
+- Posición de cada letra: origen de pdfium; el alto usa el `Descent` de las métricas AFM
+  para las 14 fuentes estándar (como pdfminer) y el de pdfium para las demás.
+- Ancho: pdfium ensancha la caja "suelta" de algunos glifos (í, ó…); se usa el origen de la
+  letra siguiente del mismo objeto.
+- Trazos: misma clasificación de pdfminer (línea / rectángulo / curva) y mismo
+  `TableFinder` (estrategia "lines").
+
+### Para decidir después
+- Glifo sin Unicode: pdfminer escribe `(cid:127)` con ancho 0 y corre el resto de la línea;
+  pdfium da `•` con su ancho real. El texto exportado es igual (Python ya lo cambia a `•`);
+  en el PDF censurado Rust calza mejor con lo que se ve.
+- Texto rotado dentro de la página (no por /Rotate): se usa la caja de pdfium, no la fórmula
+  de pdfminer. No aparece en el corpus.
+- pdfium quita letras duplicadas (negrita simulada); pdfminer las mantiene.
+- "¿Tiene color?" del JPEG: promedio de bloques 8x8 (Pillow usa bicúbico). Puede cambiar el
+  JPEG de gris a color en casos límite; no cambia lo que se tapa.
+- `synthetic_text_pdf` (autoprueba y sonda de privacidad) queda para la parte 5.
+- El informe de Python trae además `skipped` y `edited_ignored`, que agrega `api.py`
+  (parte 5).

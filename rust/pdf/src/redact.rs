@@ -1,0 +1,507 @@
+//! PDF censurado (port de `redact_pdf.py`): cada página se renderiza a imagen, los datos se
+//! cubren con un recuadro negro (con su marcador si cabe) y el PDF nuevo sólo trae esas imágenes.
+//!
+//! Mismas decisiones que el texto exportado (el mismo `Redactor`), red de seguridad con los
+//! valores ya ocultados, informe sin valores y todo en memoria.
+
+use crate::font;
+use crate::layout::{read_page, Layout};
+use crate::pdfium::{self, Doc, Page, PdfiumLibraryBindingsAccessor, RawBox};
+use crate::words::{extract_words, group_lines, Word, LINE_TOLERANCE, WIDE_GAP_FACTOR};
+use crate::writer::{write_pdf, JpegPage};
+use anonimizer_core::detector::{Options, Redactor};
+use anonimizer_core::document::Document;
+use anonimizer_core::normalize::{compile_terms, norm};
+use anonimizer_core::pipeline::{anonymize_combined, anonymize_with_redactor};
+use anonimizer_core::rx::find_all;
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+pub const ALLOWED_DPI: [u32; 3] = [150, 200, 300];
+pub const DEFAULT_DPI: u32 = 200;
+pub const JPEG_QUALITY: u8 = 88;
+pub const PAD: f64 = 1.2;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoxF {
+    pub x0: f64,
+    pub top: f64,
+    pub x1: f64,
+    pub bottom: f64,
+}
+
+/// Texto de una página y la caja de cada byte del texto (`None` en separadores).
+#[derive(Debug, Default)]
+pub struct PageMap {
+    pub text: String,
+    pub boxes: Vec<Option<BoxF>>,
+}
+
+impl PageMap {
+    fn add(&mut self, text: &str, b: Option<BoxF>) {
+        self.text.push_str(text);
+        self.boxes.extend(std::iter::repeat_n(b, text.len()));
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Redaction {
+    pub rects: Vec<BoxF>,
+    pub label: String,
+}
+
+/// Una palabra con la caja de cada uno de sus caracteres.
+pub struct MapWord {
+    pub text: String,
+    pub boxes: Vec<BoxF>,
+    pub top: f64,
+}
+
+fn line_join(map: &mut PageMap, words: &[MapWord]) {
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 {
+            let p = &words[i - 1];
+            let n = p.text.chars().count().max(1) as f64;
+            let char_w = ((p.boxes.last().unwrap().x1 - p.boxes[0].x0) / n).max(2.0);
+            let gap = w.boxes[0].x0 - p.boxes.last().unwrap().x1;
+            map.add(if gap > WIDE_GAP_FACTOR * char_w { "   " } else { " " }, None);
+        }
+        for (ch, b) in w.text.chars().zip(&w.boxes) {
+            let mut buf = [0u8; 4];
+            map.add(ch.encode_utf8(&mut buf), Some(*b));
+        }
+    }
+    map.add("\n", None);
+}
+
+/// Texto de una página con capa de texto, carácter por carácter (como `map_text_page`).
+pub fn map_text_page(layout: &Layout) -> PageMap {
+    let words: Vec<Word> = extract_words(&layout.chars, 1.5, 3.0);
+    let mut items: Vec<MapWord> = vec![];
+    for w in words {
+        let mut text = String::new();
+        let mut boxes = vec![];
+        for &i in &w.chars {
+            let c = &layout.chars[i];
+            let b = BoxF { x0: c.x0, top: c.top, x1: c.x1, bottom: c.bottom };
+            text.push_str(&c.text);
+            boxes.extend(std::iter::repeat_n(b, c.text.chars().count()));
+        }
+        if !text.is_empty() {
+            items.push(MapWord { text, boxes, top: w.top });
+        }
+    }
+    items.sort_by(|a, b| (a.top.round_ties_even(), a.boxes[0].x0).partial_cmp(&(b.top.round_ties_even(), b.boxes[0].x0)).unwrap());
+    let mut lines: Vec<Vec<MapWord>> = vec![];
+    for item in items {
+        match lines.last_mut() {
+            Some(line) if (line[0].top - item.top).abs() <= LINE_TOLERANCE => line.push(item),
+            _ => lines.push(vec![item]),
+        }
+    }
+    let mut map = PageMap::default();
+    for mut line in lines {
+        line.sort_by(|a, b| a.boxes[0].x0.total_cmp(&b.boxes[0].x0));
+        line_join(&mut map, &line);
+    }
+    let _ = group_lines; // misma regla que la extracción de texto
+    map
+}
+
+/// Texto de una página escaneada: cada palabra reparte su caja entre sus caracteres.
+/// Palabra de OCR: (texto, x0, top, x1, bottom) en puntos sobre la página mostrada.
+pub type OcrWord = (String, f64, f64, f64, f64);
+
+pub fn map_ocr_words(lines: &[Vec<OcrWord>]) -> PageMap {
+    let mut map = PageMap::default();
+    for line in lines {
+        let items: Vec<MapWord> = line
+            .iter()
+            .map(|(text, x0, top, x1, bottom)| {
+                let n = text.chars().count().max(1) as f64;
+                let step = (x1 - x0) / n;
+                let boxes = (0..text.chars().count())
+                    .map(|i| BoxF { x0: x0 + i as f64 * step, top: *top, x1: x0 + (i + 1) as f64 * step, bottom: *bottom })
+                    .collect();
+                MapWord { text: text.clone(), boxes, top: *top }
+            })
+            .filter(|w: &MapWord| !w.boxes.is_empty())
+            .collect();
+        if !items.is_empty() {
+            line_join(&mut map, &items);
+        }
+    }
+    map
+}
+
+fn rects(boxes: &[BoxF]) -> Vec<BoxF> {
+    let mut out: Vec<BoxF> = vec![];
+    for b in boxes {
+        match out.last_mut() {
+            Some(last) if ((last.top + last.bottom) / 2.0 - (b.top + b.bottom) / 2.0).abs() < (b.bottom - b.top) * 0.6 => {
+                last.x0 = last.x0.min(b.x0);
+                last.x1 = last.x1.max(b.x1);
+                last.top = last.top.min(b.top);
+                last.bottom = last.bottom.max(b.bottom);
+            }
+            _ => out.push(*b),
+        }
+    }
+    out.into_iter().map(|r| BoxF { x0: r.x0 - PAD, top: r.top - PAD, x1: r.x1 + PAD, bottom: r.bottom + PAD }).collect()
+}
+
+/// Valores ya ocultados en el texto exportado: (valor tal como apareció, marcador).
+pub type Originals = Vec<(String, String)>;
+
+fn originals_of(result: &Value) -> Originals {
+    let mut out: Originals = vec![];
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for e in result["entities"].as_array().into_iter().flatten() {
+        let label = e["placeholder"].as_str().unwrap_or("").to_string();
+        for v in e["values"].as_array().into_iter().flatten() {
+            let v = v.as_str().unwrap_or("").to_string();
+            match index.get(&v) {
+                Some(&i) => out[i].1 = label.clone(),
+                None => {
+                    index.insert(v.clone(), out.len());
+                    out.push((v, label.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Tramos a tapar en una página y qué valores (normalizados) quedaron cubiertos en ella.
+pub fn find_redactions(map: &PageMap, redactor: &mut Redactor, originals: &Originals) -> (Vec<Redaction>, HashSet<String>) {
+    let text = &map.text;
+    let mut spans = redactor.locate(text);
+    let by_norm: HashMap<String, String> = originals.iter().map(|(v, l)| (norm(v), l.clone())).collect();
+    let mut covered: HashSet<String> = HashSet::new();
+    let values: Vec<String> = originals.iter().map(|(v, _)| v.clone()).collect();
+    if let Some(pattern) = compile_terms(&values) {
+        let allowed: Vec<(usize, usize)> =
+            redactor.whitelist_re().map(|re| find_all(re, text).map(|m| (m.start(), m.end())).collect()).unwrap_or_default();
+        for m in find_all(&pattern, text) {
+            if allowed.iter().any(|(a, b)| *a <= m.start() && m.end() <= *b) {
+                continue;
+            }
+            let key = norm(m.as_str());
+            if !spans.iter().any(|(s, e, _)| *s < m.end() && m.start() < *e) {
+                spans.push((m.start(), m.end(), by_norm.get(&key).cloned().unwrap_or_default()));
+            }
+            covered.insert(key);
+        }
+    }
+    spans.sort();
+    let mut out = vec![];
+    for (start, end, label) in spans {
+        let boxes: Vec<BoxF> = map.boxes[start..end].iter().flatten().copied().collect();
+        if !boxes.is_empty() {
+            covered.insert(norm(&text[start..end]));
+            out.push(Redaction { rects: rects(&boxes), label });
+        }
+    }
+    (out, covered)
+}
+
+// --------------------------------------------------------------------------- render y dibujo
+
+/// Imagen RGB de la página tal como se muestra (con /Rotate), a `scale` píxeles por punto.
+pub struct Rgb {
+    pub width: usize,
+    pub height: usize,
+    pub data: Vec<u8>,
+}
+
+pub fn render_rgb(page: &Page, scale: f64) -> Result<Rgb, String> {
+    let b = page.b;
+    let (w_pt, h_pt) = page.display_size();
+    let (w, h) = ((w_pt * scale).ceil().max(1.0) as i32, (h_pt * scale).ceil().max(1.0) as i32);
+    unsafe {
+        let bitmap = b.FPDFBitmap_Create(w, h, 0);
+        if bitmap.is_null() {
+            return Err("render_failed".into());
+        }
+        b.FPDFBitmap_FillRect(bitmap, 0, 0, w, h, 0xFFFF_FFFF);
+        b.FPDF_RenderPageBitmap(bitmap, page.handle, 0, 0, w, h, 0, 0);
+        let stride = b.FPDFBitmap_GetStride(bitmap) as usize;
+        let buf = std::slice::from_raw_parts(b.FPDFBitmap_GetBuffer(bitmap) as *const u8, stride * h as usize);
+        let mut data = Vec::with_capacity(w as usize * h as usize * 3);
+        for row in buf.chunks(stride) {
+            for px in row[..w as usize * 4].chunks(4) {
+                data.extend_from_slice(&[px[2], px[1], px[0]]); // BGRx -> RGB
+            }
+        }
+        b.FPDFBitmap_Destroy(bitmap);
+        Ok(Rgb { width: w as usize, height: h as usize, data })
+    }
+}
+
+impl Rgb {
+    fn fill(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, value: u8) {
+        let cx = |v: f64| (v.round().max(0.0) as usize).min(self.width);
+        let cy = |v: f64| (v.round().max(0.0) as usize).min(self.height);
+        let (xa, xb, ya, yb) = (cx(x0), cx(x1 + 1.0), cy(y0), cy(y1 + 1.0));
+        for y in ya..yb {
+            let row = &mut self.data[y * self.width * 3..(y + 1) * self.width * 3];
+            row[xa * 3..xb * 3].fill(value);
+        }
+    }
+
+    fn fill_exact(&mut self, x: f64, y: f64, w: f64, h: f64, value: u8) {
+        let (xa, ya) = (x.round().max(0.0) as usize, y.round().max(0.0) as usize);
+        let (xb, yb) = (((x + w).round() as usize).min(self.width), ((y + h).round() as usize).min(self.height));
+        for yy in ya..yb {
+            for xx in xa..xb.max(xa) {
+                let i = (yy * self.width + xx) * 3;
+                self.data[i..i + 3].fill(value);
+            }
+        }
+    }
+
+    /// ¿Tiene color? Se mira una versión reducida 8 veces (promedio de bloques de 8x8).
+    fn colorful(&self) -> bool {
+        let (sw, sh) = ((self.width / 8).max(1), (self.height / 8).max(1));
+        for by in 0..sh {
+            for bx in 0..sw {
+                let mut sum = [0u32; 3];
+                let mut n = 0;
+                for y in by * 8..((by + 1) * 8).min(self.height) {
+                    for x in bx * 8..((bx + 1) * 8).min(self.width) {
+                        let i = (y * self.width + x) * 3;
+                        for (s, v) in sum.iter_mut().zip(&self.data[i..i + 3]) {
+                            *s += *v as u32;
+                        }
+                        n += 1;
+                    }
+                }
+                if n == 0 {
+                    continue;
+                }
+                let avg = sum.map(|s| s / n);
+                if avg.iter().max().unwrap() - avg.iter().min().unwrap() > 24 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn jpeg(&self) -> Result<(Vec<u8>, bool), String> {
+        use jpeg_encoder::{ColorType, Encoder};
+        let gray = !self.colorful();
+        let mut out = vec![];
+        let mut enc = Encoder::new(&mut out, JPEG_QUALITY);
+        enc.set_optimized_huffman_tables(true);
+        let (w, h) = (self.width as u16, self.height as u16);
+        if gray {
+            let luma: Vec<u8> = self
+                .data
+                .chunks(3)
+                .map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8)
+                .collect();
+            enc.encode(&luma, w, h, ColorType::Luma).map_err(|e| e.to_string())?;
+        } else {
+            enc.encode(&self.data, w, h, ColorType::Rgb).map_err(|e| e.to_string())?;
+        }
+        Ok((out, gray))
+    }
+}
+
+/// Cómo pasar una caja al marco de la imagen mostrada (en puntos, desde su esquina superior izquierda).
+#[derive(Clone, Copy)]
+pub enum Frame {
+    /// Caja medida en la página sin rotar (capa de texto).
+    Page { rotation: u32, crop: RawBox, mb_top: f64 },
+    /// Caja ya medida sobre la imagen mostrada (OCR).
+    Display,
+}
+
+impl Frame {
+    fn to_display(self, r: &BoxF) -> BoxF {
+        let Frame::Page { rotation, crop, mb_top } = self else { return *r };
+        let map = |x: f64, top: f64| {
+            let y = mb_top - top;
+            match rotation {
+                90 => (y - crop.bottom, x - crop.left),
+                180 => (crop.right - x, y - crop.bottom),
+                270 => (crop.top - y, crop.right - x),
+                _ => (x - crop.left, crop.top - y),
+            }
+        };
+        let (a, b) = (map(r.x0, r.top), map(r.x1, r.bottom));
+        BoxF { x0: a.0.min(b.0), top: a.1.min(b.1), x1: a.0.max(b.0), bottom: a.1.max(b.1) }
+    }
+}
+
+fn draw(image: &mut Rgb, redactions: &[Redaction], scale: f64, frame: Frame, labels: bool) {
+    for red in redactions {
+        for (i, r) in red.rects.iter().enumerate() {
+            let d = frame.to_display(r);
+            let (x0, y0, x1, y1) = (d.x0 * scale, d.top * scale, d.x1 * scale, d.bottom * scale);
+            image.fill(x0, y0, x1, y1, 0);
+            if !(labels && !red.label.is_empty() && i == 0) {
+                continue;
+            }
+            let height = y1 - y0;
+            let mut size = (height * 0.62).floor();
+            if size < 7.0 {
+                continue;
+            }
+            let room = (x1 - x0) - 2.0;
+            while font::text_width(&red.label, size) > room && size > 7.0 {
+                size -= 1.0;
+            }
+            if font::text_width(&red.label, size) <= room {
+                for (cx, cy, cw, ch) in font::cells(&red.label, x0 + 1.0, y0 + (height - size) / 2.0, size) {
+                    image.fill_exact(cx, cy, cw, ch, 255);
+                }
+            }
+        }
+    }
+}
+
+// --------------------------------------------------------------------------- informe y salida
+
+/// OCR por palabras para el PDF censurado (parte 4): líneas de (texto, x0, top, x1, bottom) en
+/// puntos sobre la página mostrada.
+pub trait OcrWords {
+    fn word_lines(&self, page: &Page) -> Result<Vec<Vec<OcrWord>>, String>;
+}
+
+pub struct Source<'a> {
+    pub data: &'a [u8],
+    pub doc: &'a Document,
+}
+
+pub type Progress<'a> = &'a mut dyn FnMut(usize, usize);
+
+/// Detalle por página para pruebas: recuadros (en el marco de la página) de cada página.
+pub type Trace = Vec<Vec<Redaction>>;
+
+pub struct Settings<'a> {
+    pub dpi: u32,
+    pub labels: bool,
+    pub ocr: Option<&'a dyn OcrWords>,
+}
+
+impl Default for Settings<'_> {
+    fn default() -> Self {
+        Settings { dpi: DEFAULT_DPI, labels: true, ocr: None }
+    }
+}
+
+pub fn redact_pdf(data: &[u8], doc: &Document, opts: &Options, settings: &Settings, progress: Option<Progress>)
+    -> Result<(Vec<u8>, Value, Trace), String> {
+    let (result, mut redactor) = anonymize_with_redactor(doc, opts);
+    redact_sources(&[Source { data, doc }], &result, &mut redactor, settings, progress)
+}
+
+/// Un solo PDF censurado con las páginas de varios PDFs (vista "todo junto").
+pub fn redact_pdfs_combined(sources: &[Source], docs: &[&Document], opts: &Options, settings: &Settings,
+                            progress: Option<Progress>) -> Result<(Vec<u8>, Value, Trace), String> {
+    let (result, mut redactor) = anonymize_combined(docs, opts);
+    redact_sources(sources, &result, &mut redactor, settings, progress)
+}
+
+fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, settings: &Settings,
+                  mut progress: Option<Progress>) -> Result<(Vec<u8>, Value, Trace), String> {
+    let dpi = if ALLOWED_DPI.contains(&settings.dpi) { settings.dpi } else { DEFAULT_DPI };
+    let scale = dpi as f64 / 72.0;
+    let originals = originals_of(result);
+    let lib = pdfium::lock().map_err(|e| e.0)?;
+    let b = lib.bindings();
+    let total: usize = sources.iter().map(|s| s.doc.pages.len()).sum::<usize>().max(1);
+    let mut located: HashSet<String> = HashSet::new();
+    let (mut pages_out, mut trace) = (vec![], vec![]);
+    let (mut redaction_count, mut ocr_pages, mut annotations) = (0usize, 0usize, 0usize);
+    let mut page_errors: Vec<usize> = vec![];
+    for source in sources {
+        let pdf = Doc::open(b, source.data).map_err(|e| e.0)?;
+        for index in 0..pdf.page_count() {
+            let number = pages_out.len() + 1;
+            if let Some(p) = progress.as_mut() {
+                p(number, total);
+            }
+            let page = pdf.page(index).map_err(|e| e.0)?;
+            let extracted = source.doc.pages.get(index);
+            let use_ocr = extracted.is_some_and(|p| p.ocr) && source.doc.ocr_engine.is_some();
+            let mut redactions = vec![];
+            let frame = if use_ocr {
+                Frame::Display
+            } else {
+                Frame::Page { rotation: page.rotation(), crop: page.cropbox(), mb_top: page.mediabox().top }
+            };
+            let map = if use_ocr {
+                ocr_pages += 1;
+                settings.ocr.ok_or_else(|| "ocr_unavailable".to_string()).and_then(|o| o.word_lines(&page)).map(|l| map_ocr_words(&l))
+            } else {
+                Ok(map_text_page(&read_page(&page)))
+            };
+            match map {
+                Ok(map) => {
+                    let (reds, found) = find_redactions(&map, redactor, &originals);
+                    located.extend(found);
+                    redactions = reds;
+                }
+                Err(_) => page_errors.push(number),
+            }
+            let mut image = render_rgb(&page, scale)?;
+            draw(&mut image, &redactions, scale, frame, settings.labels);
+            redaction_count += redactions.iter().map(|r| r.rects.len()).sum::<usize>();
+            annotations += page.annotation_count();
+            let (w_pt, h_pt) = page.display_size();
+            let (jpeg, gray) = image.jpeg()?;
+            pages_out.push(JpegPage {
+                width_pt: w_pt,
+                height_pt: h_pt,
+                jpeg,
+                pixel_width: image.width as u32,
+                pixel_height: image.height as u32,
+                gray,
+            });
+            trace.push(redactions);
+        }
+    }
+    let present = norm(&sources.iter().map(|s| s.doc.full_text()).collect::<Vec<_>>().join("\n"));
+    let unlocated: BTreeSet<&String> = originals
+        .iter()
+        .filter(|(v, _)| !located.contains(&norm(v)) && present.contains(&norm(v)))
+        .map(|(_, l)| l)
+        .collect();
+    let report = json!({
+        "pages": pages_out.len(),
+        "redactions": redaction_count,
+        "ocr_pages": ocr_pages,
+        "annotations_removed": annotations,
+        "dpi": dpi,
+        "unlocated": unlocated,
+        "page_errors": page_errors,
+    });
+    Ok((write_pdf(&pages_out), report, trace))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rects_join_per_line_with_padding() {
+        let b = |x0: f64, top: f64| BoxF { x0, top, x1: x0 + 5.0, bottom: top + 10.0 };
+        let r = rects(&[b(0.0, 0.0), b(5.0, 0.0), b(0.0, 20.0)]);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0], BoxF { x0: -PAD, top: -PAD, x1: 10.0 + PAD, bottom: 10.0 + PAD });
+    }
+
+    #[test]
+    fn display_frame_follows_rotation() {
+        let crop = RawBox { left: 0.0, bottom: 0.0, right: 100.0, top: 200.0 };
+        let r = BoxF { x0: 10.0, top: 20.0, x1: 30.0, bottom: 40.0 };
+        let f = |rotation| Frame::Page { rotation, crop, mb_top: 200.0 }.to_display(&r);
+        assert_eq!(f(0), r);
+        assert_eq!(f(90), BoxF { x0: 160.0, top: 10.0, x1: 180.0, bottom: 30.0 });
+        assert_eq!(f(180), BoxF { x0: 70.0, top: 160.0, x1: 90.0, bottom: 180.0 });
+        assert_eq!(f(270), BoxF { x0: 20.0, top: 70.0, x1: 40.0, bottom: 90.0 });
+    }
+}

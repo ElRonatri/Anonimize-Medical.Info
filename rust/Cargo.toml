@@ -1,7 +1,7 @@
 # Versión Rust de Anonimize Medical (rama claude/tauri-rust). Ver docs/plan-rust.md.
 [workspace]
 resolver = "2"
-members = ["core"]
+members = ["core", "pdf"]
 
 [workspace.package]
 version = "1.5.0"

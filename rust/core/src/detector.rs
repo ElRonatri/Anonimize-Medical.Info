@@ -1023,6 +1023,11 @@ impl Redactor {
         items
     }
 
+    /// Regex de la lista de excepciones (el PDF censurado no tapa lo que está dentro de ella).
+    pub fn whitelist_re(&self) -> Option<&Regex> {
+        self.knowledge.whitelist_re.as_ref()
+    }
+
     pub fn entities_json(&self) -> Value {
         json!(self.entities())
     }
