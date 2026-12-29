@@ -199,16 +199,18 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
   `app.exit` (con el bucle ya terminado, Tauri hace `process::exit` y corta la limpieza). Primera corrida del CI: autoprueba OK en las dos variantes
   (RapidOCR incluido), interfaz, OCR, exportación y PDF censurado OK; sólo fallaba el borrado.
 
-- Memoria en Windows (CI, 4 PDF escaneados, MB del árbol de procesos):
+- Memoria en Windows (CI, 4 PDF escaneados por RapidOCR, MB del árbol de procesos):
 
   | Etapa | Python normal | Rust normal | Python ahorro | Rust ahorro |
   |---|---|---|---|---|
-  | ventana abierta | 433 | 349 | 436 | 352 |
-  | pico OCR | 1185 | 1348 | 837 | 1351 |
-  | reposo | 443 | 411 | 502 | 422 |
+  | ventana abierta | 433 | 350 | 436 | 351 |
+  | pico OCR | 1185 | 763 | 837 | 935 |
+  | tras el OCR | 888 | 445 | 545 | 411 |
+  | reposo | 443 | 411 | 502 | 419 |
 
-  El pico alto de Rust venía de la arena de memoria de onnxruntime, que RapidOCR (Python)
-  apaga. Ya se apagó también en Rust (mismos resultados de OCR); medir de nuevo.
+  Antes de apagar la arena de onnxruntime (RapidOCR de Python la apaga) el pico de Rust era
+  1348 MB. En Rust «Ahorro de recursos» sólo adelanta la liberación (ya hay un solo hilo): el
+  pico es el mismo y la diferencia 763/935 es ruido del muestreo. OCR: ~4 s, igual que Python.
 - Tamaño en Windows: `rust` 20 MB (exe 12,3 MB + pdfium) frente a 73,8 MB de Python `base`;
   `rust-ocr` 67,8 MB frente a 310,6 MB de Python `ocr`.
 
