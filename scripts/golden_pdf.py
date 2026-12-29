@@ -104,7 +104,8 @@ def main() -> int:
             if combined:
                 sources, docs, options = args[0], args[1], args[2] if len(args) > 2 else kwargs.get("options")
             else:
-                sources, docs, options = [(args[0], args[1])], [args[1]], args[2] if len(args) > 2 else kwargs.get("options")
+                options = args[2] if len(args) > 2 else kwargs.get("options")
+                sources, docs = [(args[0], args[1])], [args[1]]
             keys = [keep(data) for data, _ in sources]
             if None not in keys and not any(d.ocr_engine for _, d in sources):
                 opts = options if not dataclasses.is_dataclass(options) else dataclasses.asdict(options)
