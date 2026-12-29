@@ -3,6 +3,7 @@
 
 use crate::api::{Api, VERSION};
 use crate::prefs::PrefStore;
+use crate::worker::{WorkerCommand, ABORT_MARKER_ENV, CRASHED};
 use anonimizer_core::detector::Options;
 use anonimizer_core::export::export_bytes;
 use anonimizer_core::identifiers::RULES;
@@ -37,6 +38,39 @@ fn batch_works() -> bool {
         && parallel
         && items.len() == 3
         && items.iter().all(|i| i["status"] == "done")
+        && state["results"].as_object().is_some_and(|r| r.values().all(|v| !v["text"].as_str().unwrap_or("Juana").contains("Juana")))
+}
+
+/// Procesos de extracción: un PDF se lee en un proceso aparte y otro, que lo hace caerse a
+/// propósito, queda con `process_crashed` sin cerrar la app.
+fn isolation_works(cmd: &WorkerCommand) -> bool {
+    let marker = format!("CAIDA{}", std::process::id());
+    let mut cmd = cmd.clone();
+    cmd.envs.push((ABORT_MARKER_ENV.into(), marker.clone()));
+    let dir = std::env::temp_dir().join(format!("anonimize-selftest-{}", std::process::id()));
+    let api = Api::new(PrefStore::new(Some(dir.join("no-se-escribe.json"))), false, None).with_worker(Some(cmd));
+    let good = synthetic_text_pdf(&["Nombre: Juana Prueba Ficticia", "Hemoglobina 13.1 g/dL"]);
+    let bad = synthetic_text_pdf(&[&marker]);
+    let files = vec![
+        json!({"name": "bueno.pdf", "data": crate::api::b64encode(&good)}),
+        json!({"name": "malo.pdf", "data": crate::api::b64encode(&bad)}),
+    ];
+    let job = api.start_batch(files, json!({"ocr_mode": "off", "max_workers": 1}));
+    let id = job["job_id"].as_str().unwrap_or("").to_string();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut state = api.get_job(&id, vec![]);
+    while state["done"] != json!(true) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        state = api.get_job(&id, vec![]);
+    }
+    api.shutdown();
+    let items = state["items"].as_array().cloned().unwrap_or_default();
+    let field = |n: usize, k: &str| items.get(n).map(|i| i[k].clone()).unwrap_or_default();
+    items.len() == 2
+        && field(0, "status") == "done"
+        && field(0, "isolated") == true
+        && field(1, "status") == "error"
+        && field(1, "error") == CRASHED
         && state["results"].as_object().is_some_and(|r| r.values().all(|v| !v["text"].as_str().unwrap_or("Juana").contains("Juana")))
 }
 
@@ -94,6 +128,9 @@ pub fn self_test(api: &Api, expect_ocr: Option<&str>, frontend_bundled: bool) ->
     );
     checks.insert("parallel_batch".into(), json!(batch_works())); // mismo nombre que en Python
     checks.insert("redacted_pdf".into(), json!(redacted_pdf_works()));
+    if let Some(cmd) = api.worker_command() {
+        checks.insert("isolated_extraction".into(), json!(isolation_works(cmd)));
+    }
     if let Some(engine) = expect_ocr {
         checks.insert(format!("ocr_{engine}"), json!(ocr_works(api, engine)));
     }

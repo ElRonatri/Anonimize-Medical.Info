@@ -4,6 +4,7 @@
 pub mod api;
 pub mod prefs;
 pub mod selftest;
+pub mod worker;
 
 pub use api::{Api, Window};
 pub use prefs::PrefStore;

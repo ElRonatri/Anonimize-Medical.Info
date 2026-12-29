@@ -256,8 +256,7 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
 
 ### Para decidir después
 - ~~RapidOCR, una sola sesión~~: hecho, ver «Una sesión de RapidOCR por hilo».
-- Sin proceso aparte, un fallo grave (no un pánico; p. ej. pdfium que se cae) cierra toda la
-  app. Python lo aislaba en procesos hijos y reintentaba.
+- ~~Sin proceso aparte~~: hecho, ver «Fallos graves aislados en procesos».
 
 ## Una sesión de RapidOCR por hilo
 
@@ -283,3 +282,23 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
   (`configure_rapid(1, None)` en `run_job`). El grupo de sesiones queda: los hilos esperan su
   turno para RapidOCR, y Tesseract sigue en paralelo. Para probar otra vez varias sesiones
   basta cambiar ese 1.
+
+## Fallos graves aislados en procesos
+
+- Cada archivo de un lote lo lee **pdfium en un proceso aparte**: el mismo `.exe` con
+  `--extract-worker` (`api/src/worker.rs`). Si el proceso muere, la app sigue: se reintenta una
+  vez en un proceso nuevo y, si vuelve a morir, sólo ese archivo queda con `process_crashed`.
+- Todo viaja por stdin/stdout (tramas con tipo y largo), nunca por el disco. El hijo no usa
+  stderr (se descarta). En Windows: sin ventana de consola, sin diálogo de «dejó de funcionar» y
+  sin el heap en los informes de error (`WerSetFlags`, también en la app, como Python).
+- El OCR sigue en la app: el hijo envía la página renderizada y recibe las líneas, así se
+  mantiene una sola sesión de RapidOCR. Tesseract ya era un proceso aparte.
+- Los procesos se reutilizan entre archivos y se cierran con el reposo (60 s; 0,5 s en «Ahorro
+  de recursos»), al cancelar (el que está trabajando) y al salir. Si la app se cae, leen fin de
+  archivo y terminan (el CI de Windows lo revisa tras el cierre abrupto).
+- Si no se puede crear el proceso, la app lee el archivo ella misma (como antes).
+- `isolated` en cada archivo dice si se leyó aparte. Lo revisan la autoprueba
+  (`isolated_extraction`: un PDF hace caer su proceso a propósito con `ANONIMIZE_TEST_WORKER_ABORT`),
+  la sonda de privacidad y `api/tests/isolation.rs`.
+- Queda en la app: el PDF censurado al exportar (también usa pdfium, sobre archivos que ya se
+  leyeron bien en el lote).

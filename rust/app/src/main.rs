@@ -5,6 +5,7 @@
 mod probe;
 
 use anonimizer_api::prefs::{cleanup_profile, cleanup_profile_with, webview_profile_dir};
+use anonimizer_api::worker::{self, WorkerCommand};
 use anonimizer_api::{selftest, Api, PrefStore, Window};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -120,6 +121,11 @@ async fn api(state: tauri::State<'_, Api>, method: String, args: Vec<Value>) -> 
 }
 
 fn main() {
+    // Proceso de extracción (lo lanza la propia app): lee un PDF tras otro por las tuberías.
+    if std::env::args().nth(1).as_deref() == Some(worker::WORKER_ARG) {
+        std::process::exit(worker::serve());
+    }
+    worker::limit_crash_reports(false); // informes de error de Windows sin el heap
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
@@ -130,7 +136,7 @@ fn main() {
     let context = tauri::generate_context!();
     if args.self_test {
         let bundled = context.assets().get(&"index.html".into()).is_some();
-        let api = Api::new(PrefStore::new(None), args.low_resources, None);
+        let api = Api::new(PrefStore::new(None), args.low_resources, None).with_worker(WorkerCommand::current_exe());
         let report = selftest::self_test(&api, args.expect_ocr.as_deref(), bundled);
         api.shutdown();
         let text = serde_json::to_string_pretty(&report).unwrap_or_default();
@@ -167,7 +173,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![api])
         .setup(move |app| {
             let handle = app.handle().clone();
-            let api = Api::new(PrefStore::new(None), low, Some(Box::new(TauriWindow(handle.clone()))));
+            let api = Api::new(PrefStore::new(None), low, Some(Box::new(TauriWindow(handle.clone()))))
+                .with_worker(WorkerCommand::current_exe());
             app.manage(api.clone());
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Anonimize Medical")

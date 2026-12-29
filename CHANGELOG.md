@@ -17,6 +17,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   lectura de PDF: con Tesseract, 6 PDF escaneados pasan de 4,3 s a 1,7 s con 3 hilos.
 - Versión Rust: los hilos de un lote comparten una sola sesión de RapidOCR (se probó una por
   hilo: casi sin ganancia y ~550 MB más cada una).
+- Versión Rust: pdfium lee cada archivo en un proceso aparte. Si se cae, la app sigue y sólo ese
+  archivo queda con error («El lector de PDF se cerró inesperadamente…»). Todo por tuberías, sin disco.
 
 ## [1.5.0] - 2026-12-22
 

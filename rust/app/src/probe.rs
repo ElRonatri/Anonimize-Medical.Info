@@ -281,6 +281,8 @@ impl Privacy {
         );
         let outputs: Vec<&str> = state["results"].as_object().into_iter().flatten().filter_map(|(_, r)| r["text"].as_str()).collect();
         self.check("ocr_output_anonymized", outputs.iter().all(|t| !t.contains(&token)));
+        // pdfium leyó cada PDF en un proceso aparte (sin disco: todo por tuberías).
+        self.check("isolated_extraction", !items.is_empty() && items.iter().all(|i| i["isolated"] == json!(true)));
 
         // Exportación (lo que haría «Guardar como») del texto pegado.
         self.stage("exportación");
@@ -414,6 +416,7 @@ impl Memory {
             set(&self.report, "ocr_statuses", json!(state["items"].as_array().map(|a| a.iter().map(|i| i["status"].clone()).collect::<Vec<_>>())));
             set(&self.report, "mode", state["mode"].clone());
             set(&self.report, "workers", state["workers"].clone());
+            set(&self.report, "isolated", json!(state["items"].as_array().is_some_and(|a| a.iter().all(|i| i["isolated"] == json!(true)))));
             self.stage("after_ocr", 3.0);
             self.stage("reposo", self.args.idle);
             self.stage("idle", 3.0);

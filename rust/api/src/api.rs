@@ -1,11 +1,12 @@
 //! Comandos que usa la interfaz React (port de `backend/api.py`), con los mismos nombres,
 //! argumentos y respuestas JSON.
 //!
-//! El trabajo pesado (lectura de PDF y OCR) corre en un hilo que consume una cola de lotes; la
-//! interfaz consulta el avance con `get_job`. A diferencia de Python no hay procesos: pdfium
-//! trabaja de a una página y los motores de OCR ya usan todos los núcleos.
+//! El trabajo pesado (lectura de PDF y OCR) corre en hilos que consumen una cola de lotes; la
+//! interfaz consulta el avance con `get_job`. Con `with_worker`, cada archivo se lee en un
+//! proceso aparte (`worker`): si pdfium se cae, la app sigue.
 
 use crate::prefs::{PrefStore, LOW_RESOURCES_KEY};
+use crate::worker::{Outcome, Worker, WorkerCommand, CRASHED};
 use anonimizer_core::detector::Options;
 use anonimizer_core::document::Document;
 use anonimizer_core::export::{export_bytes, FORMATS};
@@ -149,6 +150,7 @@ struct Item {
     result: Option<Value>,
     size: u64,
     worker: Option<u32>,
+    isolated: bool, // leído en un proceso aparte
 }
 
 impl Item {
@@ -168,12 +170,14 @@ impl Item {
             result: None,
             size: 1,
             worker: None,
+            isolated: false,
         }
     }
 
     fn public(&self) -> Value {
         json!({"id": self.id, "name": self.name, "status": self.status, "stage": self.stage, "page": self.page,
-               "pages": self.pages, "error": self.error, "detail": self.detail, "worker": self.worker})
+               "pages": self.pages, "error": self.error, "detail": self.detail, "worker": self.worker,
+               "isolated": self.isolated})
     }
 
     fn fraction(&self) -> f64 {
@@ -224,6 +228,15 @@ struct Inner {
     window: Option<Box<dyn Window>>,
     ocr: Ocr,
     queue: Mutex<Option<Sender<Msg>>>,
+    /// Procesos de extracción: cómo lanzarlos y los que están libres.
+    worker: Option<WorkerCommand>,
+    idle_workers: Mutex<Vec<Worker>>,
+}
+
+enum Extracted {
+    Doc(Document),
+    Cancelled,
+    Failed(String),
 }
 
 #[derive(Clone)]
@@ -301,8 +314,69 @@ impl Api {
                 window,
                 ocr: Ocr::new(None),
                 queue: Mutex::new(None),
+                worker: None,
+                idle_workers: Mutex::new(vec![]),
             }),
         }
+    }
+
+    /// Lee cada archivo en un proceso aparte lanzado con `cmd` (aísla los fallos de pdfium).
+    /// Sólo al crear la API, antes de usarla.
+    pub fn with_worker(mut self, cmd: Option<WorkerCommand>) -> Self {
+        Arc::get_mut(&mut self.inner).expect("with_worker antes de usar la API").worker = cmd;
+        self
+    }
+
+    pub fn worker_command(&self) -> Option<&WorkerCommand> {
+        self.inner.worker.as_ref()
+    }
+
+    /// Cierra los procesos de extracción libres. Devuelve cuántos había.
+    pub fn release_workers(&self) -> usize {
+        let workers: Vec<Worker> = std::mem::take(&mut *self.inner.idle_workers.lock().unwrap_or_else(|e| e.into_inner()));
+        let n = workers.len();
+        workers.into_iter().for_each(Worker::kill);
+        n
+    }
+
+    /// Pids de los procesos de extracción libres (para las pruebas y las sondas).
+    pub fn worker_pids(&self) -> Vec<u32> {
+        self.inner.idle_workers.lock().unwrap_or_else(|e| e.into_inner()).iter().map(Worker::pid).collect()
+    }
+
+    /// Lee el archivo en un proceso aparte. None si no hay procesos (o no se pudo crear el primero):
+    /// entonces se lee aquí. Si el proceso muere se reintenta una vez en uno nuevo.
+    fn extract_isolated(
+        &self,
+        name: &str,
+        data: &[u8],
+        mode: &str,
+        engine: Option<&dyn anonimizer_pdf::OcrEngine>,
+        progress: &mut dyn FnMut(usize, usize, &str) -> bool,
+    ) -> Option<Extracted> {
+        let cmd = self.inner.worker.as_ref()?;
+        for attempt in 0..2 {
+            let idle = self.inner.idle_workers.lock().unwrap_or_else(|e| e.into_inner()).pop();
+            let worker = match idle.map_or_else(|| Worker::spawn(cmd), Ok) {
+                Ok(w) => w,
+                Err(_) if attempt == 0 => return None,
+                Err(_) => break,
+            };
+            let (outcome, back) = worker.extract(name, data, mode, engine, progress);
+            if let Some(w) = back {
+                self.inner.idle_workers.lock().unwrap_or_else(|e| e.into_inner()).push(w);
+            }
+            match outcome {
+                Outcome::Done(Ok(doc)) => return Some(Extracted::Doc(doc)),
+                Outcome::Done(Err(code)) if code == ExtractionError::Cancelled.to_string() => {
+                    return Some(Extracted::Cancelled)
+                }
+                Outcome::Done(Err(code)) => return Some(Extracted::Failed(code)),
+                Outcome::Cancelled => return Some(Extracted::Cancelled),
+                Outcome::Crashed => {} // otro intento, en un proceso nuevo
+            }
+        }
+        Some(Extracted::Failed(CRASHED.into()))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -504,7 +578,9 @@ impl Api {
                             Err(RecvTimeoutError::Timeout) => {
                                 idle_pending = false;
                                 if let Some(inner) = weak.upgrade() {
-                                    inner.ocr.release(); // sin lotes pendientes: se liberan los modelos
+                                    let api = Api { inner };
+                                    api.inner.ocr.release(); // sin lotes pendientes: se liberan los modelos
+                                    api.release_workers(); // y los procesos de extracción
                                 }
                                 continue;
                             }
@@ -638,16 +714,29 @@ impl Api {
             }
             true
         };
-        let result =
-            load_bytes(&name, &data, mode, engine.as_ref().map(|e| e as &dyn anonimizer_pdf::OcrEngine), Some(&mut progress));
+        let engine = engine.as_ref().map(|e| e as &dyn anonimizer_pdf::OcrEngine);
+        let mode_name = opt_str(options, "ocr_mode", "auto");
+        let result = match self.extract_isolated(&name, &data, mode_name, engine, &mut progress) {
+            Some(r) => {
+                if let Some(item) = self.state().items.get_mut(item_id) {
+                    item.isolated = true;
+                }
+                r
+            }
+            None => match load_bytes(&name, &data, mode, engine, Some(&mut progress)) {
+                Ok(doc) => Extracted::Doc(doc),
+                Err(ExtractionError::Cancelled) => Extracted::Cancelled,
+                Err(e) => Extracted::Failed(e.to_string()),
+            },
+        };
         match result {
-            Ok(doc) => self.finish(item_id, doc, options),
-            Err(ExtractionError::Cancelled) => {
+            Extracted::Doc(doc) => self.finish(item_id, doc, options),
+            Extracted::Cancelled => {
                 if let Some(item) = self.state().items.get_mut(item_id) {
                     item.status = "cancelled";
                 }
             }
-            Err(e) => self.fail(item_id, &e.to_string()),
+            Extracted::Failed(code) => self.fail(item_id, &code),
         }
     }
 
@@ -720,6 +809,7 @@ impl Api {
             let _ = tx.send(Msg::Stop);
         }
         self.inner.ocr.release();
+        self.release_workers();
     }
 
     /// Texto extraído de un archivo (sin anonimizar). Sólo para las sondas del CI, que lo
