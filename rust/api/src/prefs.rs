@@ -50,7 +50,13 @@ pub fn webview_profile_dir() -> PathBuf {
 
 /// Borra el perfil de sesión de la vista web. Reintenta: el navegador tarda en soltar archivos.
 pub fn cleanup_profile(path: &Path) -> bool {
-    for attempt in 0..10 {
+    cleanup_profile_with(path, 10)
+}
+
+/// Como `cleanup_profile`, con `attempts` intentos separados por 300 ms. Al cerrar se espera más:
+/// los procesos de WebView2 terminan unos segundos después que la ventana.
+pub fn cleanup_profile_with(path: &Path, attempts: u32) -> bool {
+    for attempt in 0..attempts {
         if !path.exists() {
             return true;
         }
@@ -58,7 +64,7 @@ pub fn cleanup_profile(path: &Path) -> bool {
         if !path.exists() {
             return true;
         }
-        if attempt < 9 {
+        if attempt + 1 < attempts {
             std::thread::sleep(std::time::Duration::from_millis(300));
         }
     }
@@ -182,6 +188,18 @@ mod tests {
         assert!(s.set("options", &opts).unwrap());
         let saved = &s.load()["options"];
         assert_eq!(saved, &json!({"language": "es", "max_workers": 3, "pdf_dpi": 300, "whitelist": ["Hospital Regional"], "ner": true}));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cleanup_removes_the_profile() {
+        let (_, dir) = store();
+        let profile = dir.join(PROFILE_DIR);
+        std::fs::create_dir_all(profile.join("EBWebView").join("Default")).unwrap();
+        std::fs::write(profile.join("EBWebView").join("Default").join("x"), b"x").unwrap();
+        assert!(cleanup_profile_with(&profile, 3));
+        assert!(!profile.exists());
+        assert!(cleanup_profile(&profile)); // ya no existe: nada que hacer
         let _ = std::fs::remove_dir_all(dir);
     }
 

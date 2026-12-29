@@ -193,6 +193,11 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
 - Probado en Linux con Xvfb: sonda de privacidad completa (9 comprobaciones), cierre abrupto
   (código 3, el perfil se borra al siguiente inicio) y sonda de memoria.
 
+- En Windows, WebView2 suelta el perfil unos segundos después de cerrar la ventana: al cerrar
+  se reintenta hasta ~18 s (al iniciar, 3 s como en Python). La sonda informa cuánto tardó
+  (`profile_cleanup_seconds`). Primera corrida del CI: autoprueba OK en las dos variantes
+  (RapidOCR incluido), interfaz, OCR, exportación y PDF censurado OK; sólo fallaba el borrado.
+
 ### Para decidir después
 - No hay prueba de «ZIP descargado» (Mark of the Web): era un problema de .NET al cargar
   DLL marcadas; el ejecutable Rust no usa .NET. Se puede agregar si aparece algo.

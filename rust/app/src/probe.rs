@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 pub const PROBE_TEXT: &str = "EPICRISIS\nPaciente: {sentinel}\nRUT: 12.345.678-5\nFecha de nacimiento: 21/08/1985\n\
 Diagnóstico: Neumonía adquirida en la comunidad.\nSe conversó con la paciente Sra. {last} sobre el control.\n";
@@ -186,6 +186,13 @@ fn b64(data: &[u8]) -> String {
     anonimizer_api::api::b64encode(data)
 }
 
+/// Cierra como el usuario: primero la ventana (WebView2 cierra su navegador), luego la app.
+fn close(app: &AppHandle, window: &WebviewWindow) {
+    let _ = window.destroy();
+    std::thread::sleep(Duration::from_secs(1));
+    app.exit(0);
+}
+
 pub struct Privacy {
     args: PrivacyArgs,
     report: Report,
@@ -228,7 +235,7 @@ impl Privacy {
         if self.args.crash {
             std::process::exit(3); // cierre abrupto: sin limpieza (prueba la limpieza al iniciar)
         }
-        app.exit(0);
+        close(app, window);
     }
 
     fn steps(&self, window: &WebviewWindow, api: &Api) -> Result<(), String> {
@@ -335,8 +342,9 @@ impl Privacy {
     }
 
     /// Tras cerrar la ventana y borrar el perfil: comprobaciones finales. Devuelve el código de salida.
-    pub fn finish(&self) -> i32 {
+    pub fn finish(&self, cleanup_seconds: f64) -> i32 {
         self.stage("cerrada");
+        set(&self.report, "profile_cleanup_seconds", json!((cleanup_seconds * 10.0).round() / 10.0));
         let profile = webview_profile_dir();
         set(&self.report, "profile_after_close", profile_snapshot(&profile));
         self.check("profile_removed_on_close", !profile.exists());
@@ -417,7 +425,10 @@ impl Memory {
         }
         set(&self.report, "stage", json!("cerrada"));
         self.write();
-        app.exit(0);
+        match app.get_webview_window("main") {
+            Some(w) => close(app, &w),
+            None => app.exit(0),
+        }
     }
 
     pub fn exit_code(&self) -> i32 {

@@ -4,7 +4,7 @@
 
 mod probe;
 
-use anonimizer_api::prefs::{cleanup_profile, webview_profile_dir};
+use anonimizer_api::prefs::{cleanup_profile, cleanup_profile_with, webview_profile_dir};
 use anonimizer_api::{selftest, Api, PrefStore, Window};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -202,10 +202,12 @@ fn main() {
             }
         }
     });
-    // La ventana ya cerró: se borra el perfil (reintenta mientras WebView2 suelta los archivos).
-    cleanup_profile(&profile);
+    // La ventana ya cerró: se borra el perfil (reintenta ~18 s mientras WebView2 suelta los archivos).
+    let started = std::time::Instant::now();
+    cleanup_profile_with(&profile, 60);
+    let cleanup_seconds = started.elapsed().as_secs_f64();
     let code = match (&privacy, &memory) {
-        (Some(p), _) => p.finish(),
+        (Some(p), _) => p.finish(cleanup_seconds),
         (_, Some(m)) => m.exit_code(),
         _ => code,
     };
