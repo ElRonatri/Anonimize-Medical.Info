@@ -16,6 +16,8 @@ frontend/dist/
 # Datos de prueba generados (nunca subir documentos reales de pacientes)
 samples/
 *.pdf
+# Excepción: PDF sintéticos de las pruebas (datos ficticios) para el corpus dorado de Rust.
+!rust/golden/pdf/*.pdf
 
 # Sistema
 .DS_Store
