@@ -15,6 +15,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   y de memoria con la ventana real, ZIP y SHA-256.
 - Versión Rust: lotes en paralelo con hilos (mismas reglas que Python). El OCR ya no bloquea la
   lectura de PDF: con Tesseract, 6 PDF escaneados pasan de 4,3 s a 1,7 s con 3 hilos.
+- Versión Rust: una sesión de RapidOCR por hilo en los lotes en paralelo (se cargan al primer
+  uso y se liberan tras el reposo).
 
 ## [1.5.0] - 2026-12-22
 

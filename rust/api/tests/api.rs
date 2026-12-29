@@ -413,3 +413,32 @@ fn parallel_ocr_batch_uses_several_workers() {
     api.shutdown();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[cfg(feature = "rapidocr")]
+#[test]
+fn parallel_rapidocr_uses_one_session_per_worker() {
+    if !pdfium_ok() || anonimizer_api::api::cpu_count() < 3 {
+        return eprintln!("pdfium o núcleos insuficientes: prueba omitida");
+    }
+    let dir = temp_dir("prapid");
+    let api = api_in(&dir, None);
+    if !api.ocr().available_engines().contains(&"rapidocr") {
+        assert!(std::env::var_os("ANONIMIZE_REQUIRE_OCR").is_none(), "se exige OCR y no hay RapidOCR");
+        return eprintln!("sin RapidOCR: prueba omitida");
+    }
+    let scan = anonimizer_api::selftest::scanned_pdf(&["Nombre: Juana Prueba", "Hemoglobina 13.1 g/dL"]).unwrap();
+    let files = |n: usize| (1..=n).map(|i| json!({"name": format!("r{i}.pdf"), "data": b64(&scan)})).collect();
+    let opts = |w: usize| json!({"ocr_mode": "force", "ocr_engine": "rapidocr", "max_workers": w});
+    let par = api.start_batch(files(4), opts(2));
+    let par = wait(&api, par["job_id"].as_str().unwrap());
+    assert_eq!(par["mode"], json!("parallel"));
+    assert_eq!(api.ocr().rapid_sessions(), (2, 2), "una sesión por hilo, ambas devueltas");
+    let seq = api.start_batch(files(2), opts(1));
+    let seq = wait(&api, seq["job_id"].as_str().unwrap());
+    assert_eq!(api.ocr().rapid_sessions(), (1, 1), "secuencial: una sola sesión");
+    assert!(texts(&par).iter().all(|t| *t == texts(&seq)[0] && !t.contains("Juana")));
+    assert!(api.ocr().release());
+    assert_eq!(api.ocr().rapid_sessions(), (0, 0));
+    api.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+}

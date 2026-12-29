@@ -255,8 +255,24 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
   2 archivos activos a la vez con OCR real). La autoprueba usa `parallel_batch` como Python.
 
 ### Para decidir después
-- RapidOCR no gana con hilos: hay una sola sesión de onnxruntime (con candado) y ya usa todos
-  los núcleos. Para ganar habría que abrir una sesión por hilo (~150 MB más cada una, como los
-  procesos de Python). Medir en Windows antes de decidir.
+- ~~RapidOCR, una sola sesión~~: hecho, ver «Una sesión de RapidOCR por hilo».
 - Sin proceso aparte, un fallo grave (no un pánico; p. ej. pdfium que se cae) cierra toda la
   app. Python lo aislaba en procesos hijos y reintentaba.
+
+## Una sesión de RapidOCR por hilo
+
+- `ocr/src/pool.rs`: grupo de sesiones. Cada hilo pide una; si no hay libre y no se llegó al
+  máximo, carga otra; si no, espera. Al terminar la devuelve.
+- Cada lote fija el máximo: en paralelo, 1 sesión por hilo con núcleos/hilos de onnxruntime;
+  en secuencial, 1 sesión con todos los núcleos. Si cambia, las sesiones viejas se descartan.
+- Tras el reposo (60 s, o 0,5 s en «Ahorro de recursos») se liberan todas.
+- Mismo texto que con una sesión (pruebas doradas y `parallel_rapidocr_uses_one_session_per_worker`).
+- Medido en Linux (4 núcleos, 6 PDF escaneados):
+
+  | Hilos | Tiempo | Pico de memoria |
+  |---|---|---|
+  | 1 | 7,3 s | 640 MB |
+  | 2 | 6,6 s | 1220 MB |
+  | 3 | 7,8 s | 1670 MB |
+
+  Cada sesión suma ~550 MB y casi no hay ganancia: una sesión sola ya usa todos los núcleos.

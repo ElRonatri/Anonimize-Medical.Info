@@ -551,6 +551,8 @@ impl Api {
                 job.mode = "parallel";
             }
             let threads = Some(ocr_threads_per_worker(workers));
+            // Una sesión de RapidOCR por hilo, con su parte de los núcleos (como Python).
+            self.inner.ocr.configure_rapid(workers.min(ids.len()), threads);
             let next = std::sync::atomic::AtomicUsize::new(0);
             std::thread::scope(|scope| {
                 for worker in 1..=workers.min(ids.len()) {
@@ -565,6 +567,7 @@ impl Api {
                 }
             });
         } else {
+            self.inner.ocr.configure_rapid(1, None); // una sesión con todos los núcleos
             for item_id in &ids {
                 self.process_isolated(Some(job_id), item_id, &options, &cancelled, 1, None);
             }

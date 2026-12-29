@@ -10,6 +10,7 @@
 
 pub mod geom;
 pub mod image;
+pub mod pool;
 #[cfg(feature = "rapidocr")]
 pub mod rapid;
 pub mod tesseract;
@@ -20,7 +21,7 @@ use anonimizer_pdf::OcrEngine;
 use image::Image;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 pub use anonimizer_pdf::redact::OcrWord;
 
@@ -78,16 +79,17 @@ pub fn app_dirs() -> Vec<PathBuf> {
 pub struct Ocr {
     threads: Option<usize>,
     tesseract: OnceLock<Option<tesseract::Tesseract>>,
+    /// Sesiones de RapidOCR: una por hilo de trabajo (ver `configure_rapid`).
     #[cfg(feature = "rapidocr")]
-    rapid: Mutex<Option<std::sync::Arc<rapid::Rapid>>>,
+    rapid: pool::Pool<rapid::Rapid>,
     #[cfg(not(feature = "rapidocr"))]
-    rapid: Mutex<Option<()>>,
+    rapid: pool::Pool<()>,
 }
 
 impl Ocr {
     /// `threads`: hilos por motor (None = los que decida el motor).
     pub fn new(threads: Option<usize>) -> Self {
-        Ocr { threads, tesseract: OnceLock::new(), rapid: Mutex::new(None) }
+        Ocr { threads, tesseract: OnceLock::new(), rapid: pool::Pool::new(1, threads) }
     }
 
     fn tesseract(&self) -> Option<&tesseract::Tesseract> {
@@ -148,9 +150,21 @@ impl Ocr {
         })
     }
 
-    /// Libera el motor cargado (modelos de RapidOCR). Se vuelve a cargar al siguiente uso.
+    /// Libera las sesiones de RapidOCR sin usar. Se vuelven a cargar al siguiente uso.
     pub fn release(&self) -> bool {
-        self.rapid.lock().map(|mut r| r.take().is_some()).unwrap_or(false)
+        self.rapid.release() > 0
+    }
+
+    /// Hasta `sessions` sesiones de RapidOCR a la vez (una por hilo de trabajo), cada una con
+    /// `threads` hilos de onnxruntime (None = todos los núcleos). Lo fija cada lote; si cambia,
+    /// las sesiones cargadas con la configuración anterior se descartan.
+    pub fn configure_rapid(&self, sessions: usize, threads: Option<usize>) {
+        self.rapid.configure(sessions, threads.or(self.threads));
+    }
+
+    /// (sesiones de RapidOCR cargadas, libres).
+    pub fn rapid_sessions(&self) -> (usize, usize) {
+        self.rapid.stats()
     }
 
     pub fn engine(&self, preferred: Option<&str>) -> Option<Engine<'_>> {
@@ -165,15 +179,11 @@ impl Ocr {
 
     #[cfg(feature = "rapidocr")]
     fn rapid_detect(&self, image: &Image) -> Result<Vec<rapid::Detection>, String> {
-        let engine = {
-            let mut slot = self.rapid.lock().map_err(|_| "rapidocr_failed".to_string())?;
-            if slot.is_none() {
-                let (models, runtime) = Self::rapid_paths().ok_or("rapidocr_models_missing")?;
-                *slot = Some(std::sync::Arc::new(rapid::Rapid::load(&models, &runtime, self.threads)?));
-            }
-            slot.clone().ok_or("rapidocr_failed")?
-        };
-        engine.run(image)
+        let session = self.rapid.get(|threads| {
+            let (models, runtime) = Self::rapid_paths().ok_or("rapidocr_models_missing")?;
+            rapid::Rapid::load(&models, &runtime, threads)
+        })?;
+        session.run(image)
     }
 
     /// Cajas alineadas (x0, top, x1, bottom) en píxeles y su texto.
