@@ -5,6 +5,7 @@
 
 pub mod detector;
 pub mod document;
+pub mod export;
 pub mod fastmatch;
 pub mod identifiers;
 pub mod lang;

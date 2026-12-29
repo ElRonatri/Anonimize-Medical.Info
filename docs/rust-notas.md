@@ -81,3 +81,22 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
 - `synthetic_text_pdf` (autoprueba y sonda de privacidad) queda para la parte 5.
 - El informe de Python trae además `skipped` y `edited_ignored`, que agrega `api.py`
   (parte 5).
+
+## Parte 3 · Exportar md/txt/json/docx
+
+- `rust/core/src/export.rs`: Markdown y texto (UTF-8), JSON y Word. El PDF censurado es la
+  parte 2.
+- `scripts/golden_export.py` exporta con Python 318 textos del corpus (resultado y las dos
+  vistas sin anonimizar) y guarda un hash FNV-1a del `document.xml` y del JSON
+  (`rust/golden/export.jsonl`, 48 KB). **Los 318 dan idénticos byte a byte.**
+- Word sin crates nuevos: zip sin comprimir y CRC32 propios. Usa los estilos de la plantilla
+  de python-docx (MIT), recortados a los que se usan (`rust/core/assets/docx/`, ~20 KB).
+  Revisado con python-docx y con LibreOffice (títulos, viñetas, numeración, tabla, salto
+  de página).
+- `cargo run -p anonimizer-core --example docx_sample -- muestra.docx` genera un ejemplo.
+
+### Para decidir después
+- El .docx de Rust no trae `docProps` (Python deja autor "python-docx" y fechas de la
+  plantilla). Es más privado; Word lo abre igual.
+- Sin comprimir: un .docx típico pesa ~25 KB más que el de Python (~40 KB).
+- Caracteres de control no válidos en XML: Python fallaría al exportar; Rust los omite.

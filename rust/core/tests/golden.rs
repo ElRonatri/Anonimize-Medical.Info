@@ -99,3 +99,46 @@ fn anonymization_matches_python() {
     }
     report(failures, cases.len());
 }
+
+fn fnv1a64(data: &[u8]) -> String {
+    let h = data.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01B3));
+    format!("{h:016x}")
+}
+
+#[test]
+fn exports_match_python() {
+    use anonimizer_core::export::{document_xml, to_json};
+    let cases: std::collections::HashMap<String, Value> =
+        corpus().into_iter().map(|c| (c["id"].as_str().unwrap().to_string(), c)).collect();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../golden/export.jsonl");
+    let mut failures = vec![];
+    let mut total = 0;
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let want: Value = serde_json::from_str(line).unwrap();
+        let case = &cases[want["id"].as_str().unwrap()];
+        let exp = &case["expected"];
+        let text = match want["variant"].as_str().unwrap() {
+            "result" => exp["text"].as_str().unwrap(),
+            "identity_md" => exp["identity"]["markdown"].as_str().unwrap(),
+            _ => exp["identity"]["text"].as_str().unwrap(),
+        };
+        let markdown = want["markdown"].as_bool().unwrap();
+        total += 1;
+        let xml = document_xml(text, markdown);
+        let tag = format!("{} {}", want["id"], want["variant"]);
+        if fnv1a64(xml.as_bytes()) != want["document"].as_str().unwrap() {
+            failures.push(format!("{tag}: document.xml distinto ({} vs {} bytes)", xml.len(), want["document_len"]));
+        }
+        let meta = serde_json::json!({
+            "name": "documento.pdf", "language": exp["language"], "format": if markdown { "markdown" } else { "text" },
+            "pages": case["doc"]["pages"].as_array().unwrap().len(), "ocr_pages": 0,
+            "replacements": exp["replacements"], "entities": exp["entities"],
+        });
+        let json = to_json(text, &meta, "2026-01-01T00:00:00+00:00");
+        if fnv1a64(json.as_bytes()) != want["json"].as_str().unwrap() {
+            failures.push(format!("{tag}: JSON distinto"));
+        }
+    }
+    assert!(total > 300);
+    assert!(failures.is_empty(), "{} de {total}:\n{}", failures.len(), failures.join("\n"));
+}
