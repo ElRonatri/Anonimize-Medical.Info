@@ -314,11 +314,15 @@ impl Engine<'_> {
     }
 
     pub fn words(&self, page: &Page) -> Result<Vec<Vec<OcrWord>>, String> {
-        let image = page_image(page, self.dpi())?;
+        self.recognize_words(&page_image(page, self.dpi())?)
+    }
+
+    /// Palabras de una página ya renderizada a `dpi()` (no usa pdfium).
+    pub fn recognize_words(&self, image: &Image) -> Result<Vec<Vec<OcrWord>>, String> {
         if self.name == TESSERACT {
-            self.tesseract()?.word_lines(&image, tesseract::TEXT_DPI)
+            self.tesseract()?.word_lines(image, tesseract::TEXT_DPI)
         } else {
-            Ok(rapid_words(&self.ocr.rapid_boxes(&image)?, RAPID_DPI))
+            Ok(rapid_words(&self.ocr.rapid_boxes(image)?, RAPID_DPI))
         }
     }
 }
@@ -338,8 +342,12 @@ impl OcrEngine for Engine<'_> {
 }
 
 impl OcrWords for Engine<'_> {
-    fn word_lines(&self, page: &Page) -> Result<Vec<Vec<OcrWord>>, String> {
-        self.words(page)
+    fn dpi(&self) -> f64 {
+        Engine::dpi(self)
+    }
+
+    fn recognize_words(&self, image: Rgb) -> Result<Vec<Vec<OcrWord>>, String> {
+        Engine::recognize_words(self, &Image { width: image.width, height: image.height, channels: 3, data: image.data })
     }
 }
 

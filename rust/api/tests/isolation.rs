@@ -192,3 +192,88 @@ fn the_worker_exits_when_the_app_closes_its_pipe() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+fn result_docs(state: &Value) -> Vec<Value> {
+    state["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            let r = &state["results"][i["id"].as_str().unwrap()];
+            json!({"id": i["id"], "name": i["name"], "text": r["text"], "meta": r})
+        })
+        .collect()
+}
+
+/// Exporta cada documento y el combinado; devuelve (respuesta, bytes) de cada uno.
+fn exports(api: &Api, state: &Value, dir: &std::path::Path) -> Vec<(Value, Vec<u8>)> {
+    let docs = result_docs(state);
+    let ids: Vec<Value> = docs.iter().map(|d| d["id"].clone()).collect();
+    let mut all = docs;
+    all.push(json!({"id": "combined", "ids": ids, "text": "", "meta": {}}));
+    all.iter()
+        .enumerate()
+        .map(|(n, d)| {
+            let target = dir.join(format!("salida_{n}.pdf"));
+            let r = api.export_document(&target, d, "pdf", &json!({"pdf_dpi": 150}));
+            let bytes = std::fs::read(&target).unwrap_or_default();
+            let mut r = r;
+            r["path"] = Value::Null;
+            (r, bytes)
+        })
+        .collect()
+}
+
+#[test]
+fn isolated_redacted_pdfs_are_identical_with_and_without_ocr() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let plain = api("redact-plain", None);
+    let isolated = api("redact-iso", Some(worker_cmd()));
+    let mut cases = vec![(files().into_iter().filter(|f| f["name"] != "c.txt").collect::<Vec<_>>(), json!({"ocr_mode": "off"}))];
+    if let Some(engine) = plain.ocr().available_engines().first() {
+        let scan = anonimizer_api::selftest::scanned_pdf(&["Nombre: Juana Prueba", "Hemoglobina 13.1 g/dL"]).unwrap();
+        cases.push((vec![json!({"name": "escaneo.pdf", "data": b64(&scan)})], json!({"ocr_mode": "force", "ocr_engine": engine})));
+    }
+    for (n, (batch, options)) in cases.into_iter().enumerate() {
+        let a = run(&plain, batch.clone(), options.clone());
+        let b = run(&isolated, batch, options);
+        let (da, db) = (temp_dir(&format!("ra{n}")), temp_dir(&format!("rb{n}")));
+        let (ea, eb) = (exports(&plain, &a, &da), exports(&isolated, &b, &db));
+        assert_eq!(ea.len(), eb.len());
+        for ((ra, pa), (rb, pb)) in ea.iter().zip(&eb) {
+            assert_eq!(ra["ok"], json!(true), "{ra}");
+            assert_eq!(ra, rb);
+            assert!(pa.starts_with(b"%PDF-") && pa == pb, "los PDF censurados difieren");
+            assert!(!pb.windows(5).any(|w| w == b"Juana"));
+        }
+        assert!(ea[0].0["report"]["redactions"].as_u64().unwrap() >= 1);
+    }
+    plain.shutdown();
+    isolated.shutdown();
+}
+
+#[test]
+fn a_crash_while_redacting_only_fails_that_export() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let mut cmd = worker_cmd();
+    cmd.envs.push((ABORT_MARKER_ENV.into(), "redact:CAIDA_AL_CENSURAR".into()));
+    let api = api("redact-crash", Some(cmd));
+    let batch = vec![
+        pdf("bueno.pdf", &["Nombre: Juana Prueba Ficticia"]),
+        pdf("malo.pdf", &["Nombre: Marta Prueba Ficticia", "CAIDA_AL_CENSURAR"]),
+    ];
+    let state = run(&api, batch, json!({"ocr_mode": "off"}));
+    assert!(field(&state, "status").iter().all(|s| s == "done"), "la lectura no debe caerse: {state}");
+    let dir = temp_dir("redact-crash-out");
+    let docs = result_docs(&state);
+    let bad = api.export_document(&dir.join("malo.pdf"), &docs[1], "pdf", &json!({}));
+    assert_eq!((bad["ok"].clone(), bad["error"].clone()), (json!(false), json!(CRASHED)), "{bad}");
+    assert!(!dir.join("malo.pdf").exists());
+    let good = api.export_document(&dir.join("bueno.pdf"), &docs[0], "pdf", &json!({}));
+    assert_eq!(good["ok"], json!(true), "{good}");
+    api.shutdown();
+}

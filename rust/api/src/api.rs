@@ -6,7 +6,7 @@
 //! proceso aparte (`worker`): si pdfium se cae, la app sigue.
 
 use crate::prefs::{PrefStore, LOW_RESOURCES_KEY};
-use crate::worker::{Outcome, Worker, WorkerCommand, CRASHED};
+use crate::worker::{Outcome, RedactJob, Worker, WorkerCommand, CRASHED};
 use anonimizer_core::detector::Options;
 use anonimizer_core::document::Document;
 use anonimizer_core::export::{export_bytes, FORMATS};
@@ -344,16 +344,9 @@ impl Api {
         self.inner.idle_workers.lock().unwrap_or_else(|e| e.into_inner()).iter().map(Worker::pid).collect()
     }
 
-    /// Lee el archivo en un proceso aparte. None si no hay procesos (o no se pudo crear el primero):
-    /// entonces se lee aquí. Si el proceso muere se reintenta una vez en uno nuevo.
-    fn extract_isolated(
-        &self,
-        name: &str,
-        data: &[u8],
-        mode: &str,
-        engine: Option<&dyn anonimizer_pdf::OcrEngine>,
-        progress: &mut dyn FnMut(usize, usize, &str) -> bool,
-    ) -> Option<Extracted> {
+    /// Corre `task` en un proceso aparte. None si no hay procesos (o no se pudo crear el
+    /// primero): entonces se hace aquí. Si el proceso muere se reintenta una vez en uno nuevo.
+    fn in_worker<T>(&self, mut task: impl FnMut(Worker) -> (Outcome<T>, Option<Worker>)) -> Option<Outcome<T>> {
         let cmd = self.inner.worker.as_ref()?;
         for attempt in 0..2 {
             let idle = self.inner.idle_workers.lock().unwrap_or_else(|e| e.into_inner()).pop();
@@ -362,21 +355,52 @@ impl Api {
                 Err(_) if attempt == 0 => return None,
                 Err(_) => break,
             };
-            let (outcome, back) = worker.extract(name, data, mode, engine, progress);
+            let (outcome, back) = task(worker);
             if let Some(w) = back {
                 self.inner.idle_workers.lock().unwrap_or_else(|e| e.into_inner()).push(w);
             }
             match outcome {
-                Outcome::Done(Ok(doc)) => return Some(Extracted::Doc(doc)),
-                Outcome::Done(Err(code)) if code == ExtractionError::Cancelled.to_string() => {
-                    return Some(Extracted::Cancelled)
-                }
-                Outcome::Done(Err(code)) => return Some(Extracted::Failed(code)),
-                Outcome::Cancelled => return Some(Extracted::Cancelled),
                 Outcome::Crashed => {} // otro intento, en un proceso nuevo
+                other => return Some(other),
             }
         }
-        Some(Extracted::Failed(CRASHED.into()))
+        Some(Outcome::Crashed)
+    }
+
+    fn extract_isolated(
+        &self,
+        name: &str,
+        data: &[u8],
+        mode: &str,
+        engine: Option<&dyn anonimizer_pdf::OcrEngine>,
+        progress: &mut dyn FnMut(usize, usize, &str) -> bool,
+    ) -> Option<Extracted> {
+        let outcome = self.in_worker(|w| w.extract(name, data, mode, engine, progress))?;
+        Some(match outcome {
+            Outcome::Done(Ok(doc)) => Extracted::Doc(doc),
+            Outcome::Done(Err(code)) if code == ExtractionError::Cancelled.to_string() => Extracted::Cancelled,
+            Outcome::Done(Err(code)) => Extracted::Failed(code),
+            Outcome::Cancelled => Extracted::Cancelled,
+            Outcome::Crashed => Extracted::Failed(CRASHED.into()),
+        })
+    }
+
+    /// PDF censurado (bytes, informe): en un proceso aparte si se puede, si no aquí.
+    fn redact(&self, job: RedactJob, words: Option<&dyn anonimizer_pdf::redact::OcrWords>) -> Result<(Vec<u8>, Value), String> {
+        match self.in_worker(|w| w.redact(&job, words)) {
+            Some(Outcome::Done(r)) => return r,
+            Some(_) => return Err(CRASHED.into()),
+            None => {}
+        }
+        let (opts, settings) = (Options::from_value(job.options), Settings { dpi: job.dpi, labels: job.labels, ocr: words });
+        let result = if job.combined {
+            let srcs: Vec<Source> = job.sources.iter().map(|(data, doc)| Source { data, doc }).collect();
+            redact_pdfs_combined(&srcs, &job.docs, &opts, &settings, None)
+        } else {
+            let (data, doc) = job.sources.first().ok_or("not_pdf")?;
+            redact_pdf(data, doc, &opts, &settings, None)
+        };
+        result.map(|(pdf, report, _)| (pdf, report))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -1089,19 +1113,20 @@ impl Api {
             .collect()
     }
 
-    fn pdf_settings(options: &Value) -> (Options, u32, bool) {
+    fn pdf_settings(options: &Value) -> (u32, bool) {
         let dpi = options.get("pdf_dpi").and_then(Value::as_f64).map_or(DEFAULT_DPI, |v| v as u32);
         let labels = options.get("pdf_labels").is_none_or(|v| truthy(Some(v)));
-        (Options::from_value(options), dpi, labels)
+        (dpi, labels)
     }
 
     fn write_redacted_pdf(&self, target: &Path, document: &Value, options: &Value) -> Value {
         let Some((data, doc)) = self.pdf_source(document) else { return error("not_pdf", "") };
-        let (opts, dpi, labels) = Self::pdf_settings(options);
+        let (dpi, labels) = Self::pdf_settings(options);
         let engine = self.inner.ocr.engine(doc.ocr_engine.as_deref());
-        let settings = Settings { dpi, labels, ocr: engine.as_ref().map(|e| e as &dyn anonimizer_pdf::redact::OcrWords) };
-        let (pdf, mut report, _) = match redact_pdf(&data, &doc, &opts, &settings, None) {
+        let job = RedactJob { combined: false, docs: vec![&doc], sources: vec![(&data, &doc)], options, dpi, labels };
+        let (pdf, mut report) = match self.redact(job, engine.as_ref().map(|e| e as &dyn anonimizer_pdf::redact::OcrWords)) {
             Ok(r) => r,
+            Err(e) if e == CRASHED => return error(CRASHED, ""),
             Err(e) => return error("process_error", &e),
         };
         // Las ediciones manuales del texto no se pueden trasladar al PDF: se avisa.
@@ -1121,14 +1146,20 @@ impl Api {
         if sources.is_empty() {
             return error("not_pdf", "");
         }
-        let (opts, dpi, labels) = Self::pdf_settings(options);
+        let (dpi, labels) = Self::pdf_settings(options);
         let ocr_name = sources.iter().find_map(|(_, d)| d.ocr_engine.clone());
         let engine = ocr_name.as_deref().and_then(|n| self.inner.ocr.engine(Some(n)));
-        let settings = Settings { dpi, labels, ocr: engine.as_ref().map(|e| e as &dyn anonimizer_pdf::redact::OcrWords) };
-        let srcs: Vec<Source> = sources.iter().map(|(d, doc)| Source { data: d, doc }).collect();
-        let refs: Vec<&Document> = docs.iter().map(|d| d.as_ref()).collect();
-        let (pdf, mut report, _) = match redact_pdfs_combined(&srcs, &refs, &opts, &settings, None) {
+        let job = RedactJob {
+            combined: true,
+            docs: docs.iter().map(|d| d.as_ref()).collect(),
+            sources: sources.iter().map(|(d, doc)| (d.as_slice(), doc.as_ref())).collect(),
+            options,
+            dpi,
+            labels,
+        };
+        let (pdf, mut report) = match self.redact(job, engine.as_ref().map(|e| e as &dyn anonimizer_pdf::redact::OcrWords)) {
             Ok(r) => r,
+            Err(e) if e == CRASHED => return error(CRASHED, ""),
             Err(e) => return error("process_error", &e),
         };
         report["edited_ignored"] = json!(truthy(document.get("edited")));

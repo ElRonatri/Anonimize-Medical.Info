@@ -1,25 +1,30 @@
 //! Procesos de extracción: aíslan los fallos graves de pdfium.
 //!
 //! pdfium lee archivos ajenos y, si se cae (memoria corrupta, archivo malicioso), se lleva el
-//! proceso entero. Por eso cada archivo de un lote se lee en un proceso hijo (el mismo ejecutable
-//! con `--extract-worker`). Si el hijo muere, la app sigue: se reintenta una vez en un hijo nuevo
-//! y, si vuelve a morir, ese archivo queda con el error `process_crashed`.
+//! proceso entero. Por eso todo lo que usa pdfium sobre archivos del usuario corre en un proceso
+//! hijo (el mismo ejecutable con `--extract-worker`): leer cada archivo de un lote y generar el
+//! PDF censurado. Si el hijo muere, la app sigue: se reintenta una vez en un hijo nuevo y, si
+//! vuelve a morir, queda el error `process_crashed`.
 //!
 //! * Todo viaja por las tuberías estándar (stdin/stdout), nunca por el disco. El hijo no escribe
 //!   nada en stderr (se descarta) ni en archivos.
-//! * El OCR sigue en la app: el hijo renderiza la página, la envía y recibe las líneas. Así los
-//!   hilos siguen compartiendo una sola sesión de RapidOCR (ver `docs/rust-notas.md`).
+//! * El OCR sigue en la app: el hijo renderiza la página, la envía y recibe las líneas (o las
+//!   palabras, para el PDF censurado). Así se comparte una sola sesión de RapidOCR.
 //! * Si la app se cierra o se cae, el hijo lee fin de archivo y termina.
 //!
 //! Tramas: 1 byte de tipo + 4 bytes de largo (little endian) + contenido.
-//! * App → hijo: `J` pedido (JSON), `D` bytes del archivo, `L` respuesta del OCR (JSON).
-//! * Hijo → app: `P` avance `[página, total, etapa]`, `I` imagen (ancho, alto u32 + RGB),
-//!   `R` resultado (`{"ok": documento}` o `{"err": código}`).
+//! * App → hijo: `J` pedido (JSON), uno o más `D` con los bytes de cada archivo, `L` respuesta
+//!   del OCR (JSON).
+//! * Hijo → app: `P` avance `[página, total, etapa]`, `I` / `W` imagen para OCR por líneas / por
+//!   palabras (ancho, alto u32 + RGB), `B` bytes del PDF censurado, `R` resultado
+//!   (`{"ok": valor}` o `{"err": código}`).
 
+use anonimizer_core::detector::Options;
 use anonimizer_core::document::Document;
 use anonimizer_pdf::extract::{load_bytes, OcrEngine, OcrMode};
-use anonimizer_pdf::redact::Rgb;
+use anonimizer_pdf::redact::{redact_pdf, redact_pdfs_combined, OcrWord, OcrWords, Rgb, Settings, Source};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
@@ -28,6 +33,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 /// Argumento que convierte el ejecutable de la app en un proceso de extracción.
 pub const WORKER_ARG: &str = "--extract-worker";
 /// Sólo para pruebas: si el archivo contiene este texto, el hijo se cae a propósito (abort).
+/// Con el prefijo `redact:` o `extract:`, sólo en ese pedido.
 pub const ABORT_MARKER_ENV: &str = "ANONIMIZE_TEST_WORKER_ABORT";
 /// Código de error de un archivo cuyo proceso murió dos veces.
 pub const CRASHED: &str = "process_crashed";
@@ -55,11 +61,32 @@ impl WorkerCommand {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Request {
-    name: String,
-    ocr_mode: String,
-    /// Motor de OCR (nombre, dpi), si hay.
-    engine: Option<(String, f64)>,
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Request {
+    /// Leer un archivo (va en un `D`). `engine`: motor de OCR (nombre, dpi), si hay.
+    Extract { name: String, ocr_mode: String, engine: Option<(String, f64)> },
+    /// PDF censurado: un `D` por cada documento de `sources`; `docs` son los que se anonimizan
+    /// juntos (`combined`) o el único. `ocr_dpi`: hay OCR por palabras.
+    Redact { combined: bool, docs: Vec<Document>, sources: Vec<Document>, options: Value, dpi: u32, labels: bool, ocr_dpi: Option<f64> },
+}
+
+impl Request {
+    fn files(&self) -> usize {
+        match self {
+            Request::Extract { .. } => 1,
+            Request::Redact { sources, .. } => sources.len(),
+        }
+    }
+}
+
+/// Pedido de PDF censurado (ver `Worker::redact`).
+pub struct RedactJob<'a> {
+    pub combined: bool,
+    pub docs: Vec<&'a Document>,
+    pub sources: Vec<(&'a [u8], &'a Document)>,
+    pub options: &'a Value,
+    pub dpi: u32,
+    pub labels: bool,
 }
 
 fn write_frame(w: &mut impl Write, kind: u8, parts: &[&[u8]]) -> io::Result<()> {
@@ -125,11 +152,24 @@ struct Pipe<R, W> {
     w: W,
 }
 
-/// Motor de OCR del hijo: pide el reconocimiento a la app.
+/// OCR del hijo: pide el reconocimiento a la app.
 struct Remote<'a, R: Read, W: Write> {
     name: String,
     dpi: f64,
     pipe: &'a RefCell<Pipe<R, W>>,
+}
+
+impl<R: Read, W: Write> Remote<'_, R, W> {
+    fn ask<T: serde::de::DeserializeOwned>(&self, kind: u8, image: Rgb) -> Result<T, String> {
+        let mut p = self.pipe.borrow_mut();
+        let dims = [(image.width as u32).to_le_bytes(), (image.height as u32).to_le_bytes()].concat();
+        let Pipe { r, w } = &mut *p;
+        write_frame(w, kind, &[&dims, &image.data]).map_err(|_| "ocr_failed".to_string())?;
+        match read_frame(r) {
+            Ok((b'L', body)) => serde_json::from_slice::<Result<T, String>>(&body).map_err(|_| "ocr_failed".to_string())?,
+            _ => std::process::exit(0), // la app ya no está
+        }
+    }
 }
 
 impl<R: Read, W: Write> OcrEngine for Remote<'_, R, W> {
@@ -140,14 +180,16 @@ impl<R: Read, W: Write> OcrEngine for Remote<'_, R, W> {
         self.dpi
     }
     fn recognize_lines(&self, image: Rgb) -> Result<Vec<String>, String> {
-        let mut p = self.pipe.borrow_mut();
-        let dims = [(image.width as u32).to_le_bytes(), (image.height as u32).to_le_bytes()].concat();
-        let Pipe { r, w } = &mut *p;
-        write_frame(w, b'I', &[&dims, &image.data]).map_err(|_| "ocr_failed".to_string())?;
-        match read_frame(r) {
-            Ok((b'L', body)) => serde_json::from_slice(&body).map_err(|_| "ocr_failed".to_string())?,
-            _ => std::process::exit(0), // la app ya no está
-        }
+        self.ask(b'I', image)
+    }
+}
+
+impl<R: Read, W: Write> OcrWords for Remote<'_, R, W> {
+    fn dpi(&self) -> f64 {
+        self.dpi
+    }
+    fn recognize_words(&self, image: Rgb) -> Result<Vec<Vec<OcrWord>>, String> {
+        self.ask(b'W', image)
     }
 }
 
@@ -166,52 +208,94 @@ pub fn serve() -> i32 {
 }
 
 fn serve_one<R: Read, W: Write>(pipe: &RefCell<Pipe<R, W>>, abort_marker: Option<&str>) -> io::Result<()> {
-    let (request, data) = {
+    let (request, files) = {
         let mut p = pipe.borrow_mut();
         let (kind, head) = read_frame(&mut p.r)?;
-        let (kind2, data) = read_frame(&mut p.r)?;
-        if kind != b'J' || kind2 != b'D' {
+        if kind != b'J' {
             return Err(bad("trama inesperada"));
         }
-        (serde_json::from_slice::<Request>(&head).map_err(|_| bad("pedido inválido"))?, data)
+        let request = serde_json::from_slice::<Request>(&head).map_err(|_| bad("pedido inválido"))?;
+        let mut files = vec![];
+        for _ in 0..request.files() {
+            match read_frame(&mut p.r)? {
+                (b'D', data) => files.push(data),
+                _ => return Err(bad("trama inesperada")),
+            }
+        }
+        (request, files)
     };
-    if let Some(marker) = abort_marker {
-        if data.windows(marker.len()).any(|w| w == marker.as_bytes()) {
+    let kind = if matches!(request, Request::Extract { .. }) { "extract:" } else { "redact:" };
+    let marker = abort_marker.map(|m| match m.split_once(':') {
+        Some((k, rest)) if ["extract", "redact"].contains(&k) => (format!("{k}:") == kind).then_some(rest),
+        _ => Some(m),
+    });
+    if let Some(Some(marker)) = marker {
+        if files.iter().any(|d| d.windows(marker.len()).any(|w| w == marker.as_bytes())) {
             std::process::abort(); // prueba de un fallo grave
         }
     }
-    let remote = request.engine.map(|(name, dpi)| Remote { name, dpi, pipe });
-    let mut progress = |page: usize, total: usize, stage: &str| -> bool {
-        let body = serde_json::to_vec(&(page, total, stage)).unwrap_or_default();
-        write_frame(&mut pipe.borrow_mut().w, b'P', &[&body]).is_ok()
+    let reply = match request {
+        Request::Extract { name, ocr_mode, engine } => {
+            let remote = engine.map(|(name, dpi)| Remote { name, dpi, pipe });
+            let mut progress = |page: usize, total: usize, stage: &str| -> bool {
+                let body = serde_json::to_vec(&(page, total, stage)).unwrap_or_default();
+                write_frame(&mut pipe.borrow_mut().w, b'P', &[&body]).is_ok()
+            };
+            let engine = remote.as_ref().map(|e| e as &dyn OcrEngine);
+            match load_bytes(&name, &files[0], OcrMode::parse(&ocr_mode), engine, Some(&mut progress)) {
+                Ok(doc) => json!({ "ok": doc }),
+                Err(e) => json!({ "err": e.to_string() }),
+            }
+        }
+        Request::Redact { combined, docs, sources, options, dpi, labels, ocr_dpi } => {
+            let remote = ocr_dpi.map(|dpi| Remote { name: String::new(), dpi, pipe });
+            let settings = Settings { dpi, labels, ocr: remote.as_ref().map(|e| e as &dyn OcrWords) };
+            let opts = Options::from_value(&options);
+            let srcs: Vec<Source> = files.iter().zip(&sources).map(|(data, doc)| Source { data, doc }).collect();
+            let result = if combined {
+                redact_pdfs_combined(&srcs, &docs.iter().collect::<Vec<_>>(), &opts, &settings, None)
+            } else if let ([source], [doc]) = (srcs.as_slice(), docs.as_slice()) {
+                redact_pdf(source.data, doc, &opts, &settings, None)
+            } else {
+                Err("bad_request".into())
+            };
+            match result {
+                Ok((pdf, report, _)) => {
+                    write_frame(&mut pipe.borrow_mut().w, b'B', &[&pdf])?;
+                    json!({ "ok": report })
+                }
+                Err(e) => json!({ "err": e }),
+            }
+        }
     };
-    let result = load_bytes(
-        &request.name,
-        &data,
-        OcrMode::parse(&request.ocr_mode),
-        remote.as_ref().map(|e| e as &dyn OcrEngine),
-        Some(&mut progress),
-    );
-    let body = match result {
-        Ok(doc) => serde_json::to_vec(&serde_json::json!({ "ok": doc })),
-        Err(e) => serde_json::to_vec(&serde_json::json!({ "err": e.to_string() })),
-    }
-    .map_err(|_| bad("resultado"))?;
+    let body = serde_json::to_vec(&reply).map_err(|_| bad("resultado"))?;
     write_frame(&mut pipe.borrow_mut().w, b'R', &[&body])
 }
 
 // ------------------------------------------------------------------------------------- app
 
-/// Resultado de leer un archivo en un proceso hijo.
-pub enum Outcome {
-    Done(Result<Document, String>),
+/// Resultado de un pedido a un proceso hijo.
+pub enum Outcome<T> {
+    Done(Result<T, String>),
     /// `progress` devolvió false: el hijo se cerró a la fuerza.
     Cancelled,
     /// El hijo murió (o respondió algo inválido) y ya se cerró.
     Crashed,
 }
 
-/// Un proceso de extracción vivo, que sirve un archivo tras otro.
+/// OCR de la app que puede pedir el hijo.
+#[derive(Clone, Copy, Default)]
+struct Helpers<'a> {
+    lines: Option<&'a dyn OcrEngine>,
+    words: Option<&'a dyn OcrWords>,
+}
+
+struct Reply {
+    result: Result<Value, String>,
+    bytes: Option<Vec<u8>>,
+}
+
+/// Un proceso de extracción vivo, que sirve un pedido tras otro.
 pub struct Worker {
     child: Child,
     w: BufWriter<ChildStdin>,
@@ -251,15 +335,58 @@ impl Worker {
     /// Lee un archivo. `engine` hace el OCR que pida el hijo. En `Cancelled` y `Crashed` el
     /// proceso ya se cerró; en `Done` puede seguir usándose.
     pub fn extract(
-        mut self,
+        self,
         name: &str,
         data: &[u8],
         mode: &str,
         engine: Option<&dyn OcrEngine>,
         progress: &mut dyn FnMut(usize, usize, &str) -> bool,
-    ) -> (Outcome, Option<Worker>) {
-        match self.exchange(name, data, mode, engine, progress) {
-            Ok(Some(result)) => (Outcome::Done(result), Some(self)),
+    ) -> (Outcome<Document>, Option<Worker>) {
+        let request = Request::Extract {
+            name: name.into(),
+            ocr_mode: mode.into(),
+            engine: engine.map(|e| (e.name().to_string(), e.dpi())),
+        };
+        self.run(&request, &[data], Helpers { lines: engine, words: None }, progress, |reply| {
+            reply.result.map(|v| serde_json::from_value::<Document>(v).map_err(|_| ()))
+        })
+    }
+
+    /// PDF censurado: (bytes, informe). `words` hace el OCR por palabras que pida el hijo.
+    pub fn redact(self, job: &RedactJob, words: Option<&dyn OcrWords>) -> (Outcome<(Vec<u8>, Value)>, Option<Worker>) {
+        let request = Request::Redact {
+            combined: job.combined,
+            docs: job.docs.iter().map(|d| (*d).clone()).collect(),
+            sources: job.sources.iter().map(|(_, d)| (*d).clone()).collect(),
+            options: job.options.clone(),
+            dpi: job.dpi,
+            labels: job.labels,
+            ocr_dpi: words.map(|w| w.dpi()),
+        };
+        let data: Vec<&[u8]> = job.sources.iter().map(|(d, _)| *d).collect();
+        self.run(&request, &data, Helpers { lines: None, words }, &mut |_, _, _| true, |reply| match reply.bytes {
+            Some(pdf) => reply.result.map(|report| Ok((pdf, report))),
+            None => reply.result.map(|_| Err(())),
+        })
+    }
+
+    fn run<T>(
+        mut self,
+        request: &Request,
+        data: &[&[u8]],
+        helpers: Helpers,
+        progress: &mut dyn FnMut(usize, usize, &str) -> bool,
+        parse: impl FnOnce(Reply) -> Result<Result<T, ()>, String>,
+    ) -> (Outcome<T>, Option<Worker>) {
+        match self.exchange(request, data, helpers, progress) {
+            Ok(Some(reply)) => match parse(reply) {
+                Ok(Ok(value)) => (Outcome::Done(Ok(value)), Some(self)),
+                Err(code) => (Outcome::Done(Err(code)), Some(self)),
+                Ok(Err(())) => {
+                    self.kill();
+                    (Outcome::Crashed, None) // respuesta inválida: el proceso no es confiable
+                }
+            },
             Ok(None) => {
                 self.kill();
                 (Outcome::Cancelled, None)
@@ -273,20 +400,17 @@ impl Worker {
 
     fn exchange(
         &mut self,
-        name: &str,
-        data: &[u8],
-        mode: &str,
-        engine: Option<&dyn OcrEngine>,
+        request: &Request,
+        data: &[&[u8]],
+        helpers: Helpers,
         progress: &mut dyn FnMut(usize, usize, &str) -> bool,
-    ) -> io::Result<Option<Result<Document, String>>> {
-        let request = Request {
-            name: name.into(),
-            ocr_mode: mode.into(),
-            engine: engine.map(|e| (e.name().to_string(), e.dpi())),
-        };
-        let head = serde_json::to_vec(&request).map_err(|_| bad("pedido"))?;
+    ) -> io::Result<Option<Reply>> {
+        let head = serde_json::to_vec(request).map_err(|_| bad("pedido"))?;
         write_frame(&mut self.w, b'J', &[&head])?;
-        write_frame(&mut self.w, b'D', &[data])?;
+        for d in data {
+            write_frame(&mut self.w, b'D', &[d])?;
+        }
+        let mut bytes = None;
         loop {
             let (kind, body) = read_frame(&mut self.r)?;
             match kind {
@@ -297,38 +421,43 @@ impl Worker {
                         return Ok(None);
                     }
                 }
-                b'I' => {
-                    let engine = engine.ok_or_else(|| bad("OCR sin motor"))?;
-                    if body.len() < 8 {
-                        return Err(bad("imagen"));
+                b'I' | b'W' => {
+                    let image = parse_image(&body)?;
+                    let answer = match (kind, helpers.lines, helpers.words) {
+                        (b'I', Some(e), _) => serde_json::to_vec(&e.recognize_lines(image)),
+                        (b'W', _, Some(e)) => serde_json::to_vec(&e.recognize_words(image)),
+                        _ => return Err(bad("OCR sin motor")),
                     }
-                    let width = u32::from_le_bytes([body[0], body[1], body[2], body[3]]) as usize;
-                    let height = u32::from_le_bytes([body[4], body[5], body[6], body[7]]) as usize;
-                    let data = body[8..].to_vec();
-                    if data.len() != width * height * 3 {
-                        return Err(bad("imagen"));
-                    }
-                    let lines = engine.recognize_lines(Rgb { width, height, data });
-                    let answer = serde_json::to_vec(&lines).map_err(|_| bad("ocr"))?;
+                    .map_err(|_| bad("ocr"))?;
                     write_frame(&mut self.w, b'L', &[&answer])?;
                 }
+                b'B' => bytes = Some(body),
                 b'R' => {
-                    #[derive(Deserialize)]
-                    struct Reply {
-                        ok: Option<Document>,
-                        err: Option<String>,
-                    }
-                    let reply: Reply = serde_json::from_slice(&body).map_err(|_| bad("resultado"))?;
-                    return match (reply.ok, reply.err) {
-                        (Some(doc), _) => Ok(Some(Ok(doc))),
-                        (None, Some(code)) => Ok(Some(Err(code))),
-                        _ => Err(bad("resultado")),
+                    let mut reply: Value = serde_json::from_slice(&body).map_err(|_| bad("resultado"))?;
+                    let result = match (reply.get_mut("ok").map(Value::take), reply.get("err").and_then(Value::as_str)) {
+                        (Some(v), _) => Ok(v),
+                        (None, Some(code)) => Err(code.to_string()),
+                        _ => return Err(bad("resultado")),
                     };
+                    return Ok(Some(Reply { result, bytes }));
                 }
                 _ => return Err(bad("trama inesperada")),
             }
         }
     }
+}
+
+fn parse_image(body: &[u8]) -> io::Result<Rgb> {
+    if body.len() < 8 {
+        return Err(bad("imagen"));
+    }
+    let width = u32::from_le_bytes([body[0], body[1], body[2], body[3]]) as usize;
+    let height = u32::from_le_bytes([body[4], body[5], body[6], body[7]]) as usize;
+    let data = body[8..].to_vec();
+    if Some(data.len()) != width.checked_mul(height).and_then(|n| n.checked_mul(3)) {
+        return Err(bad("imagen"));
+    }
+    Ok(Rgb { width, height, data })
 }
 
 impl Drop for Worker {

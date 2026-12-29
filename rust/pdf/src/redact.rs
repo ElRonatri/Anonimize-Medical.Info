@@ -374,8 +374,17 @@ fn draw(image: &mut Rgb, redactions: &[Redaction], scale: f64, frame: Frame, lab
 
 /// OCR por palabras para el PDF censurado (parte 4): líneas de (texto, x0, top, x1, bottom) en
 /// puntos sobre la página mostrada.
+///
+/// En dos pasos, como `OcrEngine`: la página se renderiza a `dpi` y `recognize_words` no usa
+/// pdfium (así el reconocimiento puede hacerse en otro proceso).
 pub trait OcrWords {
-    fn word_lines(&self, page: &Page) -> Result<Vec<Vec<OcrWord>>, String>;
+    fn dpi(&self) -> f64;
+    /// Las coordenadas van en puntos de la página mostrada (la imagen está a `dpi()`).
+    fn recognize_words(&self, image: Rgb) -> Result<Vec<Vec<OcrWord>>, String>;
+}
+
+fn ocr_word_lines(ocr: &dyn OcrWords, page: &Page) -> Result<Vec<Vec<OcrWord>>, String> {
+    ocr.recognize_words(render_rgb_flags(page, ocr.dpi() / 72.0, OCR_RENDER_FLAGS)?)
 }
 
 pub struct Source<'a> {
@@ -443,7 +452,7 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
             };
             let map = if use_ocr {
                 ocr_pages += 1;
-                settings.ocr.ok_or_else(|| "ocr_unavailable".to_string()).and_then(|o| o.word_lines(&page)).map(|l| map_ocr_words(&l))
+                settings.ocr.ok_or_else(|| "ocr_unavailable".to_string()).and_then(|o| ocr_word_lines(o, &page)).map(|l| map_ocr_words(&l))
             } else {
                 Ok(map_text_page(&read_page(&page)))
             };

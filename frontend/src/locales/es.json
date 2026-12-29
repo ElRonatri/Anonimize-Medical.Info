@@ -206,7 +206,7 @@
     "invalid_pdf": "El PDF está dañado o protegido con contraseña.",
     "read_error": "No se pudo leer el archivo.",
     "process_error": "Ocurrió un error al anonimizar el documento.",
-    "process_crashed": "El lector de PDF se cerró inesperadamente con este archivo (puede estar dañado). Los demás archivos no se vieron afectados.",
+    "process_crashed": "El lector de PDF se cerró inesperadamente con este archivo (puede estar dañado). La aplicación sigue funcionando.",
     "empty_text": "Pega algún texto antes de anonimizar.",
     "no_document": "Primero carga un documento.",
     "clipboard_error": "No se pudo copiar al portapapeles.",
