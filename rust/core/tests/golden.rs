@@ -80,3 +80,22 @@ fn strip_repeated_lines_keeps_python_behaviour() {
     let texts: Vec<Vec<&str>> = out.pages.iter().map(|p| p.blocks.iter().map(|b| b.text.as_str()).collect()).collect();
     assert_eq!(texts, vec![vec!["CLÍNICA EJEMPLO", "uno"], vec!["otro"], vec![]] as Vec<Vec<&str>>);
 }
+
+#[test]
+fn anonymization_matches_python() {
+    use anonimizer_core::{anonymize_document, Options};
+    let cases = corpus();
+    let mut failures = vec![];
+    for case in &cases {
+        let id = case["id"].as_str().unwrap();
+        let result = anonymize_document(&doc(case), &Options::from_value(&case["options"]));
+        let want = &case["expected"];
+        check(&mut failures, id, "texto", result["text"].as_str().unwrap(), want["text"].as_str().unwrap());
+        check(&mut failures, id, "idioma", result["language"].as_str().unwrap(), want["language"].as_str().unwrap());
+        let (got_e, want_e) = (result["entities"].to_string(), want["entities"].to_string());
+        if failures.last().is_none_or(|f| !f.starts_with(id)) {
+            check(&mut failures, id, "entidades", &got_e, &want_e);
+        }
+    }
+    report(failures, cases.len());
+}

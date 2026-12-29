@@ -47,7 +47,7 @@ pub const NON_NAME_WORDS: &[&str] = &[
 ];
 
 fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap_or_else(|e| panic!("regex inválida: {e}\n{pattern}"))
+    crate::rx::fancy(pattern).unwrap_or_else(|e| panic!("regex inválida: {e}\n{pattern}"))
 }
 
 pub static NAME_TOKEN_RE: LazyLock<Regex> =

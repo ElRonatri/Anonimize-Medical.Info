@@ -124,7 +124,7 @@ fn kv(text: &str) -> Option<(String, String)> {
 fn split_on_labels(segment: &str) -> Vec<String> {
     let cuts: Vec<usize> = NEXT_LABEL_RE
         .find_iter(segment)
-        .filter_map(|m| m.ok())
+        .map_while(Result::ok)
         .map(|m| m.start())
         .filter(|&s| s > 0)
         .collect();
