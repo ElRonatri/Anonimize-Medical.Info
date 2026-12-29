@@ -248,6 +248,8 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
 - Un pánico en un archivo lo marca `process_error` y el lote sigue.
 - Medido en Linux (4 núcleos, 6 PDF escaneados): Tesseract 4,3 s → 2,5 s (2 hilos) → 1,7 s
   (3 hilos). RapidOCR: sin cambio (~8,5 s).
+- Windows (CI, 4 PDF escaneados, RapidOCR): 3 hilos 3,4 s frente a 3,8 s secuencial; pico de
+  memoria 872 MB (Python con procesos: 1185 MB); «Ahorro de recursos» 1 hilo, pico 781 MB.
 - Pruebas: `pdf/tests/ocr_without_lock.rs` (dos hilos dentro del OCR a la vez) y en
   `api/tests/api.rs` (paralelo = secuencial, orden de la cola, cancelar, ahorro de recursos,
   2 archivos activos a la vez con OCR real). La autoprueba usa `parallel_batch` como Python.
