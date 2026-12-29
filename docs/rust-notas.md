@@ -300,5 +300,9 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
 - `isolated` en cada archivo dice si se leyó aparte. Lo revisan la autoprueba
   (`isolated_extraction`: un PDF hace caer su proceso a propósito con `ANONIMIZE_TEST_WORKER_ABORT`),
   la sonda de privacidad y `api/tests/isolation.rs`.
+- Windows (CI, 4 PDF escaneados con RapidOCR): pico 1060 MB con 3 procesos (antes 784 MB) y
+  967 MB con «Ahorro de recursos» (antes 761 MB). Cada proceso suma su pdfium y su copia de la
+  página renderizada. En reposo vuelve a ~415 MB (los procesos se cierran). OCR 4,0–4,4 s, igual
+  que antes.
 - Queda en la app: el PDF censurado al exportar (también usa pdfium, sobre archivos que ya se
   leyeron bien en el lote).
