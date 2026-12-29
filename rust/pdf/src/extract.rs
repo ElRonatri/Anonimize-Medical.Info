@@ -2,6 +2,7 @@
 
 use crate::layout::{read_page, Char, Layout};
 use crate::pdfium::{self, Doc, PdfError, PdfiumLibraryBindingsAccessor};
+use crate::redact::{render_rgb_flags, Rgb, OCR_RENDER_FLAGS};
 use crate::tables::{find_tables, Table};
 use crate::words::lines_from_words;
 use anonimizer_core::document::{Block, Document, Page};
@@ -25,10 +26,15 @@ impl OcrMode {
     }
 }
 
-/// Motor de OCR (parte 4). Recibe la página de pdfium y devuelve sus líneas de texto.
+/// Motor de OCR (parte 4), en dos pasos: la página se renderiza a `dpi` con el candado de
+/// pdfium tomado, y el reconocimiento (lo lento) corre **sin** el candado, así varios hilos
+/// pueden hacer OCR a la vez mientras otro lee su PDF.
 pub trait OcrEngine {
     fn name(&self) -> &str;
-    fn page_lines(&self, page: &pdfium::Page) -> Result<Vec<String>, String>;
+    /// Resolución a la que el motor quiere la página.
+    fn dpi(&self) -> f64;
+    /// Líneas de texto de una página ya renderizada (RGB, como `pdfplumber.Page.to_image`).
+    fn recognize_lines(&self, image: Rgb) -> Result<Vec<String>, String>;
 }
 
 /// Avance: (página actual, total, etapa "text" u "ocr"). Devuelve `false` para cancelar: el
@@ -188,47 +194,63 @@ fn load_pdf(
     engine: Option<&dyn OcrEngine>,
     mut progress: Option<Progress>,
 ) -> Result<Document, ExtractionError> {
-    let lib = pdfium::lock().map_err(|e: PdfError| ExtractionError::InvalidPdf(e.0))?;
-    let b = lib.bindings();
-    let pdf = Doc::open(b, data).map_err(|e| ExtractionError::InvalidPdf(e.0))?;
+    let invalid = |e: PdfError| ExtractionError::InvalidPdf(e.0);
     let engine = if mode == OcrMode::Off { None } else { engine };
     let mut doc = Document { name: name.into(), ..Default::default() };
-    let total = pdf.page_count();
-    for index in 1..=total {
-        if let Some(p) = progress.as_mut() {
-            if !p(index, total, "text") {
-                return Err(ExtractionError::Cancelled);
-            }
-        }
-        let mut page = Page { number: index as u32, blocks: vec![], ocr: false };
-        let handle = match pdf.page(index - 1) {
-            Ok(h) => h,
-            Err(e) => {
-                doc.warnings.push(format!("page_error:{index}:{}", e.0));
-                doc.pages.push(page);
-                continue;
-            }
-        };
-        let layout = read_page(&handle);
-        page.blocks = page_blocks(&layout);
-        if let Some(engine) = engine {
-            if needs_ocr(&layout, &page, mode) {
+    let mut total;
+    let mut index = 1;
+    loop {
+        // Tramo con el candado: páginas seguidas hasta la próxima que necesita OCR (se renderiza).
+        let mut pending: Option<(usize, Result<Rgb, String>)> = None;
+        {
+            let lib = pdfium::lock().map_err(invalid)?;
+            let pdf = Doc::open(lib.bindings(), data).map_err(invalid)?;
+            total = pdf.page_count();
+            while index <= total && pending.is_none() {
                 if let Some(p) = progress.as_mut() {
-                    if !p(index, total, "ocr") {
+                    if !p(index, total, "text") {
                         return Err(ExtractionError::Cancelled);
                     }
                 }
-                match engine.page_lines(&handle) {
-                    Ok(lines) if lines.iter().any(|t| !t.trim().is_empty()) => {
-                        page.blocks = lines.into_iter().map(Block::line).collect();
-                        page.ocr = true;
+                let mut page = Page { number: index as u32, blocks: vec![], ocr: false };
+                let handle = match pdf.page(index - 1) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        doc.warnings.push(format!("page_error:{index}:{}", e.0));
+                        doc.pages.push(page);
+                        index += 1;
+                        continue;
                     }
-                    Ok(_) => {}
-                    Err(e) => doc.warnings.push(format!("ocr_error:{index}:{e}")),
+                };
+                let layout = read_page(&handle);
+                page.blocks = page_blocks(&layout);
+                if let Some(engine) = engine {
+                    if needs_ocr(&layout, &page, mode) {
+                        if let Some(p) = progress.as_mut() {
+                            if !p(index, total, "ocr") {
+                                return Err(ExtractionError::Cancelled);
+                            }
+                        }
+                        pending = Some((index, render_rgb_flags(&handle, engine.dpi() / 72.0, OCR_RENDER_FLAGS)));
+                    }
                 }
+                doc.pages.push(page);
+                index += 1;
             }
+        } // aquí se suelta pdfium
+        let Some((number, image)) = pending else { break };
+        let (engine, page) = (engine.expect("OCR pendiente sin motor"), &mut doc.pages[number - 1]);
+        match image.and_then(|img| engine.recognize_lines(img)) {
+            Ok(lines) if lines.iter().any(|t| !t.trim().is_empty()) => {
+                page.blocks = lines.into_iter().map(Block::line).collect();
+                page.ocr = true;
+            }
+            Ok(_) => {}
+            Err(e) => doc.warnings.push(format!("ocr_error:{number}:{e}")),
         }
-        doc.pages.push(page);
+        if index > total {
+            break;
+        }
     }
     if !doc.pages.is_empty() && doc.pages.iter().all(|p| p.empty()) {
         doc.warnings.push(if engine.is_some() { "no_text_after_ocr" } else { "no_text" }.into());

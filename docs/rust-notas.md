@@ -160,12 +160,8 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
   no escribe en `ANONIMIZE_DATA_DIR`.
 
 ### Para decidir después
-- **Lotes secuenciales** (`mode: "sequential"`, `workers: 1`). Python usa procesos en
-  paralelo para PDF grandes. En Rust pdfium está detrás de un candado global, así que el
-  paralelo real exige abrir un pdfium por hilo o procesos hijos. Tesseract y RapidOCR ya usan
-  varios núcleos. Medir en la parte 6 antes de decidir.
-- `max_workers` y `parallel` se aceptan pero no cambian nada todavía.
-- `worker` en cada archivo es el pid del propio proceso (no hay procesos de trabajo).
+- ~~Lotes secuenciales~~: resuelto en «Lotes en paralelo» (abajo).
+- `worker` en cada archivo es el número de hilo (1..N), no un pid.
 - Portapapeles: la interfaz usa `navigator.clipboard`; el respaldo nativo devuelve
   `clipboard_error` (no se agregó tauri-plugin-clipboard). Revisar en WebView2.
 - Sondas de privacidad y de memoria (`--privacy-probe`, `--memory-probe`): pasan a la parte 6.
@@ -236,6 +232,29 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
 - Revisar a mano la app Windows (ZIP del artefacto `AnonimizeMedical-windows-rust*` del CI):
   diálogos, copiar al portapapeles, arrastrar archivos.
 - Comparar memoria y tamaño con la variante Python en el resumen del CI.
-- Lotes en paralelo (ver parte 5).
 - Fallas al azar vistas en el CI, ajenas a la versión Rust: `test_parallel` (Python 3.10,
   tiempos) y axe «claro · resultado» (contraste de un botón, quizá en plena transición).
+
+## Lotes en paralelo
+
+- Hilos, no procesos: `max_workers` («auto» = mín(4, núcleos − 1)) hilos toman los archivos en el
+  orden de la cola. Mismas reglas que Python para usar paralelo: más de 1 archivo y 1 hilo, y
+  además OCR forzado, `parallel: "force"` o ≥ 1 MB en total. «Ahorro de recursos» = 1 hilo.
+- pdfium sigue detrás de un candado global, pero ahora **se suelta durante el OCR**: la página se
+  renderiza con el candado y el reconocimiento corre sin él (`OcrEngine::dpi` +
+  `recognize_lines`). El documento se vuelve a abrir tras cada página con OCR. Mismo resultado
+  en todas las pruebas doradas.
+- Tesseract: cada hilo usa núcleos/hilos (`OMP_THREAD_LIMIT`, como Python).
+- Un pánico en un archivo lo marca `process_error` y el lote sigue.
+- Medido en Linux (4 núcleos, 6 PDF escaneados): Tesseract 4,3 s → 2,5 s (2 hilos) → 1,7 s
+  (3 hilos). RapidOCR: sin cambio (~8,5 s).
+- Pruebas: `pdf/tests/ocr_without_lock.rs` (dos hilos dentro del OCR a la vez) y en
+  `api/tests/api.rs` (paralelo = secuencial, orden de la cola, cancelar, ahorro de recursos,
+  2 archivos activos a la vez con OCR real). La autoprueba usa `parallel_batch` como Python.
+
+### Para decidir después
+- RapidOCR no gana con hilos: hay una sola sesión de onnxruntime (con candado) y ya usa todos
+  los núcleos. Para ganar habría que abrir una sesión por hilo (~150 MB más cada una, como los
+  procesos de Python). Medir en Windows antes de decidir.
+- Sin proceso aparte, un fallo grave (no un pánico; p. ej. pdfium que se cae) cierra toda la
+  app. Python lo aislaba en procesos hijos y reintentaba.

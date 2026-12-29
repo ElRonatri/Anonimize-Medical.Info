@@ -218,6 +218,7 @@ jobs:
             foreach ($k in @("window_open", "ocr_peak", "after_ocr", "idle")) { if (-not $m[$k]) { throw "Sin medición en la etapa $k ($mode)" } }
             $idleApp = $m["idle"].by_name["anonimizemedical.exe"].processes
             if ($idleApp -ne 1) { throw "En reposo ($mode) hay $idleApp procesos de la aplicación" }
+            if ($mode -eq "ahorro" -and $data.workers -ne 1) { throw "«Ahorro de recursos» usó $($data.workers) hilos" }
             $results[$mode] = @{ data = $data; m = $m }
             $m | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $out "$mode-medidas.json")
           }
@@ -227,7 +228,7 @@ jobs:
           }
           $rows | ForEach-Object { Write-Host $_ }  # también en el log (el resumen no se lee por API)
           ("### Memoria (${{ inputs.variant }})`n| Etapa | Normal | Ahorro de recursos |`n|---|---|---|`n" + ($rows -join "`n") +
-            "`n`nOCR: normal $($n.data.ocr_seconds) s · ahorro $($a.data.ocr_seconds) s (lotes secuenciales)") >> $env:GITHUB_STEP_SUMMARY
+            "`n`nOCR: normal $($n.data.ocr_seconds) s con $($n.data.workers) hilos ($($n.data.mode)) · ahorro $($a.data.ocr_seconds) s con $($a.data.workers)") >> $env:GITHUB_STEP_SUMMARY
       - name: Tamaño de la variante
         shell: pwsh
         run: |

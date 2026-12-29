@@ -17,12 +17,12 @@ pub const SELF_TEST_TEXT: &str = "Nombre: Juana Prueba Ficticia\nRUT: 11.111.111
 La Sra. Ficticia refiere cefalea. Hemoglobina 13.1 g/dL.\n";
 
 fn batch_works() -> bool {
-    // Un lote de 3 textos ficticios en el hilo de trabajo; preferencias en memoria (sin disco).
+    // Un lote de 3 textos ficticios con 2 hilos de trabajo; preferencias en memoria (sin disco).
     let dir = std::env::temp_dir().join(format!("anonimize-selftest-{}", std::process::id()));
     let api = Api::new(PrefStore::new(Some(dir.join("no-se-escribe.json"))), false, None);
     let data = crate::api::b64encode(SELF_TEST_TEXT.as_bytes());
     let files = (0..3).map(|n| json!({"name": format!("ficticio_{n}.txt"), "data": data})).collect();
-    let job = api.start_batch(files, json!({}));
+    let job = api.start_batch(files, json!({"max_workers": 2, "parallel": "force"}));
     let id = job["job_id"].as_str().unwrap_or("").to_string();
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut state = api.get_job(&id, vec![]);
@@ -32,7 +32,9 @@ fn batch_works() -> bool {
     }
     api.shutdown();
     let items = state["items"].as_array().cloned().unwrap_or_default();
+    let parallel = crate::api::cpu_count() < 2 || state["mode"] == json!("parallel"); // 1 núcleo: secuencial
     state["done"] == json!(true)
+        && parallel
         && items.len() == 3
         && items.iter().all(|i| i["status"] == "done")
         && state["results"].as_object().is_some_and(|r| r.values().all(|v| !v["text"].as_str().unwrap_or("Juana").contains("Juana")))
@@ -90,7 +92,7 @@ pub fn self_test(api: &Api, expect_ocr: Option<&str>, frontend_bundled: bool) ->
         "country_rules".into(),
         json!(RULES.patterns.len() >= 34 && rut["text"].as_str().is_some_and(|t| t.contains("[RUN_CL_1]"))),
     );
-    checks.insert("batch".into(), json!(batch_works()));
+    checks.insert("parallel_batch".into(), json!(batch_works())); // mismo nombre que en Python
     checks.insert("redacted_pdf".into(), json!(redacted_pdf_works()));
     if let Some(engine) = expect_ocr {
         checks.insert(format!("ocr_{engine}"), json!(ocr_works(api, engine)));

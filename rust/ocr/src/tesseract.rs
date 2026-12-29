@@ -15,6 +15,7 @@ pub const TEXT_DPI: f64 = 300.0;
 const WINDOWS_PATHS: [&str; 2] =
     [r"C:\Program Files\Tesseract-OCR\tesseract.exe", r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"];
 
+#[derive(Clone, Debug)]
 pub struct Tesseract {
     pub cmd: PathBuf,
     pub languages: String,

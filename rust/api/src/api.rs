@@ -189,6 +189,7 @@ struct Job {
     item_ids: Vec<String>,
     options: Value,
     workers: usize,
+    mode: &'static str, // sequential | parallel
     cancelled: Arc<AtomicBool>,
     done: bool,
     current: Option<String>,
@@ -266,6 +267,28 @@ pub fn cpu_count() -> usize {
 
 pub fn default_workers() -> usize {
     cpu_count().saturating_sub(1).clamp(1, 4)
+}
+
+/// `max_workers` de las opciones: "auto" (o vacío) = `default_workers()`; un número, entre 1 y
+/// los núcleos del equipo (como `parallel.resolve_workers`).
+pub fn resolve_workers(requested: Option<&Value>) -> usize {
+    let n = match requested {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) if s != "auto" => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    match n {
+        Some(n) if n >= 1.0 => (n as usize).min(cpu_count()),
+        _ => default_workers(),
+    }
+}
+
+/// Lotes desde este tamaño total van en paralelo aunque no fuercen OCR (como Python).
+pub const PARALLEL_MIN_BYTES: u64 = 1024 * 1024;
+
+/// Hilos de Tesseract por hilo de trabajo: los núcleos se reparten (`ocr_threads_per_worker`).
+pub fn ocr_threads_per_worker(workers: usize) -> usize {
+    (cpu_count() / workers.max(1)).max(1)
 }
 
 impl Api {
@@ -438,10 +461,12 @@ impl Api {
         let options = if options.is_object() { options } else { json!({}) };
         let job_id = new_id();
         let empty = ids.is_empty();
+        let workers = if self.low_resources() { 1 } else { resolve_workers(options.get("max_workers")) };
         let job = Job {
             item_ids: ids,
             options,
-            workers: 1,
+            workers,
+            mode: "sequential",
             cancelled: Arc::new(AtomicBool::new(false)),
             done: empty,
             current: None,
@@ -501,72 +526,124 @@ impl Api {
         tx
     }
 
+    fn use_parallel(&self, workers: usize, ids: &[String], options: &Value) -> bool {
+        if workers <= 1 || ids.len() <= 1 {
+            return false;
+        }
+        let total: u64 = {
+            let st = self.state();
+            ids.iter().filter_map(|i| st.items.get(i)).map(|i| i.size).sum()
+        };
+        opt_str(options, "parallel", "") == "force" || opt_str(options, "ocr_mode", "auto") == "force" || total >= PARALLEL_MIN_BYTES
+    }
+
     fn run_job(&self, job_id: &str) {
-        let (ids, options, cancelled) = {
+        let (ids, options, cancelled, workers) = {
             let mut st = self.state();
             let Some(job) = st.jobs.get_mut(job_id) else { return };
             job.started = Some(Instant::now());
-            (job.item_ids.clone(), job.options.clone(), job.cancelled.clone())
+            (job.item_ids.clone(), job.options.clone(), job.cancelled.clone(), job.workers)
         };
-        for item_id in ids {
-            let (name, path, data) = {
-                let mut st = self.state();
-                let Some(item) = st.items.get_mut(&item_id) else { continue };
-                if cancelled.load(Ordering::Relaxed) {
-                    item.status = "cancelled";
-                    continue;
-                }
-                (item.status, item.stage, item.page, item.worker) = ("processing", "text", 0, Some(std::process::id()));
-                let snapshot = (item.name.clone(), item.path.clone(), item.data.clone());
-                if let Some(job) = st.jobs.get_mut(job_id) {
-                    job.current = Some(item_id.clone());
-                }
-                snapshot
-            };
-            let data = match read_source(path.as_deref(), data.as_ref()) {
-                Ok(d) => d,
-                Err(code) => {
-                    self.fail(&item_id, &code);
-                    continue;
-                }
-            };
-            if let Some(item) = self.state().items.get_mut(&item_id) {
-                item.data = Some(data.clone());
+        if self.use_parallel(workers, &ids, &options) {
+            // Hilos que toman los archivos en el orden de la cola. pdfium sigue siendo de a uno
+            // (candado global), pero el OCR, lo lento, corre a la vez en todos los hilos.
+            if let Some(job) = self.state().jobs.get_mut(job_id) {
+                job.mode = "parallel";
             }
-            let mode = OcrMode::parse(opt_str(&options, "ocr_mode", "auto"));
-            let engine_name = opt_str(&options, "ocr_engine", "auto");
-            let engine = self.inner.ocr.engine(Some(engine_name));
-            let mut progress = |page: usize, total: usize, stage: &str| -> bool {
-                if cancelled.load(Ordering::Relaxed) {
-                    return false; // se abandona el documento en la página actual
+            let threads = Some(ocr_threads_per_worker(workers));
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for worker in 1..=workers.min(ids.len()) {
+                    let (ids, next, options, cancelled) = (&ids, &next, &options, &cancelled);
+                    std::thread::Builder::new()
+                        .name(format!("anonymizer-worker-{worker}"))
+                        .spawn_scoped(scope, move || loop {
+                            let Some(item_id) = ids.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
+                            self.process_isolated(None, item_id, options, cancelled, worker as u32, threads);
+                        })
+                        .expect("hilo de trabajo");
                 }
-                if let Some(item) = self.state().items.get_mut(&item_id) {
-                    (item.page, item.pages) = (page, total);
-                    item.stage = if stage == "ocr" { "ocr" } else { "text" };
-                }
-                true
-            };
-            let result = load_bytes(
-                &name,
-                &data,
-                mode,
-                engine.as_ref().map(|e| e as &dyn anonimizer_pdf::OcrEngine),
-                Some(&mut progress),
-            );
-            match result {
-                Ok(doc) => self.finish(&item_id, doc, &options),
-                Err(ExtractionError::Cancelled) => {
-                    if let Some(item) = self.state().items.get_mut(&item_id) {
-                        item.status = "cancelled";
-                    }
-                }
-                Err(e) => self.fail(&item_id, &e.to_string()),
+            });
+        } else {
+            for item_id in &ids {
+                self.process_isolated(Some(job_id), item_id, &options, &cancelled, 1, None);
             }
         }
         let mut st = self.state();
         if let Some(job) = st.jobs.get_mut(job_id) {
             job.current = None;
             job.done = true;
+        }
+    }
+
+    /// Un archivo del lote. Un pánico (error inesperado) marca sólo ese archivo, no el lote.
+    fn process_isolated(
+        &self,
+        current_of: Option<&str>,
+        item_id: &str,
+        options: &Value,
+        cancelled: &AtomicBool,
+        worker: u32,
+        threads: Option<usize>,
+    ) {
+        let run = std::panic::AssertUnwindSafe(|| self.process_item(current_of, item_id, options, cancelled, worker, threads));
+        if std::panic::catch_unwind(run).is_err() {
+            self.fail(item_id, "process_error");
+        }
+    }
+
+    fn process_item(
+        &self,
+        current_of: Option<&str>,
+        item_id: &str,
+        options: &Value,
+        cancelled: &AtomicBool,
+        worker: u32,
+        threads: Option<usize>,
+    ) {
+        let (name, path, data) = {
+            let mut st = self.state();
+            let Some(item) = st.items.get_mut(item_id) else { return };
+            if cancelled.load(Ordering::Relaxed) {
+                item.status = "cancelled";
+                return;
+            }
+            (item.status, item.stage, item.page, item.worker) = ("processing", "text", 0, Some(worker));
+            let snapshot = (item.name.clone(), item.path.clone(), item.data.clone());
+            if let Some(job) = current_of.and_then(|j| st.jobs.get_mut(j)) {
+                job.current = Some(item_id.to_string());
+            }
+            snapshot
+        };
+        let data = match read_source(path.as_deref(), data.as_ref()) {
+            Ok(d) => d,
+            Err(code) => return self.fail(item_id, &code),
+        };
+        if let Some(item) = self.state().items.get_mut(item_id) {
+            item.data = Some(data.clone());
+        }
+        let mode = OcrMode::parse(opt_str(options, "ocr_mode", "auto"));
+        let engine = self.inner.ocr.engine_with_threads(Some(opt_str(options, "ocr_engine", "auto")), threads);
+        let mut progress = |page: usize, total: usize, stage: &str| -> bool {
+            if cancelled.load(Ordering::Relaxed) {
+                return false; // se abandona el documento en la página actual
+            }
+            if let Some(item) = self.state().items.get_mut(item_id) {
+                (item.page, item.pages) = (page, total);
+                item.stage = if stage == "ocr" { "ocr" } else { "text" };
+            }
+            true
+        };
+        let result =
+            load_bytes(&name, &data, mode, engine.as_ref().map(|e| e as &dyn anonimizer_pdf::OcrEngine), Some(&mut progress));
+        match result {
+            Ok(doc) => self.finish(item_id, doc, options),
+            Err(ExtractionError::Cancelled) => {
+                if let Some(item) = self.state().items.get_mut(item_id) {
+                    item.status = "cancelled";
+                }
+            }
+            Err(e) => self.fail(item_id, &e.to_string()),
         }
     }
 
@@ -614,7 +691,7 @@ impl Api {
             "current": job.current.clone().or_else(|| active.first().map(|s| s.to_string())),
             "active": active,
             "workers": job.workers,
-            "mode": "sequential",
+            "mode": job.mode,
             "total": items.len(),
             "completed": items.iter().filter(|i| matches!(i.status, "done" | "error" | "cancelled")).count(),
             "eta_seconds": eta,

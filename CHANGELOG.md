@@ -13,6 +13,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   versión Python no cambia. Detalle en `docs/rust-notas.md`.
 - CI de Windows para la versión Rust (`build-windows-rust.yml`): autoprueba, sondas de privacidad
   y de memoria con la ventana real, ZIP y SHA-256.
+- Versión Rust: lotes en paralelo con hilos (mismas reglas que Python). El OCR ya no bloquea la
+  lectura de PDF: con Tesseract, 6 PDF escaneados pasan de 4,3 s a 1,7 s con 3 hilos.
 
 ## [1.5.0] - 2026-12-22
 

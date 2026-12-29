@@ -15,7 +15,7 @@ pub mod rapid;
 pub mod tesseract;
 
 use anonimizer_pdf::pdfium::Page;
-use anonimizer_pdf::redact::{render_rgb_flags, OcrWords, OCR_RENDER_FLAGS};
+use anonimizer_pdf::redact::{render_rgb_flags, OcrWords, Rgb, OCR_RENDER_FLAGS};
 use anonimizer_pdf::OcrEngine;
 use image::Image;
 use serde_json::{json, Value};
@@ -154,7 +154,13 @@ impl Ocr {
     }
 
     pub fn engine(&self, preferred: Option<&str>) -> Option<Engine<'_>> {
-        self.pick(preferred).map(|name| Engine { ocr: self, name })
+        self.engine_with_threads(preferred, None)
+    }
+
+    /// Como `engine`, con un tope de hilos para Tesseract (lotes en paralelo: los núcleos se
+    /// reparten entre los hilos de trabajo, como `ocr_threads_per_worker` en Python).
+    pub fn engine_with_threads(&self, preferred: Option<&str>, threads: Option<usize>) -> Option<Engine<'_>> {
+        self.pick(preferred).map(|name| Engine { ocr: self, name, threads })
     }
 
     #[cfg(feature = "rapidocr")]
@@ -264,24 +270,45 @@ pub fn rapid_words(boxes: &[TextBox], dpi: f64) -> Vec<Vec<OcrWord>> {
 pub struct Engine<'a> {
     ocr: &'a Ocr,
     name: &'static str,
+    threads: Option<usize>,
 }
 
 impl Engine<'_> {
-    pub fn lines(&self, page: &Page) -> Result<Vec<String>, String> {
+    fn tesseract(&self) -> Result<std::borrow::Cow<'_, tesseract::Tesseract>, String> {
+        let t = self.ocr.tesseract().ok_or("no_ocr_engine")?;
+        Ok(match self.threads {
+            Some(n) => std::borrow::Cow::Owned(tesseract::Tesseract { threads: Some(n), ..t.clone() }),
+            None => std::borrow::Cow::Borrowed(t),
+        })
+    }
+
+    pub fn dpi(&self) -> f64 {
         if self.name == TESSERACT {
-            let t = self.ocr.tesseract().ok_or("no_ocr_engine")?;
-            t.lines(&page_image(page, tesseract::TEXT_DPI)?)
+            tesseract::TEXT_DPI
         } else {
-            Ok(rapid_lines(&self.ocr.rapid_boxes(&page_image(page, RAPID_DPI)?)?))
+            RAPID_DPI
         }
     }
 
-    pub fn words(&self, page: &Page) -> Result<Vec<Vec<OcrWord>>, String> {
+    /// Líneas de una página ya renderizada a `dpi()` (no usa pdfium).
+    pub fn recognize(&self, image: &Image) -> Result<Vec<String>, String> {
         if self.name == TESSERACT {
-            let t = self.ocr.tesseract().ok_or("no_ocr_engine")?;
-            t.word_lines(&page_image(page, tesseract::TEXT_DPI)?, tesseract::TEXT_DPI)
+            self.tesseract()?.lines(image)
         } else {
-            Ok(rapid_words(&self.ocr.rapid_boxes(&page_image(page, RAPID_DPI)?)?, RAPID_DPI))
+            Ok(rapid_lines(&self.ocr.rapid_boxes(image)?))
+        }
+    }
+
+    pub fn lines(&self, page: &Page) -> Result<Vec<String>, String> {
+        self.recognize(&page_image(page, self.dpi())?)
+    }
+
+    pub fn words(&self, page: &Page) -> Result<Vec<Vec<OcrWord>>, String> {
+        let image = page_image(page, self.dpi())?;
+        if self.name == TESSERACT {
+            self.tesseract()?.word_lines(&image, tesseract::TEXT_DPI)
+        } else {
+            Ok(rapid_words(&self.ocr.rapid_boxes(&image)?, RAPID_DPI))
         }
     }
 }
@@ -291,8 +318,12 @@ impl OcrEngine for Engine<'_> {
         self.name
     }
 
-    fn page_lines(&self, page: &Page) -> Result<Vec<String>, String> {
-        self.lines(page)
+    fn dpi(&self) -> f64 {
+        Engine::dpi(self)
+    }
+
+    fn recognize_lines(&self, image: Rgb) -> Result<Vec<String>, String> {
+        self.recognize(&Image { width: image.width, height: image.height, channels: 3, data: image.data })
     }
 }
 

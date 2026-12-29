@@ -287,3 +287,129 @@ fn self_test_passes() {
     assert!(!dir.join("prefs.json").exists(), "la autoprueba no escribe preferencias");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn resolve_workers_like_python() {
+    use anonimizer_api::api::{cpu_count, default_workers, resolve_workers};
+    assert_eq!(resolve_workers(None), default_workers());
+    assert_eq!(resolve_workers(Some(&json!("auto"))), default_workers());
+    assert_eq!(resolve_workers(Some(&json!(0))), default_workers());
+    assert_eq!(resolve_workers(Some(&json!("x"))), default_workers());
+    assert_eq!(resolve_workers(Some(&json!(1))), 1);
+    assert_eq!(resolve_workers(Some(&json!("2"))), 2.min(cpu_count()));
+    assert_eq!(resolve_workers(Some(&json!(10_000))), cpu_count());
+}
+
+fn pdf_files(n: usize) -> Vec<Value> {
+    (1..=n)
+        .map(|i| {
+            let pdf = anonimizer_pdf::writer::synthetic_text_pdf(&[
+                &format!("Nombre: {} Prueba Ficticia", ["Juana", "Marta", "Rosa", "Elena", "Clara"][(i - 1) % 5]),
+                &format!("Hemoglobina 1{i}.1 g/dL"),
+            ]);
+            json!({"name": format!("doc_{i}.pdf"), "data": b64(&pdf)})
+        })
+        .collect()
+}
+
+fn texts(state: &Value) -> Vec<String> {
+    state["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| state["results"][i["id"].as_str().unwrap()]["text"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+#[test]
+fn parallel_and_sequential_give_identical_results_in_queue_order() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let dir = temp_dir("parallel");
+    let api = api_in(&dir, None);
+    let par = api.start_batch(pdf_files(5), json!({"ocr_mode": "off", "parallel": "force", "max_workers": 3}));
+    let par = wait(&api, par["job_id"].as_str().unwrap());
+    let seq = api.start_batch(pdf_files(5), json!({"ocr_mode": "off", "max_workers": 1}));
+    let seq = wait(&api, seq["job_id"].as_str().unwrap());
+    let expected_workers = 3.min(anonimizer_api::api::cpu_count());
+    if expected_workers > 1 {
+        assert_eq!(par["mode"], json!("parallel"), "{par}");
+    }
+    assert_eq!(par["workers"], json!(expected_workers));
+    assert_eq!((seq["mode"].as_str(), seq["workers"].as_u64()), (Some("sequential"), Some(1)));
+    assert_eq!(texts(&par), texts(&seq));
+    assert!(texts(&par).iter().all(|t| t.contains("[PACIENTE_1]") && !t.contains("Ficticia")));
+    let names: Vec<&str> = par["items"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["doc_1.pdf", "doc_2.pdf", "doc_3.pdf", "doc_4.pdf", "doc_5.pdf"]);
+    let workers: Vec<u64> = par["items"].as_array().unwrap().iter().map(|i| i["worker"].as_u64().unwrap()).collect();
+    assert!(workers.iter().all(|w| (1..=expected_workers as u64).contains(w)), "{workers:?}");
+    api.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn small_text_batches_and_low_resources_stay_sequential() {
+    let dir = temp_dir("seqrules");
+    let api = api_in(&dir, None);
+    let job = api.start_batch(vec![text_file("a.txt", NOTE_A), text_file("b.txt", NOTE_B)], json!({"max_workers": 4}));
+    let state = wait(&api, job["job_id"].as_str().unwrap());
+    assert_eq!(state["mode"], json!("sequential")); // pocos bytes y sin OCR forzado
+    api.set_pref("lowResources", &json!(true));
+    let job = api.start_batch(vec![text_file("a.txt", NOTE_A), text_file("b.txt", NOTE_B)], json!({"parallel": "force"}));
+    let state = wait(&api, job["job_id"].as_str().unwrap());
+    assert_eq!((state["mode"].as_str(), state["workers"].as_u64()), (Some("sequential"), Some(1)));
+    api.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn cancel_stops_a_parallel_batch() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let dir = temp_dir("pcancel");
+    let api = api_in(&dir, None);
+    let job = api.start_batch(pdf_files(12), json!({"ocr_mode": "off", "parallel": "force", "max_workers": 2}));
+    let id = job["job_id"].as_str().unwrap();
+    api.cancel_job(id);
+    let state = wait(&api, id);
+    assert_eq!(state["done"], json!(true));
+    let statuses: Vec<&str> = state["items"].as_array().unwrap().iter().map(|i| i["status"].as_str().unwrap()).collect();
+    assert!(statuses.iter().all(|s| *s == "done" || *s == "cancelled"), "{statuses:?}");
+    assert!(statuses.contains(&"cancelled"), "{statuses:?}");
+    api.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn parallel_ocr_batch_uses_several_workers() {
+    if !pdfium_ok() || anonimizer_api::api::cpu_count() < 3 {
+        return eprintln!("pdfium o núcleos insuficientes: prueba omitida");
+    }
+    let dir = temp_dir("pocr");
+    let api = api_in(&dir, None);
+    if api.ocr().available_engines().is_empty() {
+        assert!(std::env::var_os("ANONIMIZE_REQUIRE_OCR").is_none(), "se exige OCR y no hay motor");
+        return eprintln!("sin motor de OCR: prueba omitida");
+    }
+    let scan = anonimizer_api::selftest::scanned_pdf(&["Nombre: Juana Prueba", "Hemoglobina 13.1 g/dL"]).unwrap();
+    let files = (1..=4).map(|n| json!({"name": format!("escaneo_{n}.pdf"), "data": b64(&scan)})).collect();
+    let job = api.start_batch(files, json!({"ocr_mode": "force", "max_workers": 2}));
+    let id = job["job_id"].as_str().unwrap().to_string();
+    let mut max_active = 0;
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let state = loop {
+        let s = api.get_job(&id, vec![]);
+        max_active = max_active.max(s["active"].as_array().map_or(0, Vec::len));
+        if s["done"] == json!(true) || Instant::now() > deadline {
+            break s;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(state["mode"], json!("parallel")); // OCR forzado: en paralelo
+    assert!(texts(&state).iter().all(|t| t.to_lowercase().contains("hemoglobina") && !t.contains("Juana")));
+    assert_eq!(max_active, 2, "se esperaban 2 archivos a la vez");
+    api.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+}
