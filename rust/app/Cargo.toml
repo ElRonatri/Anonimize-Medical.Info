@@ -1,0 +1,21 @@
+[package]
+name = "anonimize-medical"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Anonimize Medical (versión Rust + Tauri)"
+
+# Licencias: tauri, tauri-build y tauri-plugin-dialog son Apache-2.0 OR MIT. En Windows usan la
+# WebView2 del sistema (no se empaqueta un navegador). Ver docs/rust-notas.md (tamaño).
+[features]
+default = []
+rapidocr = ["anonimizer-api/rapidocr"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anonimizer-api = { path = "../api" }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"

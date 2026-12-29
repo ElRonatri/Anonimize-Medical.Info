@@ -7,6 +7,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Agregado
+- Versión experimental en Rust + Tauri (rama `claude/tauri-rust`, carpeta `rust/`). La interfaz
+  detecta la ventana Tauri en `api.js` y usa el mismo backend con un solo comando `api`. La
+  versión Python no cambia. Detalle en `docs/rust-notas.md`.
+
 ## [1.5.0] - 2026-12-22
 
 ### Agregado

@@ -62,6 +62,66 @@ pub fn write_pdf(pages: &[JpegPage]) -> Vec<u8> {
     out
 }
 
+/// PDF de una página A4 con capa de texto (Helvetica 14), creado en memoria. Lo usan la
+/// autoprueba y la sonda de privacidad (equivale a `redact_pdf.synthetic_text_pdf`).
+pub fn synthetic_text_pdf(lines: &[&str]) -> Vec<u8> {
+    let mut content = String::from("BT\n/F1 14 Tf\n");
+    for (i, line) in lines.iter().enumerate() {
+        let mut esc = String::new();
+        for c in line.chars() {
+            let byte = winansi(c);
+            match byte {
+                b'(' | b')' | b'\\' => {
+                    esc.push('\\');
+                    esc.push(byte as char);
+                }
+                0x20..=0x7E => esc.push(byte as char),
+                _ => esc.push_str(&format!("\\{byte:03o}")),
+            }
+        }
+        content.push_str(&format!("1 0 0 1 80 {} Tm\n({esc}) Tj\n", 700 - 22 * i as i64));
+    }
+    content.push_str("ET\n");
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = vec![];
+    for (i, obj) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{obj}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    out
+}
+
+/// Carácter a WinAnsiEncoding (Latin-1 directo; '?' si no está).
+fn winansi(c: char) -> u8 {
+    match c as u32 {
+        0x20..=0x7E | 0xA0..=0xFF => c as u32 as u8,
+        _ => match c {
+            '€' => 0x80,
+            '‘' => 0x91,
+            '’' => 0x92,
+            '“' => 0x93,
+            '”' => 0x94,
+            '–' => 0x96,
+            '—' => 0x97,
+            _ => b'?',
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

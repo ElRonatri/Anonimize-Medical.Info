@@ -1,7 +1,9 @@
 # Versión Rust de Anonimize Medical (rama claude/tauri-rust). Ver docs/plan-rust.md.
 [workspace]
 resolver = "2"
-members = ["core", "pdf", "ocr"]
+members = ["core", "pdf", "ocr", "api", "app"]
+# La ventana (app) necesita WebView2 / webkit2gtk: `cargo test` sin -p no la compila.
+default-members = ["core", "pdf", "ocr", "api"]
 
 [workspace.package]
 version = "1.5.0"

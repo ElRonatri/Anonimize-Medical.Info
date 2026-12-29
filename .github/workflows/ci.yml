@@ -127,6 +127,25 @@ jobs:
         run: |
           cargo clippy --locked --all-targets -- -D warnings
           cargo clippy --locked --all-targets --all-features -- -D warnings
+      # Ventana Tauri (rust/app): compila con la interfaz incrustada y pasa la autoprueba.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Interfaz para la ventana Tauri
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Ventana Tauri (compilación, clippy y autoprueba)
+        env:
+          ANONIMIZE_DATA_DIR: ${{ runner.temp }}/anonimize-data
+        run: |
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev
+          cargo clippy --locked -p anonimize-medical --all-targets --all-features -- -D warnings
+          cargo build --locked -p anonimize-medical --all-features
+          ./target/debug/anonimize-medical --self-test --expect-ocr tesseract
+          ./target/debug/anonimize-medical --self-test --expect-ocr rapidocr
+          test ! -e "$ANONIMIZE_DATA_DIR"  # la autoprueba no escribe nada
 
   build-windows:
     name: Build Windows (${{ matrix.variant }})

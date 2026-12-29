@@ -1,0 +1,100 @@
+//! `--self-test`: verifica motor, exportadores, lotes, PDF censurado y OCR con datos ficticios,
+//! sin abrir la ventana y sin escribir nada salvo el informe opcional (port de `main.self_test`).
+
+use crate::api::{Api, VERSION};
+use crate::prefs::PrefStore;
+use anonimizer_core::detector::Options;
+use anonimizer_core::export::export_bytes;
+use anonimizer_core::identifiers::RULES;
+use anonimizer_core::pipeline::anonymize_document;
+use anonimizer_pdf::extract::{load_bytes, load_text, OcrMode};
+use anonimizer_pdf::redact::{redact_pdf, Settings};
+use anonimizer_pdf::writer::synthetic_text_pdf;
+use serde_json::{json, Map, Value};
+use std::time::{Duration, Instant};
+
+pub const SELF_TEST_TEXT: &str = "Nombre: Juana Prueba Ficticia\nRUT: 11.111.111-1\nFecha de nacimiento: 01/01/1970\n\
+La Sra. Ficticia refiere cefalea. Hemoglobina 13.1 g/dL.\n";
+
+fn batch_works() -> bool {
+    // Un lote de 3 textos ficticios en el hilo de trabajo; preferencias en memoria (sin disco).
+    let dir = std::env::temp_dir().join(format!("anonimize-selftest-{}", std::process::id()));
+    let api = Api::new(PrefStore::new(Some(dir.join("no-se-escribe.json"))), false, None);
+    let data = crate::api::b64encode(SELF_TEST_TEXT.as_bytes());
+    let files = (0..3).map(|n| json!({"name": format!("ficticio_{n}.txt"), "data": data})).collect();
+    let job = api.start_batch(files, json!({}));
+    let id = job["job_id"].as_str().unwrap_or("").to_string();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut state = api.get_job(&id, vec![]);
+    while state["done"] != json!(true) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        state = api.get_job(&id, vec![]);
+    }
+    api.shutdown();
+    let items = state["items"].as_array().cloned().unwrap_or_default();
+    state["done"] == json!(true)
+        && items.len() == 3
+        && items.iter().all(|i| i["status"] == "done")
+        && state["results"].as_object().is_some_and(|r| r.values().all(|v| !v["text"].as_str().unwrap_or("Juana").contains("Juana")))
+}
+
+fn redacted_pdf_works() -> bool {
+    let data = synthetic_text_pdf(&["Nombre: Juana Prueba Ficticia", "Hemoglobina 13.1 g/dL"]);
+    let Ok(doc) = load_bytes("autoprueba.pdf", &data, OcrMode::Off, None, None) else { return false };
+    let settings = Settings { dpi: 150, labels: true, ocr: None };
+    let Ok((out, report, _)) = redact_pdf(&data, &doc, &Options::default(), &settings, None) else { return false };
+    // La salida es sólo imagen: al releerla no queda texto.
+    let no_text = load_bytes("salida.pdf", &out, OcrMode::Off, None, None).is_ok_and(|d| d.full_text().trim().is_empty());
+    no_text
+        && report["redactions"].as_u64().unwrap_or(0) >= 1
+        && report["unlocated"].as_array().is_some_and(Vec::is_empty)
+        && !out.windows(8).any(|w| w == b"Ficticia")
+}
+
+/// OCR real, sin conexión, sobre una página escaneada sintética (el PDF censurado es sólo imagen).
+fn ocr_works(api: &Api, engine: &str) -> bool {
+    let ocr = api.ocr();
+    if !ocr.available_engines().contains(&engine) {
+        return false;
+    }
+    let data = synthetic_text_pdf(&["Control de rutina sin novedades", "Hemoglobina 13.1 g/dL"]);
+    let Ok(doc) = load_bytes("texto.pdf", &data, OcrMode::Off, None, None) else { return false };
+    let settings = Settings { dpi: 200, labels: false, ocr: None };
+    let Ok((scan, _, _)) = redact_pdf(&data, &doc, &Options::default(), &settings, None) else { return false };
+    let Some(e) = ocr.engine(Some(engine)) else { return false };
+    let Ok(doc) = load_bytes("autoprueba.pdf", &scan, OcrMode::Force, Some(&e), None) else { return false };
+    let text = doc.full_text().to_lowercase();
+    doc.pages.iter().any(|p| p.ocr) && text.contains("rutina") && text.contains("hemoglobina")
+}
+
+/// `frontend_bundled`: lo informa la ventana (la interfaz va incrustada en el ejecutable).
+pub fn self_test(api: &Api, expect_ocr: Option<&str>, frontend_bundled: bool) -> Value {
+    let mut checks = Map::new();
+    let result = anonymize_document(&load_text(SELF_TEST_TEXT, "texto"), &Options::from_value(&json!({"region": "CL"})));
+    let text = result["text"].as_str().unwrap_or("");
+    checks.insert("anonymize".into(), json!(!text.contains("Juana") && !text.contains("Ficticia") && text.contains("[PACIENTE_1]")));
+    checks.insert("clinical_values_kept".into(), json!(text.contains("13.1 g/dL")));
+    checks.insert("export_docx".into(), json!(export_bytes("docx", text, &result).starts_with(b"PK")));
+    let exported: Value = serde_json::from_slice(&export_bytes("json", text, &result)).unwrap_or_default();
+    checks.insert("export_json".into(), json!(exported["replacements"].as_u64().unwrap_or(0) > 0));
+    checks.insert("frontend_bundled".into(), json!(frontend_bundled));
+    let rut = anonymize_document(&load_text("RUN 12.345.678-5", "x"), &Options::from_value(&json!({"region": "CL"})));
+    checks.insert(
+        "country_rules".into(),
+        json!(RULES.patterns.len() >= 34 && rut["text"].as_str().is_some_and(|t| t.contains("[RUN_CL_1]"))),
+    );
+    checks.insert("batch".into(), json!(batch_works()));
+    checks.insert("redacted_pdf".into(), json!(redacted_pdf_works()));
+    if let Some(engine) = expect_ocr {
+        checks.insert(format!("ocr_{engine}"), json!(ocr_works(api, engine)));
+    }
+    let ocr = api.ocr();
+    json!({
+        "ok": checks.values().all(|v| v == &json!(true)),
+        "version": VERSION,
+        "checks": checks,
+        "ocr_engines": ocr.available_engines(),
+        "ner": {"available": false},
+        "tesseract_cmd": ocr.tesseract_cmd().map(|p| p.to_string_lossy().into_owned()),
+    })
+}

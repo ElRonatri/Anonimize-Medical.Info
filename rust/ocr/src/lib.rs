@@ -129,6 +129,11 @@ impl Ocr {
         out
     }
 
+    /// Ruta del ejecutable de Tesseract usado (para verificar el empaquetado).
+    pub fn tesseract_cmd(&self) -> Option<PathBuf> {
+        self.tesseract().map(|t| t.cmd.clone())
+    }
+
     pub fn pick(&self, preferred: Option<&str>) -> Option<&'static str> {
         let engines = self.available_engines();
         engines.iter().find(|e| Some(**e) == preferred).or(engines.first()).copied()

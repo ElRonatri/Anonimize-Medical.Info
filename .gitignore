@@ -34,3 +34,6 @@ frontend/e2e/screenshots/
 
 # Rust
 rust/target/
+
+# Tauri: esquemas generados al compilar rust/app
+rust/app/gen/

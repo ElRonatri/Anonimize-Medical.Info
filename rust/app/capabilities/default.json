@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "La interfaz sólo llama al comando `api` (los diálogos se abren desde Rust).",
+  "windows": ["main"],
+  "permissions": []
+}

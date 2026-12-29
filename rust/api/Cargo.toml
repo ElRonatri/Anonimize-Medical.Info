@@ -1,0 +1,17 @@
+[package]
+name = "anonimizer-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Sin crates nuevos: lotes con std::thread + mpsc; base64 e ids propios.
+[features]
+default = []
+rapidocr = ["anonimizer-ocr/rapidocr"]
+
+[dependencies]
+anonimizer-core = { path = "../core" }
+anonimizer-pdf = { path = "../pdf" }
+anonimizer-ocr = { path = "../ocr" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

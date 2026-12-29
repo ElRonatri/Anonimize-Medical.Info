@@ -31,13 +31,15 @@ pub trait OcrEngine {
     fn page_lines(&self, page: &pdfium::Page) -> Result<Vec<String>, String>;
 }
 
-/// Avance: (página actual, total, etapa "text" u "ocr").
-pub type Progress<'a> = &'a mut dyn FnMut(usize, usize, &str);
+/// Avance: (página actual, total, etapa "text" u "ocr"). Devuelve `false` para cancelar: el
+/// documento se abandona en esa página (`ExtractionError::Cancelled`).
+pub type Progress<'a> = &'a mut dyn FnMut(usize, usize, &str) -> bool;
 
 #[derive(Debug)]
 pub enum ExtractionError {
     Unsupported(String),
     InvalidPdf(String),
+    Cancelled,
 }
 
 impl std::fmt::Display for ExtractionError {
@@ -45,6 +47,7 @@ impl std::fmt::Display for ExtractionError {
         match self {
             ExtractionError::Unsupported(s) => write!(f, "unsupported:{s}"),
             ExtractionError::InvalidPdf(s) => write!(f, "invalid_pdf:{s}"),
+            ExtractionError::Cancelled => write!(f, "cancelled"),
         }
     }
 }
@@ -193,7 +196,9 @@ fn load_pdf(
     let total = pdf.page_count();
     for index in 1..=total {
         if let Some(p) = progress.as_mut() {
-            p(index, total, "text");
+            if !p(index, total, "text") {
+                return Err(ExtractionError::Cancelled);
+            }
         }
         let mut page = Page { number: index as u32, blocks: vec![], ocr: false };
         let handle = match pdf.page(index - 1) {
@@ -209,7 +214,9 @@ fn load_pdf(
         if let Some(engine) = engine {
             if needs_ocr(&layout, &page, mode) {
                 if let Some(p) = progress.as_mut() {
-                    p(index, total, "ocr");
+                    if !p(index, total, "ocr") {
+                        return Err(ExtractionError::Cancelled);
+                    }
                 }
                 match engine.page_lines(&handle) {
                     Ok(lines) if lines.iter().any(|t| !t.trim().is_empty()) => {

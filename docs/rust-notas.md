@@ -129,3 +129,47 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
   `Page.crop`, que la app no usa).
 - La salida de Tesseract depende de su versión y de los `traineddata`: el dorado es de
   Tesseract 5.3.4 con los datos de Ubuntu 24.04.
+
+## Parte 5 · App Tauri
+
+- Crate `rust/api` (`anonimizer-api`): port de `api.py` + `appdata.py`. Mismos comandos,
+  argumentos y respuestas JSON (`get_job`, `start_batch`, `export_*`, `combine_items`...).
+  Sin crates nuevos (base64 e ids propios). `Api::call(method, args)` despacha todo.
+- Preferencias (`prefs.rs`): misma lista cerrada de claves y tipos, escritura atómica,
+  mismas rutas (`%APPDATA%\AnonimizeMedical\prefs.json`, `ANONIMIZE_DATA_DIR`).
+  `custom_terms` nunca se guarda.
+- Lotes: un hilo de trabajo con cola (`mpsc`). Cancelar corta el documento en la página
+  actual (el aviso de avance de `load_bytes` ahora devuelve `bool`). El OCR se libera tras
+  60 s sin lotes (0,5 s con «Ahorro de recursos»), como en Python.
+- `--self-test [--self-test-report X] [--expect-ocr tesseract|rapidocr]`: mismas
+  comprobaciones que Python (motor, exportadores, lote, PDF censurado, OCR real sobre una
+  página escaneada sintética, interfaz incrustada). No escribe nada. Pasa con los dos motores.
+- Crate `rust/app` (binario `anonimize-medical`): Tauri 2.13 + tauri-plugin-dialog 2.9
+  (Apache-2.0 OR MIT). Un solo comando `api`; la interfaz va incrustada en el ejecutable.
+  Ventana 1280×820 (mín. 900×600), fondo `#0f172a`, **incógnito** y perfil propio
+  (`%LOCALAPPDATA%\AnonimizeMedical\WebView2`) que se borra al abrir y al cerrar.
+  Sin devtools en release. CSP: sólo `self` e IPC. Soltar archivos lo maneja la interfaz (HTML5).
+- `frontend/src/api.js`: si existe `window.__TAURI__.core.invoke`, `getApi()` devuelve un
+  proxy con la misma forma que `window.pywebview.api`. Nada más cambia en la interfaz.
+  Prueba e2e nueva (`frontend/e2e/tauri.mjs`).
+- Tamaño: el ejecutable release pesa **10,7 MB** en Linux (con la interfaz; sin pdfium ni OCR).
+  La versión Python «base» ocupa bastante más. Medir en Windows en la parte 6.
+- Probado en Linux (webkit2gtk 2.52, Xvfb): la ventana abre, carga info y preferencias por
+  IPC y guarda `prefs.json`.
+- CI (Linux): compila la ventana, clippy y autoprueba con Tesseract y RapidOCR; comprueba que
+  no escribe en `ANONIMIZE_DATA_DIR`.
+
+### Para decidir después
+- **Lotes secuenciales** (`mode: "sequential"`, `workers: 1`). Python usa procesos en
+  paralelo para PDF grandes. En Rust pdfium está detrás de un candado global, así que el
+  paralelo real exige abrir un pdfium por hilo o procesos hijos. Tesseract y RapidOCR ya usan
+  varios núcleos. Medir en la parte 6 antes de decidir.
+- `max_workers` y `parallel` se aceptan pero no cambian nada todavía.
+- `worker` en cada archivo es el pid del propio proceso (no hay procesos de trabajo).
+- Portapapeles: la interfaz usa `navigator.clipboard`; el respaldo nativo devuelve
+  `clipboard_error` (no se agregó tauri-plugin-clipboard). Revisar en WebView2.
+- Sondas de privacidad y de memoria (`--privacy-probe`, `--memory-probe`): pasan a la parte 6.
+- `network_blocked` no existe en la autoprueba: Rust no tiene sockets en el motor (Python
+  los bloquea en tiempo de ejecución). Se podría revisar con `cargo tree` en el CI.
+- En Linux, webkit crea caché en el perfil aun en incógnito; se borra al cerrar normal. Si el
+  proceso muere, se borra al siguiente inicio (igual que Python con WebView2).
