@@ -10,9 +10,10 @@ use crate::worker::{Outcome, RedactJob, Worker, WorkerCommand, CRASHED, HUNG, WO
 use anonimizer_core::detector::Options;
 use anonimizer_core::document::Document;
 use anonimizer_core::export::{export_bytes, FORMATS};
-use anonimizer_core::pipeline::{anonymize_combined, anonymize_document};
+use anonimizer_core::pipeline::{anonymize_combined, anonymize_document, anonymize_with_redactor};
 use anonimizer_ocr::Ocr;
 use anonimizer_pdf::extract::{load_bytes, load_text, ExtractionError, OcrMode};
+use anonimizer_pdf::rebuild::{rebuild_pdf, PRIVACY_CHECK_FAILED};
 use anonimizer_pdf::redact::{redact_pdf, redact_pdfs_combined, Settings, Source, ALLOWED_DPI, DEFAULT_DPI};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -1127,8 +1128,47 @@ impl Api {
         (dpi, labels)
     }
 
+    /// "rebuilt" (predeterminado, privacidad estricta): PDF nuevo con el texto anonimizado;
+    /// "original": cada página como imagen con los datos tapados.
+    fn rebuilt_mode(options: &Value) -> bool {
+        options.get("pdf_mode").and_then(Value::as_str) != Some("original")
+    }
+
+    /// PDF reconstruido (no usa pdfium: se genera en este proceso).
+    fn rebuilt(docs: &[&Document], options: &Value) -> Result<(Vec<u8>, Value), Value> {
+        let opts = Options::from_value(options);
+        let (result, mut redactor) =
+            if docs.len() == 1 { anonymize_with_redactor(docs[0], &opts) } else { anonymize_combined(docs, &opts) };
+        rebuild_pdf(docs, &result, &mut redactor).map_err(|e| error(&e, ""))
+    }
+
+    /// Control final del modo "original": un dato detectado que no se ubicó en las páginas podría
+    /// seguir visible, así que no se guarda (se sugiere el PDF reconstruido).
+    fn blocked(report: &mut Value) -> Option<Value> {
+        if report.get("unlocated").and_then(Value::as_array).is_some_and(|u| !u.is_empty()) {
+            report["privacy_check"] = json!("failed");
+            let mut out = error(PRIVACY_CHECK_FAILED, "");
+            out["report"] = report.clone();
+            return Some(out);
+        }
+        report["privacy_check"] = json!("passed");
+        report["mode"] = json!("original");
+        None
+    }
+
     fn write_redacted_pdf(&self, target: &Path, document: &Value, options: &Value) -> Value {
         let Some((data, doc)) = self.pdf_source(document) else { return error("not_pdf", "") };
+        if Self::rebuilt_mode(options) {
+            let (pdf, mut report) = match Self::rebuilt(&[&doc], options) {
+                Ok(r) => r,
+                Err(e) => return e,
+            };
+            report["edited_ignored"] = json!(truthy(document.get("edited")));
+            return match std::fs::write(target, pdf) {
+                Ok(()) => json!({"ok": true, "path": target.to_string_lossy(), "report": report}),
+                Err(e) => error("write_error", &e.to_string()),
+            };
+        }
         let (dpi, labels) = Self::pdf_settings(options);
         let engine = self.inner.ocr.engine(doc.ocr_engine.as_deref());
         let job = RedactJob { combined: false, docs: vec![&doc], sources: vec![(&data, &doc)], options, dpi, labels };
@@ -1137,6 +1177,9 @@ impl Api {
             Err(e) if [CRASHED, HUNG, WORKER_UNAVAILABLE].contains(&e.as_str()) => return error(&e, ""),
             Err(e) => return error("process_error", &e),
         };
+        if let Some(blocked) = Self::blocked(&mut report) {
+            return blocked;
+        }
         // Las ediciones manuales del texto no se pueden trasladar al PDF: se avisa.
         report["edited_ignored"] = json!(truthy(document.get("edited")));
         if let Err(e) = std::fs::write(target, pdf) {
@@ -1154,6 +1197,20 @@ impl Api {
         if sources.is_empty() {
             return error("not_pdf", "");
         }
+        if Self::rebuilt_mode(options) {
+            // Incluye también el texto pegado y los .txt del grupo.
+            let refs: Vec<&Document> = docs.iter().map(|d| d.as_ref()).collect();
+            let (pdf, mut report) = match Self::rebuilt(&refs, options) {
+                Ok(r) => r,
+                Err(e) => return e,
+            };
+            report["edited_ignored"] = json!(truthy(document.get("edited")));
+            report["skipped"] = json!(0);
+            return match std::fs::write(target, pdf) {
+                Ok(()) => json!({"ok": true, "path": target.to_string_lossy(), "report": report}),
+                Err(e) => error("write_error", &e.to_string()),
+            };
+        }
         let (dpi, labels) = Self::pdf_settings(options);
         let ocr_name = sources.iter().find_map(|(_, d)| d.ocr_engine.clone());
         let engine = ocr_name.as_deref().and_then(|n| self.inner.ocr.engine(Some(n)));
@@ -1170,6 +1227,9 @@ impl Api {
             Err(e) if [CRASHED, HUNG, WORKER_UNAVAILABLE].contains(&e.as_str()) => return error(&e, ""),
             Err(e) => return error("process_error", &e),
         };
+        if let Some(blocked) = Self::blocked(&mut report) {
+            return blocked;
+        }
         report["edited_ignored"] = json!(truthy(document.get("edited")));
         report["skipped"] = json!(ids.len() - sources.len()); // texto pegado o .txt
         if let Err(e) = std::fs::write(target, pdf) {
@@ -1230,5 +1290,12 @@ pub fn merge_pdf_reports(reports: &[Value]) -> Value {
         "unlocated": unlocated,
         "page_errors": reports.iter().map(|r| r.get("page_errors").and_then(Value::as_array).map_or(0, Vec::len)).sum::<usize>(),
         "edited_ignored": reports.iter().any(|r| truthy(r.get("edited_ignored"))),
+        "pages_unverified": reports
+            .iter()
+            .map(|r| ["pages_without_text", "pages_unverified"].iter().map(|k| r.get(*k).and_then(Value::as_array).map_or(0, Vec::len)).sum::<usize>())
+            .sum::<usize>(),
+        "manual_review": reports.iter().any(|r| truthy(r.get("manual_review"))),
+        "privacy_check": if !reports.is_empty() && reports.iter().all(|r| r.get("privacy_check").and_then(Value::as_str) == Some("passed")) { json!("passed") } else { Value::Null },
+        "mode": reports.first().and_then(|r| r.get("mode")).cloned().unwrap_or(Value::Null),
     })
 }

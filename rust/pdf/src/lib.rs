@@ -4,6 +4,7 @@ pub mod extract;
 pub mod font;
 pub mod layout;
 pub mod pdfium;
+pub mod rebuild;
 pub mod redact;
 pub mod tables;
 pub mod words;

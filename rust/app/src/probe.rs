@@ -314,12 +314,16 @@ impl Privacy {
         let mut pdf_items = text_state["items"].as_array().cloned().unwrap_or_default();
         pdf_items.extend(items);
         let mut reports = vec![];
-        for (n, item) in pdf_items.iter().enumerate() {
+        // Los dos modos: reconstruido (predeterminado) y diseño original (proceso aislado).
+        let cases = pdf_items.iter().flat_map(|item| ["rebuilt", "original"].map(|mode| (item, mode)));
+        for (n, (item, mode)) in cases.enumerate() {
             let target = export_dir.join(format!("censurado_{n}.pdf"));
-            let res = api.export_document(&target, &json!({"id": item["id"]}), "pdf", &json!({}));
+            let res = api.export_document(&target, &json!({"id": item["id"]}), "pdf", &json!({"pdf_mode": mode}));
             let ok = res["ok"] == json!(true);
             let out = if ok { std::fs::read(&target).unwrap_or_default() } else { vec![] };
             reports.push(json!({
+                "mode": mode,
+                "privacy_check": res["report"]["privacy_check"],
                 "ok": ok,
                 "redactions": res["report"]["redactions"].as_u64().unwrap_or(0),
                 "unlocated": res["report"]["unlocated"].as_array().map_or(0, Vec::len),
@@ -336,7 +340,7 @@ impl Privacy {
             !reports.is_empty() && reports.iter().all(|r| r["ok"] == json!(true) && r["sentinel_in_file"] == json!(false)),
         );
         if read_by_ocr {
-            self.check("redacted_pdf_scanned", reports[1..].iter().all(|r| r["redactions"].as_u64().unwrap_or(0) >= 1));
+            self.check("redacted_pdf_scanned", reports[2..].iter().all(|r| r["redactions"].as_u64().unwrap_or(0) >= 1));
         }
         set(&self.report, "redacted_pdfs", json!(reports));
 

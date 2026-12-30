@@ -1023,6 +1023,11 @@ impl Redactor {
         items
     }
 
+    /// Idioma de los marcadores ("es" o "en").
+    pub fn lang(&self) -> &str {
+        &self.lang
+    }
+
     /// Regex de la lista de excepciones (el PDF censurado no tapa lo que está dentro de ella).
     pub fn whitelist_re(&self) -> Option<&Regex> {
         self.knowledge.whitelist_re.as_ref()

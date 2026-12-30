@@ -206,7 +206,7 @@ fn rects(boxes: &[BoxF]) -> Vec<BoxF> {
 /// Valores ya ocultados en el texto exportado: (valor tal como apareció, marcador).
 pub type Originals = Vec<(String, String)>;
 
-fn originals_of(result: &Value) -> Originals {
+pub(crate) fn originals_of(result: &Value) -> Originals {
     let mut out: Originals = vec![];
     let mut index: HashMap<String, usize> = HashMap::new();
     for e in result["entities"].as_array().into_iter().flatten() {
@@ -227,7 +227,7 @@ fn originals_of(result: &Value) -> Originals {
 
 /// Tramos a tapar en una página y qué valores (normalizados) quedaron cubiertos en ella.
 /// Apariciones literales (inicio, fin) de los valores ocultados, fuera de la lista de excepciones.
-fn literal_hits(text: &str, redactor: &Redactor, originals: &Originals) -> Vec<(usize, usize)> {
+pub(crate) fn literal_hits(text: &str, redactor: &Redactor, originals: &Originals) -> Vec<(usize, usize)> {
     let values: Vec<String> = originals.iter().map(|(v, _)| v.clone()).collect();
     let Some(pattern) = compile_terms(&values) else {
         return vec![];

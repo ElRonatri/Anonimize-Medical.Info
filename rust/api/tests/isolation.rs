@@ -311,11 +311,14 @@ fn exports(api: &Api, state: &Value, dir: &std::path::Path) -> Vec<(Value, Vec<u
     let ids: Vec<Value> = docs.iter().map(|d| d["id"].clone()).collect();
     let mut all = docs;
     all.push(json!({"id": "combined", "ids": ids, "text": "", "meta": {}}));
+    // Los dos modos: diseño original (en el proceso aislado) y reconstruido (sin pdfium).
+    let modes = ["original", "rebuilt"];
     all.iter()
+        .flat_map(|d| modes.iter().map(move |m| (d, *m)))
         .enumerate()
-        .map(|(n, d)| {
+        .map(|(n, (d, mode))| {
             let target = dir.join(format!("salida_{n}.pdf"));
-            let r = api.export_document(&target, d, "pdf", &json!({"pdf_dpi": 150}));
+            let r = api.export_document(&target, d, "pdf", &json!({"pdf_dpi": 150, "pdf_mode": mode}));
             let bytes = std::fs::read(&target).unwrap_or_default();
             let mut r = r;
             r["path"] = Value::Null;
@@ -370,10 +373,10 @@ fn a_crash_while_redacting_only_fails_that_export() {
     assert!(field(&state, "status").iter().all(|s| s == "done"), "la lectura no debe caerse: {state}");
     let dir = temp_dir("redact-crash-out");
     let docs = result_docs(&state);
-    let bad = api.export_document(&dir.join("malo.pdf"), &docs[1], "pdf", &json!({}));
+    let bad = api.export_document(&dir.join("malo.pdf"), &docs[1], "pdf", &json!({"pdf_mode": "original"}));
     assert_eq!((bad["ok"].clone(), bad["error"].clone()), (json!(false), json!(CRASHED)), "{bad}");
     assert!(!dir.join("malo.pdf").exists());
-    let good = api.export_document(&dir.join("bueno.pdf"), &docs[0], "pdf", &json!({}));
+    let good = api.export_document(&dir.join("bueno.pdf"), &docs[0], "pdf", &json!({"pdf_mode": "original"}));
     assert_eq!(good["ok"], json!(true), "{good}");
     api.shutdown();
 }
@@ -396,11 +399,11 @@ fn a_worker_that_hangs_while_redacting_only_fails_that_export() {
     let dir = temp_dir("redact-hang-out");
     let docs = result_docs(&state);
     let started = Instant::now();
-    let bad = api.export_document(&dir.join("malo.pdf"), &docs[1], "pdf", &json!({}));
+    let bad = api.export_document(&dir.join("malo.pdf"), &docs[1], "pdf", &json!({"pdf_mode": "original"}));
     assert!(started.elapsed() < Duration::from_secs(30));
     assert_eq!((bad["ok"].clone(), bad["error"].clone()), (json!(false), json!(HUNG)), "{bad}");
     assert!(!dir.join("malo.pdf").exists());
-    let good = api.export_document(&dir.join("bueno.pdf"), &docs[0], "pdf", &json!({}));
+    let good = api.export_document(&dir.join("bueno.pdf"), &docs[0], "pdf", &json!({"pdf_mode": "original"}));
     assert_eq!(good["ok"], json!(true), "{good}");
     api.shutdown();
 }

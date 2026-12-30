@@ -226,7 +226,7 @@ fn redacted_pdf_export_single_and_combined() {
         })
         .collect();
     assert!(docs[0]["text"].as_str().unwrap().contains("[PACIENTE_1]"));
-    let r = api.export_to_folder(&dir, &docs, "pdf", &json!({"pdf_dpi": 150}), false);
+    let r = api.export_to_folder(&dir, &docs, "pdf", &json!({"pdf_dpi": 150, "pdf_mode": "original"}), false);
     assert_eq!(r["count"], json!(2));
     assert_eq!(r["report"]["edited_ignored"], json!(true));
     // Sólo la nota 1 tiene la etiqueta "Nombre:" (como en Python, cada PDF se anonimiza solo).
@@ -235,9 +235,23 @@ fn redacted_pdf_export_single_and_combined() {
     assert!(out.starts_with(b"%PDF-") && !out.windows(8).any(|w| w == b"Ficticia"));
     let ids: Vec<Value> = docs.iter().map(|d| d["id"].clone()).collect();
     let combined = json!({"id": "combined", "ids": ids, "text": "", "meta": {}});
-    let r = api.export_document(&dir.join("todo.pdf"), &combined, "pdf", &json!({}));
+    let r = api.export_document(&dir.join("todo.pdf"), &combined, "pdf", &json!({"pdf_mode": "original"}));
     assert_eq!(r["report"]["pages"], json!(2));
     assert_eq!(r["report"]["skipped"], json!(0));
+    assert_eq!(r["report"]["mode"], json!("original"));
+
+    // Predeterminado: PDF reconstruido con el texto anonimizado, decisiones compartidas.
+    let r = api.export_document(&dir.join("nuevo.pdf"), &combined, "pdf", &json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!((r["report"]["mode"].clone(), r["report"]["privacy_check"].clone()), (json!("rebuilt"), json!("passed")));
+    let out = std::fs::read(dir.join("nuevo.pdf")).unwrap();
+    assert!(out.starts_with(b"%PDF-") && !out.windows(8).any(|w| w == b"Ficticia"));
+    assert!(!out.windows(5).any(|w| w == b"/Info" || w == b"/XObj"), "sin metadatos ni imágenes");
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.contains("Control de [PACIENTE_1]") && text.contains("Hemoglobina 13.1 g/dL"), "{text}");
+    std::fs::create_dir_all(dir.join("x")).unwrap();
+    let r = api.export_to_folder(&dir.join("x"), &docs[..1], "pdf", &json!({}), false);
+    assert_eq!((r["report"]["mode"].clone(), r["report"]["privacy_check"].clone()), (json!("rebuilt"), json!("passed")), "{r}");
     api.shutdown();
     let _ = std::fs::remove_dir_all(dir);
 }

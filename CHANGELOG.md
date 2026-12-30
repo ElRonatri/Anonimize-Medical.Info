@@ -26,6 +26,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   se optimiza por tamaño todo salvo el motor, la lectura de PDF, el OCR y las imágenes.
 
 ### Seguridad
+- Versión Rust: el mismo PDF reconstruido (`rust/pdf/src/rebuild.rs`, sin pdfium ni
+  dependencias nuevas), mismo diseño, control final y bloqueo del modo original con datos sin
+  ubicar. Pruebas equivalentes con controles negativos en `redact_fail_closed.rs`; la sonda de
+  Windows exporta en los dos modos.
 - PDF censurado en modo de privacidad estricta (nuevo predeterminado, versión Python): se crea un
   PDF nuevo con el texto ya anonimizado de cada página (títulos, párrafos, tablas alineadas), en
   Courier estándar, sin imágenes, píxeles, anotaciones, formularios, adjuntos ni metadatos del

@@ -868,3 +868,103 @@ fn the_noisy_background_of_a_read_scan_is_not_covered() {
     let light = light_fraction(&pdf)[0];
     assert!(light > 0.95, "el fondo leído no se ennegrece: {light} {report}");
 }
+
+// --------------------------------------------------------------------------- PDF reconstruido
+// Modo de privacidad estricta (predeterminado): PDF nuevo con el texto anonimizado. Cada caso
+// tiene su control negativo: el original sin censurar debe fallar la misma auditoría.
+
+use anonimizer_core::pipeline::{anonymize_combined, anonymize_with_redactor};
+use anonimizer_pdf::rebuild::{check_text, rebuild_pdf, PRIVACY_CHECK_FAILED};
+
+/// Fugas en `pdf`: valores de `secrets` en su texto y objetos que no deben estar (imágenes,
+/// metadatos, anotaciones, formularios, adjuntos). Vacío = ninguna.
+fn audit(pdf: &[u8], secrets: &[&str]) -> Vec<String> {
+    let text = load_bytes("salida.pdf", pdf, OcrMode::Off, None, None).map(|d| d.full_text()).unwrap_or_default();
+    let mut found: Vec<String> = secrets.iter().filter(|s| text.contains(**s)).map(|s| format!("texto:{s}")).collect();
+    for key in ["/Image", "/XObject", "/Info", "/Metadata", "/Annots", "/AcroForm", "/EmbeddedFile"] {
+        if pdf.windows(key.len()).any(|w| w == key.as_bytes()) {
+            found.push(format!("objeto:{key}"));
+        }
+    }
+    found
+}
+
+fn rebuilt(docs: &[&Document]) -> (Vec<u8>, serde_json::Value) {
+    let opts = Options::default();
+    let (result, mut redactor) =
+        if docs.len() == 1 { anonymize_with_redactor(docs[0], &opts) } else { anonymize_combined(docs, &opts) };
+    rebuild_pdf(docs, &result, &mut redactor).unwrap()
+}
+
+fn text_of(pdf: &[u8]) -> String {
+    load_bytes("salida.pdf", pdf, OcrMode::Off, None, None).unwrap().full_text()
+}
+
+#[test]
+fn rebuilt_pdf_keeps_clinical_text_and_nothing_of_the_original() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = synthetic_text_pdf(&NOTE);
+    assert!(audit(&data, &["Zxqwerty"]).contains(&"texto:Zxqwerty".to_string()), "control: el original falla");
+    let doc = load_bytes("a.pdf", &data, OcrMode::Off, None, None).unwrap();
+    let (pdf, report) = rebuilt(&[&doc]);
+    assert!(audit(&pdf, &["Zxqwerty", "Juana"]).is_empty(), "{:?}", audit(&pdf, &["Zxqwerty"]));
+    let text = text_of(&pdf);
+    assert!(text.contains("Hemoglobina 13.1 g/dL") && text.contains("[PACIENTE_1]"), "{text}");
+    assert_eq!((report["privacy_check"].as_str(), report["pages_verified"].as_u64()), (Some("passed"), Some(1)));
+    assert_eq!(report["manual_review"], false);
+}
+
+#[test]
+fn rebuilt_scans_never_carry_the_image_whatever_the_ocr_read() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = hybrid_page_with(Some(LONG_FOOTER), false);
+    assert!(audit(&data, &[]).contains(&"objeto:/Image".to_string()), "control: el escaneo tiene la imagen");
+    let clinical = synthetic_text_pdf(&["Hemoglobina 13.1 g/dL"]);
+    let doc1 = load_bytes("uno.pdf", &clinical, OcrMode::Off, None, None).unwrap();
+    // OCR vacío, que sólo lee el pie, o que omite al paciente.
+    for lines in [vec![], vec![LONG_FOOTER], vec![NOTE[1], "Pagina 2"]] {
+        let doc = load_bytes("hibrido.pdf", &data, OcrMode::Force, Some(&LinesOcr(lines.clone())), None).unwrap();
+        let (pdf, report) = rebuilt(&[&doc]);
+        assert!(audit(&pdf, &["Zxqwerty", "Juana"]).is_empty(), "{lines:?}");
+        assert_eq!(report["manual_review"], true);
+        let (pdf, report) = rebuilt(&[&doc1, &doc]);
+        assert!(audit(&pdf, &["Zxqwerty", "Juana"]).is_empty(), "agrupado {lines:?}");
+        assert_eq!(report["pages"], 2);
+        let text = text_of(&pdf);
+        assert!(text.contains("Documento 1") && text.contains("Documento 2") && !text.contains("hibrido"), "{text}");
+    }
+}
+
+#[test]
+fn rebuilt_pdf_of_a_faint_value_between_read_words_has_only_the_read_words() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = scan_edited(&[GAP_LINE], None, false, &|img: &mut Rgb| {
+        for c in &mut img.data {
+            *c = 230 + (*c as u32 * 25 / 255) as u8; // todo en gris muy claro
+        }
+    });
+    let doc = load_bytes("hueco.pdf", &data, OcrMode::Force, Some(&LinesOcr(vec!["Ingreso Estable"])), None).unwrap();
+    let (pdf, _) = rebuilt(&[&doc]);
+    assert!(audit(&pdf, &["15.234", "234.567"]).is_empty());
+    assert!(text_of(&pdf).contains("Ingreso Estable"));
+}
+
+#[test]
+fn the_final_check_blocks_a_value_the_redactor_missed() {
+    // El nombre sin etiqueta sólo se reconoce con lo aprendido de otro documento: con un redactor
+    // que no lo sabe, el PDF reconstruido lo dejaría a la vista. El control final lo bloquea.
+    let labelled = anonimizer_pdf::extract::load_text("Nombre: Juana Zxqwerty Ficticia", "a.txt");
+    let unlabelled = anonimizer_pdf::extract::load_text("Control de Juana Zxqwerty Ficticia. Hemoglobina 13.1 g/dL", "b.txt");
+    let (combined, _) = anonymize_combined(&[&labelled, &unlabelled], &Options::default());
+    let (_, mut alone) = anonymize_with_redactor(&unlabelled, &Options::default());
+    assert_eq!(rebuild_pdf(&[&unlabelled], &combined, &mut alone).unwrap_err(), PRIVACY_CHECK_FAILED);
+    let (_, shared) = anonymize_combined(&[&labelled, &unlabelled], &Options::default());
+    assert!(!check_text("Control de Juana Zxqwerty Ficticia", &shared, &combined).is_empty());
+    assert!(check_text("Control de [PACIENTE_1]", &shared, &combined).is_empty());
+}

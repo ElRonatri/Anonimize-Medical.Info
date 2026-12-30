@@ -106,7 +106,7 @@ pub fn synthetic_text_pdf(lines: &[&str]) -> Vec<u8> {
 }
 
 /// Carácter a WinAnsiEncoding (Latin-1 directo; '?' si no está).
-fn winansi(c: char) -> u8 {
+pub(crate) fn winansi(c: char) -> u8 {
     match c as u32 {
         0x20..=0x7E | 0xA0..=0xFF => c as u32 as u8,
         _ => match c {

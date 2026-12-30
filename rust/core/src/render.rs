@@ -93,7 +93,8 @@ pub fn strip_repeated_lines(doc: &Document) -> Document {
 
 // --------------------------------------------------------------------------- markdown
 
-fn is_heading(text: &str) -> bool {
+/// Título: línea corta toda en mayúsculas (también la usa el PDF reconstruido).
+pub fn is_heading(text: &str) -> bool {
     if text.chars().count() > 70 || text.to_uppercase() != text {
         return false;
     }
