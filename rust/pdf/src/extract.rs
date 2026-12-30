@@ -35,6 +35,12 @@ pub trait OcrEngine {
     fn dpi(&self) -> f64;
     /// Líneas de texto de una página ya renderizada (RGB, como `pdfplumber.Page.to_image`).
     fn recognize_lines(&self, image: Rgb) -> Result<Vec<String>, String>;
+    /// Como `recognize_lines`, pero termina pronto si `cancel` pasa a true (si el motor lo
+    /// permite; si no, espera a que acabe la página).
+    fn recognize_lines_until(&self, image: Rgb, cancel: &std::sync::atomic::AtomicBool) -> Result<Vec<String>, String> {
+        let _ = cancel;
+        self.recognize_lines(image)
+    }
 }
 
 /// Avance: (página actual, total, etapa "text" u "ocr"). Devuelve `false` para cancelar: el

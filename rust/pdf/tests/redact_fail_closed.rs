@@ -1,5 +1,5 @@
 //! Privacidad: si no se puede ubicar el texto de una página (falla el OCR), el PDF censurado no
-//! debe mostrarla con sus datos. La página sale tapada entera y el informe la lista.
+//! debe mostrarla con sus datos (tampoco si el OCR vuelve vacío). La página sale tapada entera y el informe la lista.
 //! Sólo documentos sintéticos.
 
 use anonimizer_core::detector::Options;
@@ -10,6 +10,18 @@ use anonimizer_pdf::redact::{redact_pdf, redact_pdfs_combined, render_rgb, OcrWo
 use anonimizer_pdf::writer::synthetic_text_pdf;
 
 struct FailingOcr;
+
+/// Revisión de Codex: el OCR responde bien pero sin ninguna palabra.
+struct EmptyOcr;
+
+impl OcrWords for EmptyOcr {
+    fn dpi(&self) -> f64 {
+        72.0
+    }
+    fn recognize_words(&self, _: Rgb) -> Result<Vec<Vec<OcrWord>>, String> {
+        Ok(vec![])
+    }
+}
 
 impl OcrWords for FailingOcr {
     fn dpi(&self) -> f64 {
@@ -65,7 +77,7 @@ fn a_page_whose_ocr_fails_is_hidden_entirely() {
     assert!(light_fraction(&ok_pdf)[0] > 0.5, "la página normal debe verse");
     // El OCR falla (y también si no hay motor): la página sale negra entera.
     let ocr_doc = as_ocr(doc);
-    for ocr in [Some(&FailingOcr as &dyn OcrWords), None] {
+    for ocr in [Some(&FailingOcr as &dyn OcrWords), Some(&EmptyOcr), None] {
         let settings = Settings { ocr, ..Settings::default() };
         let (pdf, report, _) = redact_pdf(&data, &ocr_doc, &opts, &settings, None).unwrap();
         assert!(light_fraction(&pdf)[0] < 0.001, "la página con OCR fallido no debe mostrar su contenido");
@@ -84,10 +96,12 @@ fn combined_export_hides_only_the_failing_page() {
     let doc1 = load_bytes("uno.pdf", &d1, OcrMode::Off, None, None).unwrap();
     let doc2 = as_ocr(load_bytes("dos.pdf", &d2, OcrMode::Off, None, None).unwrap());
     let sources = [Source { data: &d1, doc: &doc1 }, Source { data: &d2, doc: &doc2 }];
-    let settings = Settings { ocr: Some(&FailingOcr), ..Settings::default() };
-    let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc2], &Options::default(), &settings, None).unwrap();
-    let light = light_fraction(&pdf);
-    assert!(light[0] > 0.5 && light[1] < 0.001, "{light:?}");
-    assert_eq!(report["page_errors"], serde_json::json!([2]));
-    assert_eq!(report["pages_hidden"], 1);
+    for ocr in [&FailingOcr as &dyn OcrWords, &EmptyOcr] {
+        let settings = Settings { ocr: Some(ocr), ..Settings::default() };
+        let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc2], &Options::default(), &settings, None).unwrap();
+        let light = light_fraction(&pdf);
+        assert!(light[0] > 0.5 && light[1] < 0.001, "{light:?}");
+        assert_eq!(report["page_errors"], serde_json::json!([2]));
+        assert_eq!(report["pages_hidden"], 1);
+    }
 }

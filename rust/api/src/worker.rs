@@ -69,11 +69,18 @@ impl WorkerCommand {
         WorkerCommand { program: program.into(), args: vec![], envs: vec![], stall: DEFAULT_STALL }
     }
 
-    /// El propio ejecutable con `--extract-worker` (la app de escritorio).
-    pub fn current_exe() -> Option<Self> {
-        let mut cmd = Self::new(std::env::current_exe().ok()?);
+    /// El propio ejecutable con `--extract-worker` (la app de escritorio). Siempre hay comando:
+    /// si no se puede saber la ruta del ejecutable, el comando queda vacío y cada archivo falla
+    /// con `worker_unavailable` (nunca se lee dentro de la app).
+    pub fn current_exe() -> Self {
+        Self::from_exe(std::env::current_exe())
+    }
+
+    /// Como `current_exe`, con la ruta ya resuelta (o su error).
+    pub fn from_exe(exe: io::Result<PathBuf>) -> Self {
+        let mut cmd = Self::new(exe.unwrap_or_default());
         cmd.args.push(WORKER_ARG.into());
-        Some(cmd)
+        cmd
     }
 }
 
@@ -396,6 +403,16 @@ impl Watch {
     }
 }
 
+/// Marca el pedido como terminado al salir del alcance, también si hubo pánico.
+struct Finished<'a>(&'a Watch);
+
+impl Drop for Finished<'_> {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Relaxed);
+        self.0.finish();
+    }
+}
+
 /// OCR de la app que puede pedir el hijo.
 #[derive(Clone, Copy, Default)]
 struct Helpers<'a> {
@@ -419,6 +436,9 @@ pub struct Worker {
 
 impl Worker {
     pub fn spawn(cmd: &WorkerCommand) -> io::Result<Worker> {
+        if cmd.program.as_os_str().is_empty() {
+            return Err(bad("sin ejecutable"));
+        }
         let mut c = Command::new(&cmd.program);
         c.args(&cmd.args).envs(cmd.envs.iter().map(|(k, v)| (k, v)));
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -501,12 +521,16 @@ impl Worker {
         let (child, stall) = (self.child.clone(), self.stall);
         let (exchanged, verdict) = std::thread::scope(|s| {
             s.spawn(|| watch.guard(&child, cancel, stall));
-            let r = self.exchange(request, data, helpers, &watch, progress);
+            // Aunque el OCR entre en pánico, el vigilante debe enterarse de que el pedido
+            // terminó: si no, `scope` esperaría para siempre a su hilo.
+            let _done = Finished(&watch);
+            let r = self.exchange(request, data, helpers, &watch, cancel, progress);
             (r, watch.finish())
         });
         match verdict {
             WATCH_CANCELLED => return (Outcome::Cancelled, None),
             WATCH_STALLED => return (Outcome::Hung, None),
+            _ if cancel.load(Ordering::Relaxed) => return (Outcome::Cancelled, None), // el OCR se detuvo antes que el vigilante
             _ => {}
         }
         match exchanged {
@@ -535,6 +559,7 @@ impl Worker {
         data: &[&[u8]],
         helpers: Helpers,
         watch: &Watch,
+        cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize, &str) -> bool,
     ) -> io::Result<Option<Reply>> {
         let head = serde_json::to_vec(request).map_err(|_| bad("pedido"))?;
@@ -557,7 +582,7 @@ impl Worker {
                 b'I' | b'W' => {
                     let image = parse_image(&body)?;
                     let answer = watch.app_work(|| match (kind, helpers.lines, helpers.words) {
-                        (b'I', Some(e), _) => Some(serde_json::to_vec(&e.recognize_lines(image))),
+                        (b'I', Some(e), _) => Some(serde_json::to_vec(&e.recognize_lines_until(image, cancel))),
                         (b'W', _, Some(e)) => Some(serde_json::to_vec(&e.recognize_words(image))),
                         _ => None,
                     })

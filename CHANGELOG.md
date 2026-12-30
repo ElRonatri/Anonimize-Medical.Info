@@ -34,6 +34,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   no se lee dentro de la app (no se pierde el aislamiento). Un vigilante cierra el proceso si se
   cancela o si deja de responder (`process_timeout`); el lote sigue con los demás archivos.
   Hallazgo de la revisión de Codex (a3a0c79).
+- PDF censurado (Python y Rust): si una página tenía texto pero el OCR vuelve sin ninguna
+  palabra, la página también sale tapada entera (antes salía sin censurar). Revisión de Codex.
+- Versión Rust: cancelar un lote ahora corta también el OCR de Tesseract en curso (antes podía
+  esperar hasta 180 s). Si el OCR entra en pánico, el pedido ya no queda bloqueado. Si la app no
+  puede saber la ruta de su ejecutable, los archivos fallan con `worker_unavailable` en vez de
+  leerse sin aislamiento. Revisión de Codex.
 
 ## [1.5.0] - 2026-12-22
 

@@ -1,21 +1,56 @@
-"""Control independiente con el PDF sintético de la suite."""
+"""Control independiente con el PDF sintético de la suite.
+
+Si el OCR falla o vuelve vacío en una página escaneada, la exportación es segura si se bloquea
+(excepción) o si la página sale tapada entera (píxeles oscuros e informe que lo dice). Nunca
+puede salir la página con sus datos visibles.
+"""
 import pytest
-from test_redact_pdf import make_pdf
 
 from anonymizer import load_bytes, ocr
-from anonymizer.redact_pdf import redact_pdf
+from anonymizer.redact_pdf import redact_pdf, redact_pdfs_combined
+from test_redact_pdf import _light_fraction, make_pdf
 
 
-def test_ocr_failure_blocks_export(monkeypatch):
-    data = make_pdf()
-    doc = load_bytes("scan.pdf", data, ocr_mode="force", ocr_engine="tesseract")
+def _unavailable(*args, **kwargs):
+    raise RuntimeError("synthetic OCR failure")
+
+
+def _empty(*args, **kwargs):
+    return []
+
+
+def _scanned(filename="scan.pdf", **kwargs):
+    data = make_pdf(**kwargs)
+    doc = load_bytes(filename, data, ocr_mode="force", ocr_engine="tesseract")
     assert doc.pages[0].ocr
+    return data, doc
+
+
+def _blocked_or_hidden(export, page_index, page_number):
+    try:
+        out, report = export()
+    except (RuntimeError, ValueError) as exc:
+        assert any(w in str(exc).lower() for w in ("ocr", "redact", "censur", "page", "página"))
+        return
+    assert _light_fraction(out, page_index) < 0.001, "la página con OCR roto muestra su contenido"
+    assert page_number in report["page_errors"] and report["pages_hidden"] >= 1
+
+
+@pytest.mark.parametrize("broken", [_unavailable, _empty])
+def test_ocr_failure_blocks_export(monkeypatch, broken):
+    data, doc = _scanned()
     _, control = redact_pdf(data, doc, {}, labels=False)
     assert control["redactions"] > 0 and not control["page_errors"]
 
-    def unavailable(*args, **kwargs):
-        raise RuntimeError("synthetic OCR failure")
+    monkeypatch.setattr(ocr, "ocr_word_lines", broken)
+    _blocked_or_hidden(lambda: redact_pdf(data, doc, {}, labels=False), 0, 1)
 
-    monkeypatch.setattr(ocr, "ocr_word_lines", unavailable)
-    with pytest.raises((RuntimeError, ValueError), match="(?i)(ocr|redact|censur|page|página)"):
-        redact_pdf(data, doc, {}, labels=False)
+
+@pytest.mark.parametrize("broken", [_unavailable, _empty])
+def test_ocr_failure_blocks_combined_export(monkeypatch, broken):
+    d1, d2 = make_pdf(), make_pdf(name="Qwmzk Ylbertso Prueba")
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    _, doc2 = _scanned("dos.pdf", name="Qwmzk Ylbertso Prueba")
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", broken)
+    _blocked_or_hidden(lambda: redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {}, labels=False), 1, 2)

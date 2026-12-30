@@ -136,7 +136,7 @@ fn main() {
     let context = tauri::generate_context!();
     if args.self_test {
         let bundled = context.assets().get(&"index.html".into()).is_some();
-        let api = Api::new(PrefStore::new(None), args.low_resources, None).with_worker(WorkerCommand::current_exe());
+        let api = Api::new(PrefStore::new(None), args.low_resources, None).with_worker(Some(WorkerCommand::current_exe()));
         let report = selftest::self_test(&api, args.expect_ocr.as_deref(), bundled);
         api.shutdown();
         let text = serde_json::to_string_pretty(&report).unwrap_or_default();
@@ -184,7 +184,7 @@ fn main() {
             cleanup_profile(&webview_profile_dir());
             let handle = app.handle().clone();
             let api = Api::new(PrefStore::new(None), low, Some(Box::new(TauriWindow(handle.clone()))))
-                .with_worker(WorkerCommand::current_exe());
+                .with_worker(Some(WorkerCommand::current_exe()));
             app.manage(api.clone());
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Anonimize Medical")

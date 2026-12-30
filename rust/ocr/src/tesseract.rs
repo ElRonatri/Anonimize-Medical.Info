@@ -8,6 +8,7 @@ use crate::{py_rstrip, py_splitlines, OcrWord};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub const TEXT_DPI: f64 = 300.0;
@@ -50,7 +51,7 @@ pub fn find(app_dirs: &[PathBuf]) -> Option<PathBuf> {
 impl Tesseract {
     pub fn new(cmd: PathBuf, threads: Option<usize>) -> Self {
         let mut engine = Tesseract { cmd, languages: "eng".into(), threads };
-        if let Ok(out) = engine.run(&["--list-langs"], None, Duration::from_secs(30)) {
+        if let Ok(out) = engine.run(&["--list-langs"], None, Duration::from_secs(30), None) {
             let text = String::from_utf8_lossy(&out.1);
             let installed: Vec<&str> = py_splitlines(&text).into_iter().skip(1).map(str::trim).collect();
             let chosen: Vec<&str> = ["spa", "eng"].into_iter().filter(|c| installed.contains(c)).collect();
@@ -61,8 +62,8 @@ impl Tesseract {
         engine
     }
 
-    /// (código de salida, stdout).
-    fn run(&self, args: &[&str], input: Option<Vec<u8>>, timeout: Duration) -> Result<(i32, Vec<u8>), String> {
+    /// (código de salida, stdout). Si `cancel` pasa a true, el proceso se cierra (`cancelled`).
+    fn run(&self, args: &[&str], input: Option<Vec<u8>>, timeout: Duration, cancel: Option<&AtomicBool>) -> Result<(i32, Vec<u8>), String> {
         let mut cmd = Command::new(&self.cmd);
         cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         if let Some(n) = self.threads {
@@ -95,13 +96,15 @@ impl Tesseract {
         });
         let deadline = Instant::now() + timeout;
         let status = loop {
+            let cancelled = cancel.is_some_and(|c| c.load(Ordering::Relaxed));
             match child.try_wait() {
                 Ok(Some(status)) => break status,
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                Ok(None) if !cancelled && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
                 _ => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("tesseract_timeout".into());
+                    let _ = (writer.join(), reader.join());
+                    return Err(if cancelled { "cancelled" } else { "tesseract_timeout" }.into());
                 }
             }
         };
@@ -110,10 +113,10 @@ impl Tesseract {
         Ok((status.code().unwrap_or(-1), out))
     }
 
-    fn recognize(&self, gray: &Image, extra: &[&str]) -> Result<String, String> {
+    fn recognize(&self, gray: &Image, extra: &[&str], cancel: Option<&AtomicBool>) -> Result<String, String> {
         let mut args = vec!["stdin", "stdout", "-l", &self.languages, "--psm", "3"];
         args.extend_from_slice(extra);
-        let (code, out) = self.run(&args, Some(gray.to_png()), Duration::from_secs(180))?;
+        let (code, out) = self.run(&args, Some(gray.to_png()), Duration::from_secs(180), cancel)?;
         if code != 0 {
             return Err(format!("tesseract_exit_{code}"));
         }
@@ -123,13 +126,18 @@ impl Tesseract {
     /// Líneas de texto de la página (imagen a 300 ppp). `preserve_interword_spaces` conserva los
     /// huecos entre columnas ("Nombre: X     RUT: Y").
     pub fn lines(&self, image: &Image) -> Result<Vec<String>, String> {
-        let text = self.recognize(&image.to_gray(), &["-c", "preserve_interword_spaces=1"])?;
+        self.lines_until(image, None)
+    }
+
+    /// Como `lines`; si `cancel` pasa a true, Tesseract se cierra enseguida (`cancelled`).
+    pub fn lines_until(&self, image: &Image, cancel: Option<&AtomicBool>) -> Result<Vec<String>, String> {
+        let text = self.recognize(&image.to_gray(), &["-c", "preserve_interword_spaces=1"], cancel)?;
         Ok(py_splitlines(&text).into_iter().map(|l| py_rstrip(l).to_string()).collect())
     }
 
     /// Palabras con su caja en puntos (escala `72 / dpi`), agrupadas por línea de Tesseract.
     pub fn word_lines(&self, image: &Image, dpi: f64) -> Result<Vec<Vec<OcrWord>>, String> {
-        let text = self.recognize(&image.to_gray(), &["tsv"])?;
+        let text = self.recognize(&image.to_gray(), &["tsv"], None)?;
         let scale = 72.0 / dpi;
         let mut lines: std::collections::BTreeMap<(i64, i64, i64), Vec<OcrWord>> = Default::default();
         for row in py_splitlines(&text).into_iter().skip(1) {
@@ -154,5 +162,35 @@ impl Tesseract {
                 words
             })
             .collect())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// Un «Tesseract» que nunca termina: la cancelación debe cerrarlo enseguida.
+    #[test]
+    fn cancel_stops_a_tesseract_that_does_not_finish() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("anonimize-tess-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cmd = dir.join("tesseract");
+        std::fs::write(&cmd, "#!/bin/sh\ncat > /dev/null\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&cmd, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let engine = Tesseract { cmd: cmd.clone(), languages: "eng".into(), threads: None };
+        let image = Image { width: 8, height: 8, channels: 3, data: vec![255; 8 * 8 * 3] };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let start = Instant::now();
+        assert_eq!(engine.lines_until(&image, Some(&cancel)), Err("cancelled".to_string()));
+        assert!(start.elapsed() < Duration::from_secs(5), "tardó {:?}", start.elapsed());
+        let _ = std::fs::remove_file(&cmd);
+        let _ = std::fs::remove_dir(&dir);
     }
 }

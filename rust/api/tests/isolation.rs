@@ -2,12 +2,13 @@
 //! cierra la app ni afecta a los demás archivos.
 
 use anonimizer_api::api::b64encode as b64;
-use anonimizer_api::worker::{WorkerCommand, ABORT_MARKER_ENV, CRASHED, HANG_MARKER_ENV, HUNG, WORKER_UNAVAILABLE};
+use anonimizer_api::worker::{Outcome, Worker, WorkerCommand, ABORT_MARKER_ENV, CRASHED, HANG_MARKER_ENV, HUNG, WORKER_UNAVAILABLE};
 use anonimizer_api::{Api, PrefStore};
 use anonimizer_pdf::writer::synthetic_text_pdf;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const WORKER: &str = env!("CARGO_BIN_EXE_anonimizer-extract-worker");
@@ -125,6 +126,17 @@ fn without_a_usable_worker_files_fail_instead_of_losing_isolation() {
     let api = api("no-worker", Some(WorkerCommand::new("/no/existe/anonimizer-worker")));
     let state = run(&api, files(), json!({"ocr_mode": "off"}));
     assert!(field(&state, "status").iter().all(|s| s == "error"), "{state}");
+    assert!(field(&state, "error").iter().all(|e| e == &json!(WORKER_UNAVAILABLE)), "{state}");
+    assert!(field(&state, "isolated").iter().all(|v| v == &json!(true)));
+    api.shutdown();
+}
+
+#[test]
+fn if_the_app_cannot_find_its_own_exe_files_fail_isolated() {
+    // Revisión de Codex: si `current_exe` falla, la app no debe pasar a leer sin aislamiento.
+    let cmd = WorkerCommand::from_exe(Err(std::io::Error::other("sin ruta")));
+    let api = api("no-exe", Some(cmd));
+    let state = run(&api, files(), json!({"ocr_mode": "off"}));
     assert!(field(&state, "error").iter().all(|e| e == &json!(WORKER_UNAVAILABLE)), "{state}");
     assert!(field(&state, "isolated").iter().all(|v| v == &json!(true)));
     api.shutdown();
@@ -373,7 +385,8 @@ fn a_worker_that_hangs_while_redacting_only_fails_that_export() {
     }
     let mut cmd = worker_cmd();
     cmd.envs.push((HANG_MARKER_ENV.into(), "redact:COLGADO_AL_CENSURAR".into()));
-    cmd.stall = Duration::from_millis(700);
+    // Margen para la primera página del PDF bueno en compilación debug.
+    cmd.stall = Duration::from_secs(3);
     let api = api("redact-hang", Some(cmd));
     let batch = vec![
         pdf("bueno.pdf", &["Nombre: Juana Prueba Ficticia"]),
@@ -390,4 +403,83 @@ fn a_worker_that_hangs_while_redacting_only_fails_that_export() {
     let good = api.export_document(&dir.join("bueno.pdf"), &docs[0], "pdf", &json!({}));
     assert_eq!(good["ok"], json!(true), "{good}");
     api.shutdown();
+}
+
+/// OCR falso de la app: entra en pánico, o se queda esperando hasta que se cancele.
+struct FakeOcr {
+    panic: bool,
+    stopped: std::sync::atomic::AtomicBool,
+}
+
+impl anonimizer_pdf::OcrEngine for FakeOcr {
+    fn name(&self) -> &str {
+        "falso"
+    }
+    fn dpi(&self) -> f64 {
+        72.0
+    }
+    fn recognize_lines(&self, _: anonimizer_pdf::redact::Rgb) -> Result<Vec<String>, String> {
+        panic!("OCR falso");
+    }
+    fn recognize_lines_until(&self, image: anonimizer_pdf::redact::Rgb, cancel: &AtomicBool) -> Result<Vec<String>, String> {
+        if self.panic {
+            return self.recognize_lines(image);
+        }
+        while !cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.stopped.store(true, Ordering::Relaxed);
+        Err("cancelled".into())
+    }
+}
+
+/// Corre una extracción con OCR forzado en otro hilo y espera su fin, con un límite externo.
+fn extract_with(ocr: FakeOcr, cancel_after: Option<Duration>) -> (std::thread::Result<&'static str>, FakeOcr) {
+    let scan = anonimizer_api::selftest::scanned_pdf(&["Nombre: Juana Prueba"]).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let cancel = AtomicBool::new(false);
+        let result = std::thread::scope(|s| {
+            if let Some(after) = cancel_after {
+                let cancel = &cancel;
+                s.spawn(move || {
+                    std::thread::sleep(after);
+                    cancel.store(true, Ordering::Relaxed);
+                });
+            }
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let worker = Worker::spawn(&worker_cmd()).unwrap();
+                let (outcome, _) = worker.extract("escaneo.pdf", &scan, "force", Some(&ocr), &cancel, &mut |_, _, _| true);
+                match outcome {
+                    Outcome::Cancelled => "cancelled",
+                    Outcome::Done(_) => "done",
+                    Outcome::Crashed => "crashed",
+                    Outcome::Hung => "hung",
+                }
+            }))
+        });
+        let _ = tx.send((result, ocr));
+    });
+    rx.recv_timeout(Duration::from_secs(30)).expect("la extracción quedó bloqueada")
+}
+
+#[test]
+fn a_panicking_ocr_does_not_block_the_request() {
+    if !pdfium_ok() {
+        return;
+    }
+    let (result, _) = extract_with(FakeOcr { panic: true, stopped: Default::default() }, None);
+    assert!(result.is_err(), "el pánico del OCR debe llegar a quien llamó");
+}
+
+#[test]
+fn cancel_reaches_an_ocr_that_is_running() {
+    if !pdfium_ok() {
+        return;
+    }
+    let start = Instant::now();
+    let (result, ocr) = extract_with(FakeOcr { panic: false, stopped: Default::default() }, Some(Duration::from_millis(500)));
+    assert_eq!(result.unwrap(), "cancelled");
+    assert!(ocr.stopped.load(Ordering::Relaxed), "el OCR debía enterarse de la cancelación");
+    assert!(start.elapsed() < Duration::from_secs(10), "tardó {:?}", start.elapsed());
 }

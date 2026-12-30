@@ -338,6 +338,10 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                         report["ocr_pages"] += 1
                     else:
                         page_map = map_text_page(plumber_flat.pages[index])
+                    if extracted is not None and not extracted.empty and not page_map.text.strip():
+                        # Se leyó texto en la página pero ahora no se ubica nada (p. ej. el OCR
+                        # volvió vacío): no se puede saber dónde están los datos.
+                        raise ValueError("página sin texto ubicable")
                     redactions, found = find_redactions(page_map, redactor, originals)
                     located |= found
                 except Exception as exc:

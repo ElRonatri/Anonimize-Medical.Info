@@ -21,6 +21,7 @@ use anonimizer_pdf::OcrEngine;
 use image::Image;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::OnceLock;
 
 pub use anonimizer_pdf::redact::OcrWord;
@@ -302,8 +303,14 @@ impl Engine<'_> {
 
     /// Líneas de una página ya renderizada a `dpi()` (no usa pdfium).
     pub fn recognize(&self, image: &Image) -> Result<Vec<String>, String> {
+        self.recognize_until(image, None)
+    }
+
+    /// Como `recognize`; con Tesseract, si `cancel` pasa a true se cierra su proceso enseguida
+    /// (`cancelled`). RapidOCR corre en este proceso y termina la página.
+    pub fn recognize_until(&self, image: &Image, cancel: Option<&AtomicBool>) -> Result<Vec<String>, String> {
         if self.name == TESSERACT {
-            self.tesseract()?.lines(image)
+            self.tesseract()?.lines_until(image, cancel)
         } else {
             Ok(rapid_lines(&self.ocr.rapid_boxes(image)?))
         }
@@ -338,6 +345,10 @@ impl OcrEngine for Engine<'_> {
 
     fn recognize_lines(&self, image: Rgb) -> Result<Vec<String>, String> {
         self.recognize(&Image { width: image.width, height: image.height, channels: 3, data: image.data })
+    }
+
+    fn recognize_lines_until(&self, image: Rgb, cancel: &AtomicBool) -> Result<Vec<String>, String> {
+        self.recognize_until(&Image { width: image.width, height: image.height, channels: 3, data: image.data }, Some(cancel))
     }
 }
 

@@ -456,6 +456,12 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
             } else {
                 Ok(map_text_page(&read_page(&page)))
             };
+            // Se leyó texto en la página pero ahora no se ubica nada (p. ej. el OCR volvió vacío):
+            // tampoco se sabe dónde están los datos.
+            let map = map.and_then(|m| match extracted {
+                Some(p) if !p.empty() && m.text.trim().is_empty() => Err("page_text_lost".to_string()),
+                _ => Ok(m),
+            });
             // Si no se puede ubicar el texto de la página (falla el OCR o la capa de texto), no hay
             // forma de saber qué censurar: la página sale tapada entera (nunca con sus datos).
             let hidden = match map {
