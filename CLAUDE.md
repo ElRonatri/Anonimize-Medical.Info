@@ -1,0 +1,5 @@
+- Al iniciar una tarea, lee `.ai/REVIEW.md` y resuelve solo los ítems `[ ]`. Al terminar cada uno, márcalo `[x]`.
+- 1 tarea = 1 rama corta (o bloques pequeños con commit y push frecuente).
+- Nunca regeneres `rust/golden` completo; edita solo el campo puntual en `ocr.jsonl` o `pdf.jsonl`.
+- Si falla un test, corre primero ese test aislado (`cargo test <nombre>` o `pytest <archivo>`) antes de correr la suite completa.
+- Cuando termines un bloque lógico, haz `git commit` y `git push` para disparar el CI y que Codex pueda revisar.
