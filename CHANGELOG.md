@@ -82,8 +82,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   (b46f8cc).
 - PDF censurado (Python y Rust): dentro de las imágenes de una página con OCR, la tinta que no cae
   bajo ninguna línea leída (celdas de 6 pt con algún canal bajo 224, más una celda alrededor) se
-  tapa en negro; el blanco puro y las líneas leídas no se tocan. Una línea leída ya no basta para
-  mostrar el resto del escaneo sin leer. Revisión de Codex (14007f4).
+  tapa en negro, celda entera con su fondo (una superficie uniforme que no conserva la forma de
+  los trazos); sólo las líneas leídas quedan visibles. Una línea leída ya no basta para mostrar el
+  resto del escaneo sin leer. Revisión de Codex (14007f4 y be0ea9b).
 
 ## [1.5.0] - 2026-12-22
 

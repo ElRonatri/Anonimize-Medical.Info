@@ -264,8 +264,9 @@ def _unread_ink(image: Any, scale: float, offset: tuple[float, float], pdf_page:
                 lines: list[list[ocr.OcrWord]]) -> tuple[Any, int] | None:
     """Máscara (blanco = tapar) de lo que tiene tinta dentro de las imágenes de la página y no cae
     bajo ninguna línea leída por el OCR: lo que muestra no se verificó. Se marca por celdas de
-    CELL_PT, más una celda alrededor (bordes suaves de las letras); en esas celdas se tapa todo píxel
-    que no sea blanco puro, sin tocar las líneas leídas. Devuelve la máscara y cuántas celdas marca,
+    CELL_PT, más una celda alrededor (bordes suaves de las letras); cada celda se tapa entera, fondo
+    incluido (una superficie uniforme que no conserva la forma de los trazos), salvo las líneas
+    leídas. Devuelve la máscara y cuántas celdas marca,
     o None si no hay nada que tapar. Marco del OCR."""
     from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
@@ -310,8 +311,7 @@ def _unread_ink(image: Any, scale: float, offset: tuple[float, float], pdf_page:
             if data[i, j]:
                 count += 1
                 draw_mask.rectangle((i * n, j * n, (i + 1) * n - 1, (j + 1) * n - 1), fill=255)
-    visible = darkest.point(lambda v: 255 if v < INK_LEVEL else 0)
-    return ImageChops.subtract(ImageChops.multiply(mask, visible), read), count
+    return ImageChops.subtract(mask, read), count
 
 
 def _has_ink(image: Any) -> bool:

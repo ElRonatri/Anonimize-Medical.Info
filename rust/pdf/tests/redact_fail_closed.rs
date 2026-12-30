@@ -667,8 +667,9 @@ fn a_misread_footer_is_not_evidence_that_the_scan_was_read() {
     assert_eq!(report["page_errors"], serde_json::json!([]));
 }
 
-/// Píxeles con tinta en las filas `rows` (puntos) del original que siguen claros en la salida.
-fn ink_left(original: &[u8], out: &[u8], index_out: usize, rows: std::ops::Range<usize>) -> usize {
+/// Píxeles claros de la salida dentro del rectángulo que ocupa la tinta del original en las filas
+/// `rows` (puntos). 0 = el rectángulo quedó tapado entero, fondo incluido.
+fn light_in_ink_box(original: &[u8], out: &[u8], index_out: usize, rows: std::ops::Range<usize>) -> usize {
     let lib = pdfium::lock().unwrap();
     let src = Doc::open(lib.bindings(), original).unwrap();
     let src = render_rgb(&src.page(0).unwrap(), 1.0).unwrap();
@@ -678,15 +679,19 @@ fn ink_left(original: &[u8], out: &[u8], index_out: usize, rows: std::ops::Range
         let i = (y * img.width + x) * 3;
         img.data[i..i + 3].iter().map(|&c| c as u32).sum::<u32>() / 3
     };
-    rows.flat_map(|y| (0..src.width).map(move |x| (x, y)))
-        .filter(|&(x, y)| gray(&src, x, y) < 128 && gray(&dst, x, y) > 128)
-        .count()
+    let ink: Vec<(usize, usize)> =
+        rows.flat_map(|y| (0..src.width).map(move |x| (x, y))).filter(|&(x, y)| gray(&src, x, y) < 128).collect();
+    assert!(!ink.is_empty(), "las filas del original deben tener tinta");
+    let (x0, x1) = (ink.iter().map(|p| p.0).min().unwrap(), ink.iter().map(|p| p.0).max().unwrap());
+    let (y0, y1) = (ink.iter().map(|p| p.1).min().unwrap(), ink.iter().map(|p| p.1).max().unwrap());
+    (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y))).filter(|&(x, y)| gray(&dst, x, y) > 128).count()
 }
 
 #[test]
 fn lines_the_ocr_did_not_read_inside_a_scan_are_covered() {
     // Revisión de Codex: el OCR sólo lee la línea clínica y el pie; la línea del paciente, dentro
-    // de la imagen, quedó sin leer y no debe verse (individual y agrupada).
+    // de la imagen, quedó sin leer y se tapa con una superficie uniforme (fondo incluido),
+    // individual y agrupada. El original sin tocar no pasa la misma comprobación.
     if !pdfium_ok() {
         return eprintln!("pdfium no disponible: prueba omitida");
     }
@@ -707,10 +712,11 @@ fn lines_the_ocr_did_not_read_inside_a_scan_are_covered() {
         let doc = load_bytes("hibrido.pdf", &data, OcrMode::Force, Some(&first), None).unwrap();
         assert!(doc.pages[0].ocr);
         let (pdf, _, _) = redact_pdf(&data, &doc, &Options::default(), &settings, None).unwrap();
-        assert_eq!(ink_left(&data, &pdf, 0, 125..149), 0, "la línea sin leer no debe verse (franja: {strip})");
-        assert!(ink_left(&data, &pdf, 0, 150..168) > 0, "la línea leída sigue visible");
+        assert!(light_in_ink_box(&data, &data, 0, 125..149) > 0, "control: el original se lee");
+        assert_eq!(light_in_ink_box(&data, &pdf, 0, 125..149), 0, "la línea sin leer debe quedar tapada (franja: {strip})");
+        assert!(light_in_ink_box(&data, &pdf, 0, 150..170) > 0, "la línea leída sigue visible");
         let sources = [Source { data: &other, doc: &doc1 }, Source { data: &data, doc: &doc }];
         let (pdf, _, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &settings, None).unwrap();
-        assert_eq!(ink_left(&data, &pdf, 1, 125..149), 0);
+        assert_eq!(light_in_ink_box(&data, &pdf, 1, 125..149), 0);
     }
 }

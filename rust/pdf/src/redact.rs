@@ -415,8 +415,8 @@ fn image_covers(layout: &Layout) -> Vec<Redaction> {
 
 /// Tapa (en negro) lo que tiene tinta dentro de las imágenes de la página y no cae bajo ninguna
 /// línea leída por el OCR: lo que muestra no se verificó. Se marca por celdas de `CELL_PT`, más
-/// una celda alrededor (bordes suaves de las letras); en esas celdas se tapa todo píxel que no sea
-/// blanco puro, sin tocar las líneas leídas. Igual que `_unread_ink` en Python.
+/// una celda alrededor (bordes suaves de las letras); cada celda se tapa entera, fondo incluido
+/// (una superficie uniforme que no conserva la forma de los trazos), salvo las líneas leídas. Igual que `_unread_ink` en Python.
 fn cover_unread_ink(image: &mut Rgb, scale: f64, layout: &Layout, frame: Frame, lines: &[Vec<OcrWord>]) {
     let images: Vec<BoxF> = image_covers(layout).iter().map(|c| frame.to_display(&c.rects[0])).collect();
     let (w, h) = (image.width, image.height);
@@ -471,9 +471,8 @@ fn cover_unread_ink(image: &mut Rgb, scale: f64, layout: &Layout, frame: Frame, 
             }
             for y in j * n..((j + 1) * n).min(h) {
                 for x in i * n..((i + 1) * n).min(w) {
-                    let px = &mut image.data[(y * w + x) * 3..(y * w + x) * 3 + 3];
-                    if !read[y * w + x] && px.iter().any(|&c| c < INK_LEVEL) {
-                        px.fill(0);
+                    if !read[y * w + x] {
+                        image.data[(y * w + x) * 3..(y * w + x) * 3 + 3].fill(0);
                     }
                 }
             }

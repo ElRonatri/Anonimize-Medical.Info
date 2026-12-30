@@ -718,23 +718,37 @@ def test_an_ocr_word_inside_the_scan_keeps_it_visible(monkeypatch):
     assert "images_covered" not in report and 2 not in report["page_errors"]
 
 
-def _ink_left(original: bytes, index_in: int, out: bytes, index_out: int, band: tuple[int, int]) -> int:
-    """Píxeles con tinta en la franja `band` (top, bottom en puntos) del original que siguen claros
-    en la salida (es decir, que no quedaron tapados)."""
+def _light_in_ink_box(original: bytes, index_in: int, out: bytes, index_out: int,
+                      band: tuple[int, int]) -> int:
+    """Píxeles claros de la salida dentro del rectángulo que ocupa la tinta del original en la franja
+    `band` (top, bottom en puntos). 0 = el rectángulo quedó tapado entero, fondo incluido."""
     src = pdfium.PdfDocument(original)[index_in].render(scale=1.0).to_pil().convert("L")
     dst = pdfium.PdfDocument(out)[index_out].render(scale=1.0).to_pil().convert("L")
-    left = 0
-    for y in range(*band):
-        for x in range(src.width):
-            if src.getpixel((x, y)) < 128 and dst.getpixel((x, y)) > 128:
-                left += 1
-    return left
+    ink = [(x, y) for y in range(*band) for x in range(src.width) if src.getpixel((x, y)) < 128]
+    assert ink, "la franja del original debe tener tinta"
+    x0, x1 = min(x for x, _ in ink), max(x for x, _ in ink)
+    y0, y1 = min(y for _, y in ink), max(y for _, y in ink)
+    return sum(dst.getpixel((x, y)) > 128 for y in range(y0, y1 + 1) for x in range(x0, x1 + 1))
+
+
+def _tesseract_text(data: bytes, index: int) -> str | None:
+    """Relee una página con Tesseract real (None si no está instalado)."""
+    import pdfplumber
+
+    if "tesseract" not in _REAL_OCR["available_engines"]():
+        return None
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        return "\n".join(_REAL_OCR["ocr_page"](pdf.pages[index], "tesseract"))
+
+
+_REAL_OCR = {"available_engines": ocr.available_engines, "ocr_page": ocr.ocr_page}
 
 
 @pytest.mark.parametrize("strip", [False, True])
 def test_lines_the_ocr_did_not_read_inside_a_scan_are_covered(monkeypatch, strip):
     """Revisión de Codex: el OCR sólo lee el diagnóstico y el pie; las líneas del paciente y del
-    RUT, dentro de la imagen, quedaron sin leer y no deben verse (individual y agrupada)."""
+    RUT, dentro de la imagen, quedaron sin leer y se tapan con una superficie uniforme (fondo
+    incluido), individual y agrupada. El original sin tocar no pasa la misma comprobación."""
     from anonymizer.redact_pdf import redact_pdfs_combined
 
     data = _hybrid_pdf(LONG_FOOTER, strip=strip)
@@ -752,10 +766,16 @@ def test_lines_the_ocr_did_not_read_inside_a_scan_are_covered(monkeypatch, strip
     doc = load_bytes("hibrido.pdf", data, ocr_mode="force")
     assert doc.pages[1].ocr
     out, report = redact_pdf(data, doc, {"region": "CL"})
-    patient = (125, 166)  # líneas «Paciente:» y «RUT:» del escaneo
-    assert _ink_left(data, 1, out, 1, patient) == 0, "las líneas sin leer no deben verse"
-    assert _ink_left(data, 1, out, 1, (168, 186)) > 0, "la línea leída sigue visible"
+    unread, diagnosis = [(128, 148), (150, 166)], (168, 186)  # «Paciente:», «RUT:» y diagnóstico
+    for band in unread:
+        assert _light_in_ink_box(data, 1, data, 1, band) > 0, "control: el original se lee"
+        assert _light_in_ink_box(data, 1, out, 1, band) == 0, "las líneas sin leer deben quedar tapadas"
+    assert _light_in_ink_box(data, 1, out, 1, diagnosis) > 0, "la línea leída sigue visible"
     d1 = make_pdf()
     doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
-    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
-    assert _ink_left(data, 1, out, 2, patient) == 0
+    combined, _ = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert all(_light_in_ink_box(data, 1, combined, 2, band) == 0 for band in unread)
+    for pdf, index in ((out, 1), (combined, 2)):
+        text = _tesseract_text(pdf, index)
+        if text is not None:
+            assert "Vadremkuz" not in text and "15.234" not in text, text

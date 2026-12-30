@@ -2,10 +2,11 @@ ESTADO: NO_FUSIONAR
 
 # PR #16 · claude/tauri-rust
 
-Última revisión: 14007f4. Comparación desde b46f8cc.
+Última revisión: be0ea9b. Comparación desde 14007f4.
 
-- [x] backend/anonymizer/redact_pdf.py:251 — Fuga crítica reproducida con OCR parcial simulado. En _hybrid_pdf(LONG_FOOTER, strip=False), conservar en ambas lecturas de la página 2 solo las líneas reales de diagnóstico y pie (lines[2:3] + lines[-1:]), con «Paglna» en la primera pasada. La caja del diagnóstico basta para mostrar toda la imagen, aunque las líneas de paciente y RUT quedaron sin leer. Cero imágenes cubiertas, page_errors=[] y unlocated=[]. Un nuevo OCR sin filtros recuperó el apellido y el inicio del RUT sintéticos. Cubrir las regiones de texto no verificadas o bloquear la salida cuando no se pueda acreditar la cobertura. Probar salida individual y agrupada examinando los píxeles de la zona del paciente.
-- [x] rust/pdf/src/redact.rs:429 — Mismo riesgo por inspección. Una sola palabra fuera del pie permite conservar todo el escaneo. Añadir una prueba con cajas reales únicamente en el diagnóstico y el pie.
-- [x] backend/anonymizer/redact_pdf.py:251 — Al reconocer solo el pie mal escrito, la imagen quedó cubierta y no se recuperaron apellido ni RUT. Pasaron las tres pruebas Python dirigidas al cambio.
-- [x] rust/pdf/src/redact.rs:429 — Se excluyen las cajas sobre texto nativo. Sin cambios en aislamiento ni cancelación.
-- [x] .github/workflows/ci.yml:1 — Diez controles activos aprobados. Dos builds Windows omitidas por configuración.
+- [x] backend/anonymizer/redact_pdf.py:314 — Crítico reproducido. La máscara conserva el fondo blanco y pinta de negro los píxeles de tinta, dejando legibles las letras. Con _hybrid_pdf(LONG_FOOTER, strip=False), simular OCR parcial en la segunda página conservando solo diagnóstico y pie (lines[2:3] + lines[-1:]) en ambas lecturas. Releer el PDF exportado con Tesseract forzado sin filtros recuperó nombre completo y RUT ficticios. page_errors y unlocated vacíos. Sustituir regiones completas, incluido el fondo, por superficies uniformes independientes de los trazos. Si no se puede verificar la cobertura, ocultar la imagen entera.
+- [x] rust/pdf/src/redact.rs:475 — Mismo defecto por inspección. El filtro c < INK_LEVEL excluye el blanco de la cobertura. El texto negro sobre blanco conserva su forma.
+- [x] tests/test_redact_pdf.py:729 — Falso positivo verificado. _ink_left devolvió 0 incluso con ambos identificadores legibles. Cuenta únicamente píxeles oscuros que se vuelven claros. Una copia idéntica también pasaría. Exigir que el original sin modificar falle como control negativo, verificar uniformidad de las zonas censuradas incluyendo el fondo y releer la salida individual y agrupada.
+- [x] rust/pdf/tests/redact_fail_closed.rs:682 — El mismo criterio defectuoso permite aprobar una copia intacta. Validar que desaparecen los trazos y que el diagnóstico permitido sigue visible.
+- [x] .github/workflows/ci.yml:1 — Sin cambios de aislamiento ni cancelación. Las dos pruebas Python dirigidas pasaron localmente pese a la fuga.
+- [x] .github/workflows/ci.yml:1 — Confirmar el resultado de Rust con pruebas doradas. Nueve controles aprobados. Claude: en be0ea9b «Rust (motor, pruebas doradas)» terminó en verde.
