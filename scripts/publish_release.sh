@@ -13,6 +13,8 @@
 #     en la web)                              -> sube los archivos y lo publica.
 #   * El tag existe                           -> debe apuntar a GITHUB_SHA; crea el release.
 #   * El tag no existe (ejecución manual)     -> sólo desde main: GitHub crea el tag en GITHUB_SHA.
+#   * Un error al consultar el tag o el release (red, 5xx) -> error: nada se crea ni se modifica.
+#   * El borrador tiene adjuntos que no son de este build -> error.
 set -euo pipefail
 
 DIR="${1:?carpeta con los ZIP y SHA256SUMS.txt}"
@@ -25,44 +27,75 @@ if [ "${PRERELEASE:-}" = "1" ]; then
   EXTRA=(--prerelease --latest=false)
 fi
 
-tag_commit() {  # commit al que apunta el tag, o vacío si no existe
-  # Si el tag no existe, gh imprime el JSON del error en stdout y termina con error: sólo se
-  # acepta la salida de una llamada exitosa que sea un SHA completo.
+fail() { echo "$*" >&2; exit 1; }
+
+# Estado del tag, consultado UNA sola vez: TAG_COMMIT = commit al que apunta, o vacío si GitHub
+# confirma que no existe. Cualquier otro error (red, 5xx, permisos) aborta sin publicar nada: un
+# error transitorio no debe tomarse como «no existe».
+resolve_tag() {
   local out
-  if out="$(gh api "repos/${GITHUB_REPOSITORY:?}/commits/${TAG}" --jq .sha 2>/dev/null)" \
-      && [[ "$out" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "$out"
+  if out="$(gh api "repos/${GITHUB_REPOSITORY:?}/commits/${TAG}" --jq .sha 2>&1)"; then
+    [[ "$out" =~ ^[0-9a-f]{40}$ ]] || fail "Respuesta inesperada al consultar el tag ${TAG}; no se publica nada."
+    TAG_COMMIT="$out"
+  elif grep -q "No commit found for SHA" <<<"$out"; then
+    TAG_COMMIT=""
+  else
+    fail "No se pudo consultar el tag ${TAG} (error de la API); no se publica nada."
+  fi
+  if [ -n "$TAG_COMMIT" ] && [ "$TAG_COMMIT" != "${GITHUB_SHA:?}" ]; then
+    fail "El tag ${TAG} apunta a ${TAG_COMMIT}, no al commit compilado ${GITHUB_SHA}."
+  fi
+  if [ -z "$TAG_COMMIT" ] && [ "${GITHUB_REF:?}" != "refs/heads/main" ]; then
+    fail "El tag ${TAG} no existe: sólo se crea al publicar desde main (ref actual: ${GITHUB_REF})."
   fi
 }
 
-check_tag_target() {
-  local commit
-  commit="$(tag_commit)"
-  if [ -n "$commit" ] && [ "$commit" != "${GITHUB_SHA:?}" ]; then
-    echo "El tag ${TAG} apunta a ${commit}, no al commit compilado ${GITHUB_SHA}." >&2
-    exit 1
-  fi
-  if [ -z "$commit" ] && [ "${GITHUB_REF:?}" != "refs/heads/main" ]; then
-    echo "El tag ${TAG} no existe: sólo se crea al publicar desde main (ref actual: ${GITHUB_REF})." >&2
-    exit 1
+# Estado del release: RELEASE = none | draft | published. Igual: sólo «release not found» cuenta
+# como inexistente; otro error aborta.
+resolve_release() {
+  local out
+  if out="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>&1)"; then
+    case "$out" in
+      true) RELEASE=draft ;;
+      false) RELEASE=published ;;
+      *) fail "Respuesta inesperada al consultar el release ${TAG}; no se publica nada." ;;
+    esac
+  elif grep -qi "release not found" <<<"$out"; then
+    RELEASE=none
+  else
+    fail "No se pudo consultar el release ${TAG} (error de la API); no se publica nada."
   fi
 }
 
-if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
-  if [ "$draft" != "true" ]; then
-    echo "El release ${TAG} ya está publicado; no se modifica." >&2
-    exit 1
-  fi
-  check_tag_target
+# Un borrador sólo puede tener (o no tener aún) los archivos de este build: un adjunto sobrante
+# quedaría publicado fuera de SHA256SUMS.txt.
+check_draft_assets() {
+  local assets name expected f ok
+  assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>&1)" \
+    || fail "No se pudo leer los adjuntos del borrador ${TAG}; no se publica nada."
+  while IFS= read -r name; do
+    [ -z "$name" ] && continue
+    ok=""
+    for f in "${FILES[@]}"; do
+      expected="$(basename "$f")"
+      [ "$name" = "$expected" ] && ok=1
+    done
+    [ -n "$ok" ] || fail "El borrador ${TAG} tiene un adjunto que no es de este build (${name}); bórralo antes de publicar."
+  done <<<"$assets"
+}
+
+resolve_release
+if [ "$RELEASE" = published ]; then
+  fail "El release ${TAG} ya está publicado; no se modifica."
+fi
+resolve_tag
+if [ "$RELEASE" = draft ]; then
+  check_draft_assets
   echo "Completando el borrador ${TAG}"
   gh release upload "$TAG" "${FILES[@]}" --clobber
   gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES" --target "$GITHUB_SHA" --draft=false ${EXTRA[@]+"${EXTRA[@]}"}
-  exit 0
-fi
-
-check_tag_target
-if [ -n "$(tag_commit)" ]; then
-  echo "Publicando ${TAG} (tag existente)"
+elif [ -n "$TAG_COMMIT" ]; then
+  echo "Publicando ${TAG} (tag existente en ${TAG_COMMIT})"
   gh release create "$TAG" "${FILES[@]}" --verify-tag --title "$TITLE" --notes-file "$NOTES" ${EXTRA[@]+"${EXTRA[@]}"}
 else
   echo "Publicando ${TAG} (se crea el tag en ${GITHUB_SHA})"

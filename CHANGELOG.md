@@ -12,6 +12,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   prueba las variantes `rust` y `rust-ocr` y las publica como prerelease `rust-vX.Y.Z` con
   `SHA256SUMS.txt`, sin reemplazar al release de Python. Ver `docs/release.md`.
 
+### Seguridad
+- Publicación de releases (`scripts/publish_release.sh`, Python y Rust): un error transitorio al
+  consultar el tag (p. ej. HTTP 503) se tomaba como «el tag no existe» y podía publicar con un tag
+  de otro commit; ahora el tag y el release se consultan una vez, cualquier error aborta sin
+  publicar y el commit del tag se valida. Un borrador con adjuntos que no son de este build ya no
+  se publica (quedarían fuera de `SHA256SUMS.txt`).
+
 ## [1.6.0] - 2026-12-30
 
 ### Agregado

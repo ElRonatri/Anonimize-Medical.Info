@@ -100,16 +100,24 @@ FAKE_GH = r"""#!/usr/bin/env bash
 # gh simulado: el estado viene de variables de entorno y cada llamada queda en $GH_LOG.
 echo "gh $*" >> "$GH_LOG"
 case "$1 $2" in
-  "release view") [ -n "$FAKE_DRAFT" ] && { echo "$FAKE_DRAFT"; exit 0; } || exit 1 ;;
-  # Como el gh real: si el tag no existe, imprime el JSON del error en stdout y falla.
-  "api repos/"*) [ -n "$FAKE_TAG_SHA" ] && { echo "$FAKE_TAG_SHA"; exit 0; } \
-                 || { echo '{"message":"No commit found for SHA: v1.1.0","status":"422"}'; exit 1; } ;;
+  "release view")
+    [ -n "$FAKE_VIEW_ERROR" ] && { echo "HTTP 503: Service Unavailable" >&2; exit 1; }
+    case "$*" in *"--json assets"*) printf '%b' "$FAKE_ASSETS"; exit 0 ;; esac
+    [ -n "$FAKE_DRAFT" ] && { echo "$FAKE_DRAFT"; exit 0; }
+    echo "release not found" >&2; exit 1 ;;
+  "api repos/"*)
+    # Error transitorio: como el gh real, el JSON del error en stdout y falla.
+    [ -n "$FAKE_TAG_ERROR" ] && { echo '{"message":"Service Unavailable","status":"503"}'; exit 1; }
+    # Si el tag no existe, el gh real también imprime el JSON del error y falla.
+    [ -n "$FAKE_TAG_SHA" ] && { echo "$FAKE_TAG_SHA"; exit 0; } \
+      || { echo '{"message":"No commit found for SHA: v1.1.0","status":"422"}'; exit 1; } ;;
 esac
 exit 0
 """
 
 
-def publish(tmp_path, *, draft="", tag_sha="", ref="refs/heads/main", sha="a" * 40, extra_env=None):
+def publish(tmp_path, *, draft="", tag_sha="", ref="refs/heads/main", sha="a" * 40, extra_env=None,
+            tag_error="", view_error="", assets=""):
     import shutil
     import subprocess
 
@@ -127,7 +135,8 @@ def publish(tmp_path, *, draft="", tag_sha="", ref="refs/heads/main", sha="a" * 
     log = tmp_path / "gh.log"
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "GH_LOG": str(log), "FAKE_DRAFT": draft,
            "FAKE_TAG_SHA": tag_sha, "VERSION": "1.1.0", "GITHUB_SHA": sha, "GITHUB_REF": ref,
-           "GITHUB_REPOSITORY": "dueno/repo", **(extra_env or {})}
+           "GITHUB_REPOSITORY": "dueno/repo", "FAKE_TAG_ERROR": tag_error, "FAKE_VIEW_ERROR": view_error,
+           "FAKE_ASSETS": assets, **(extra_env or {})}
     res = subprocess.run(["bash", str(ROOT / "scripts" / "publish_release.sh"), str(rel), str(tmp_path / "notes.md")],
                          env=env, capture_output=True, text=True, timeout=60)
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
@@ -219,3 +228,38 @@ def test_rust_release_workflow_builds_both_variants_and_only_publish_can_write()
     jobs = wf.split("\njobs:\n")[1]
     assert "contents: write" in jobs.split("\n  publish:\n")[1]
     assert "contents: write" not in jobs.split("\n  publish:\n")[0]
+
+
+# --------------------------------------------------------------------------- integridad (Codex 99cde92)
+
+@pytest.mark.parametrize("kwargs", [
+    {"tag_error": "1"},                      # 503 al consultar el tag: no es «no existe»
+    {"tag_error": "1", "draft": "true"},
+    {"view_error": "1"},                     # 503 al consultar el release
+    {"view_error": "1", "tag_sha": "a" * 40},
+])
+def test_api_errors_abort_without_publishing(tmp_path, kwargs):
+    res, calls = publish(tmp_path, **kwargs)
+    assert res.returncode == 1 and "no se publica nada" in res.stderr, res.stderr
+    assert not [c for c in calls if c.startswith(("gh release create", "gh release upload", "gh release edit"))]
+
+
+def test_the_tag_is_resolved_once_and_validated(tmp_path):
+    """Una sola consulta del tag decide; un tag en otro commit nunca se publica con --verify-tag."""
+    res, calls = publish(tmp_path, tag_sha="b" * 40)
+    assert res.returncode == 1 and "no al commit compilado" in res.stderr and calls == []
+    log = (tmp_path / "gh.log").read_text(encoding="utf-8")
+    assert log.count("gh api repos/") == 1
+
+
+def test_a_draft_with_a_leftover_asset_is_not_published(tmp_path):
+    res, calls = publish(tmp_path, draft="true", assets="AnonimizeMedical-1.0.0-windows-base.zip\\n")
+    assert res.returncode == 1 and "AnonimizeMedical-1.0.0-windows-base.zip" in res.stderr
+    assert calls == []
+
+
+def test_a_draft_with_only_this_builds_assets_is_completed(tmp_path):
+    res, calls = publish(tmp_path, draft="true",
+                         assets="AnonimizeMedical-1.1.0-windows-base.zip\\nSHA256SUMS.txt\\n")
+    assert res.returncode == 0, res.stderr
+    assert calls[0].startswith("gh release upload v1.1.0") and calls[1].startswith("gh release edit v1.1.0")
