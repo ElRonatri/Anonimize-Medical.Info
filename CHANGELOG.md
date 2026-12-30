@@ -7,6 +7,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Agregado
+- Release de la versión Rust (experimental): workflow manual `release-rust.yml` que compila y
+  prueba las variantes `rust` y `rust-ocr` y las publica como prerelease `rust-vX.Y.Z` con
+  `SHA256SUMS.txt`, sin reemplazar al release de Python. Ver `docs/release.md`.
+
 ## [1.6.0] - 2026-12-30
 
 ### Agregado

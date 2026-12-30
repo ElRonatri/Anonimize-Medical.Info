@@ -109,7 +109,7 @@ exit 0
 """
 
 
-def publish(tmp_path, *, draft="", tag_sha="", ref="refs/heads/main", sha="a" * 40):
+def publish(tmp_path, *, draft="", tag_sha="", ref="refs/heads/main", sha="a" * 40, extra_env=None):
     import shutil
     import subprocess
 
@@ -127,7 +127,7 @@ def publish(tmp_path, *, draft="", tag_sha="", ref="refs/heads/main", sha="a" * 
     log = tmp_path / "gh.log"
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "GH_LOG": str(log), "FAKE_DRAFT": draft,
            "FAKE_TAG_SHA": tag_sha, "VERSION": "1.1.0", "GITHUB_SHA": sha, "GITHUB_REF": ref,
-           "GITHUB_REPOSITORY": "dueno/repo"}
+           "GITHUB_REPOSITORY": "dueno/repo", **(extra_env or {})}
     res = subprocess.run(["bash", str(ROOT / "scripts" / "publish_release.sh"), str(rel), str(tmp_path / "notes.md")],
                          env=env, capture_output=True, text=True, timeout=60)
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
@@ -165,3 +165,57 @@ def test_publish_refuses_unsafe_cases(tmp_path, kwargs, message):
     res, calls = publish(tmp_path, **kwargs)
     assert res.returncode == 1 and message in res.stderr
     assert calls == []  # no se creó ni modificó nada
+
+
+# --------------------------------------------------------------------------- versión Rust
+
+RUST_ENV = {"TAG_PREFIX": "rust-v", "TITLE": "Anonimize Medical 1.1.0 (Rust, experimental)", "PRERELEASE": "1"}
+
+
+def test_rust_prerelease_from_main_uses_its_own_tag(tmp_path):
+    res, calls = publish(tmp_path, extra_env=RUST_ENV)
+    assert res.returncode == 0, res.stderr
+    assert len(calls) == 1 and "release create rust-v1.1.0" in calls[0]
+    assert "--prerelease" in calls[0] and "--latest=false" in calls[0], "no reemplaza al de Python"
+    assert "(Rust, experimental)" in calls[0]
+
+
+def test_rust_prerelease_completes_a_draft_and_refuses_a_published_one(tmp_path):
+    res, calls = publish(tmp_path, draft="true", extra_env=RUST_ENV)
+    assert res.returncode == 0, res.stderr
+    assert calls[0].startswith("gh release upload rust-v1.1.0") and "--prerelease" in calls[1]
+    other = tmp_path / "otra"
+    other.mkdir()
+    res, calls = publish(other, draft="false", extra_env=RUST_ENV)
+    assert res.returncode == 1 and "ya está publicado" in res.stderr and calls == []
+
+
+def test_python_release_is_unchanged_without_the_rust_variables(tmp_path):
+    res, calls = publish(tmp_path)
+    assert res.returncode == 0 and "release create v1.1.0" in calls[0]
+    assert "--prerelease" not in calls[0] and "--latest" not in calls[0]
+
+
+def test_rust_version_matches_and_notes_say_experimental():
+    assert release_notes.rust_version() == release_notes.version()
+    assert release_notes.check_rust() == release_notes.version()
+    text = release_notes.rust_notes(release_notes.version())
+    assert "experimental" in text and "No está validada para uso clínico" in text
+    assert release_notes.notes(release_notes.version()).strip() in text
+
+
+def test_rust_version_mismatch_is_refused(monkeypatch):
+    monkeypatch.setattr(release_notes, "rust_version", lambda: "0.0.1")
+    with pytest.raises(SystemExit, match="no coincide"):
+        release_notes.check_rust()
+
+
+def test_rust_release_workflow_builds_both_variants_and_only_publish_can_write():
+    wf = (ROOT / ".github" / "workflows" / "release-rust.yml").read_text(encoding="utf-8")
+    assert "uses: ./.github/workflows/build-windows-rust.yml" in wf and "[rust, rust-ocr]" in wf
+    assert "release_notes.py check-rust" in wf and "release_notes.py rust-notes" in wf
+    assert "TAG_PREFIX: rust-v" in wf and 'PRERELEASE: "1"' in wf and "if: inputs.publish" in wf
+    assert "push:" not in wf, "sólo manual: no compite con los tags v* del release de Python"
+    jobs = wf.split("\njobs:\n")[1]
+    assert "contents: write" in jobs.split("\n  publish:\n")[1]
+    assert "contents: write" not in jobs.split("\n  publish:\n")[0]

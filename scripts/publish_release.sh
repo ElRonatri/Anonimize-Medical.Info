@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Publica el release vVERSION con los ZIP y SHA256SUMS.txt de la carpeta release/.
-# Lo usa .github/workflows/release.yml (job "publish"); necesita gh autenticado (GH_TOKEN).
+# Lo usan .github/workflows/release.yml y release-rust.yml (job "publish"); necesita gh
+# autenticado (GH_TOKEN). Opcionales: TAG_PREFIX (por defecto "v"; la versión Rust usa
+# "rust-v"), TITLE (título) y PRERELEASE=1 (prerelease, sin marcarlo como «latest»).
 #
 #   VERSION=1.1.0 GITHUB_SHA=<commit> GITHUB_REF=<ref> GITHUB_REPOSITORY=<dueño/repo> \
 #     scripts/publish_release.sh release notes.md
@@ -15,9 +17,13 @@ set -euo pipefail
 
 DIR="${1:?carpeta con los ZIP y SHA256SUMS.txt}"
 NOTES="${2:?archivo de notas}"
-TAG="v${VERSION:?}"
-TITLE="Anonimize Medical ${VERSION}"
+TAG="${TAG_PREFIX:-v}${VERSION:?}"
+TITLE="${TITLE:-Anonimize Medical ${VERSION}}"
 FILES=("$DIR"/*.zip "$DIR/SHA256SUMS.txt")
+EXTRA=()
+if [ "${PRERELEASE:-}" = "1" ]; then
+  EXTRA=(--prerelease --latest=false)
+fi
 
 tag_commit() {  # commit al que apunta el tag, o vacío si no existe
   # Si el tag no existe, gh imprime el JSON del error en stdout y termina con error: sólo se
@@ -50,15 +56,15 @@ if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; t
   check_tag_target
   echo "Completando el borrador ${TAG}"
   gh release upload "$TAG" "${FILES[@]}" --clobber
-  gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES" --target "$GITHUB_SHA" --draft=false
+  gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES" --target "$GITHUB_SHA" --draft=false ${EXTRA[@]+"${EXTRA[@]}"}
   exit 0
 fi
 
 check_tag_target
 if [ -n "$(tag_commit)" ]; then
   echo "Publicando ${TAG} (tag existente)"
-  gh release create "$TAG" "${FILES[@]}" --verify-tag --title "$TITLE" --notes-file "$NOTES"
+  gh release create "$TAG" "${FILES[@]}" --verify-tag --title "$TITLE" --notes-file "$NOTES" ${EXTRA[@]+"${EXTRA[@]}"}
 else
   echo "Publicando ${TAG} (se crea el tag en ${GITHUB_SHA})"
-  gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$NOTES"
+  gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$NOTES" ${EXTRA[@]+"${EXTRA[@]}"}
 fi

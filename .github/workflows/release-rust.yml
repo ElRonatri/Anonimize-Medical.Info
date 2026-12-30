@@ -1,0 +1,113 @@
+name: Release Rust
+
+# Publica la versión Rust + Tauri (experimental) para Windows: variantes «rust» y «rust-ocr» con
+# sus sumas SHA-256, como prerelease con tag rust-vX.Y.Z (no reemplaza al release de Python como
+# «latest»). Sólo manual (Actions > Release Rust > Run workflow):
+#
+# * «publish» desactivado (por defecto): ensayo completo (build + autoprueba + sondas de privacidad
+#   y memoria + SHA256SUMS.txt como artefacto), sin publicar nada.
+# * «publish» activado, desde main: además publica; si el tag rust-vX.Y.Z no existe, GitHub lo crea
+#   en el commit compilado (ver scripts/publish_release.sh). Nunca sobrescribe un release publicado.
+#
+# La versión es la de backend/anonymizer/__init__.py y debe coincidir con rust/Cargo.toml; las notas
+# salen de su sección del CHANGELOG. La firma Authenticode no se ejecuta todavía: ver docs/signing.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publicar el prerelease (desde main crea el tag rust-vX.Y.Z si no existe)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rust-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Versión y CHANGELOG
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - id: version
+        run: |
+          VERSION=$(python scripts/release_notes.py check-rust)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.variant }}
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        variant: [rust, rust-ocr]
+    uses: ./.github/workflows/build-windows-rust.yml
+    with:
+      variant: ${{ matrix.variant }}
+
+  publish:
+    name: SHA256SUMS y publicación
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # sólo este job puede crear el release
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: AnonimizeMedical-windows-rust*
+          path: release
+          merge-multiple: true
+      - name: SHA256SUMS.txt (y verificación)
+        run: |
+          rm -f release/SHA256SUMS-*.txt
+          python scripts/checksums.py create release -o release/SHA256SUMS.txt
+          python scripts/checksums.py verify release/SHA256SUMS.txt
+          python scripts/release_notes.py rust-notes "$VERSION" > notes.md
+          {
+            echo ""
+            echo "### Verificación"
+            echo ""
+            echo "Comprueba la descarga con \`Get-FileHash <archivo> -Algorithm SHA256\` (PowerShell)"
+            echo "o \`certutil -hashfile <archivo> SHA256\` y compárala con \`SHA256SUMS.txt\`:"
+            echo ""
+            echo '```'
+            cat release/SHA256SUMS.txt
+            echo '```'
+          } >> notes.md
+          {
+            echo "## SHA256SUMS.txt"
+            echo '```'
+            cat release/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-rust-${{ env.VERSION }}
+          path: |
+            release/*.zip
+            release/SHA256SUMS.txt
+            notes.md
+          retention-days: 14
+      - name: Publicar prerelease
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_PREFIX: rust-v
+          TITLE: Anonimize Medical ${{ env.VERSION }} (Rust, experimental)
+          PRERELEASE: "1"
+        run: bash scripts/publish_release.sh release notes.md
