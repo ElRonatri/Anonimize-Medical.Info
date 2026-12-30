@@ -444,7 +444,17 @@ def test_two_real_occurrences_on_close_lines_are_two_zones(monkeypatch):
     assert _light_fraction(out) > 0.5
 
 
-def _mixed_pdf() -> bytes:
+def _faint_scan():
+    """Revisión de Codex: escaneo de muy bajo contraste (texto gris 225 sobre blanco)."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (1240, 1754), "white")
+    ImageDraw.Draw(img).text((100, 200), "Paciente: " + NAME, fill=(225, 225, 225),
+                             font=ImageFont.load_default(size=45))
+    return img
+
+
+def _mixed_pdf(faint: bool = False) -> bytes:
     """Revisión de Codex: página 1 con capa de texto (sin datos del paciente), página 2 escaneada
     (imagen sin texto) con el paciente, página 3 en blanco de verdad."""
     from PIL import Image
@@ -456,7 +466,7 @@ def _mixed_pdf() -> bytes:
     c.drawString(80, 680, "Evolucion favorable con tratamiento antibiotico.")
     c.showPage()
     c.save()
-    scan = pdfium.PdfDocument(make_pdf())[0].render(scale=2).to_pil().convert("RGB")
+    scan = _faint_scan() if faint else pdfium.PdfDocument(make_pdf())[0].render(scale=2).to_pil().convert("RGB")
     scan_pdf = io.BytesIO()
     scan.save(scan_pdf, "PDF", resolution=144)
     blank_pdf = io.BytesIO()
@@ -483,21 +493,29 @@ def _first_read(monkeypatch, scan_result):
     monkeypatch.setattr(ocr, "ocr_page", ocr_page)
 
 
+def _uniform(data: bytes, index: int) -> int | None:
+    """El valor de gris si la página es de un solo color; si no, None."""
+    low, high = pdfium.PdfDocument(data)[index].render(scale=1.0).to_pil().convert("L").getextrema()
+    return low if low == high else None
+
+
+@pytest.mark.parametrize("faint", [False, True])
 @pytest.mark.parametrize("scan_result", [[], RuntimeError("motor caído (simulado)")])
-def test_a_scanned_page_whose_first_ocr_saw_nothing_is_hidden(monkeypatch, scan_result):
+def test_a_scanned_page_whose_first_ocr_saw_nothing_is_hidden(monkeypatch, scan_result, faint):
     from anonymizer.redact_pdf import redact_pdfs_combined
 
-    data = _mixed_pdf()
+    data = _mixed_pdf(faint)
     _first_read(monkeypatch, scan_result)
     doc = load_bytes("mixto.pdf", data, ocr_mode="auto")
     assert doc.pages[1].empty and not doc.pages[1].ocr, "la lectura no vio nada en el escaneo"
     out, report = redact_pdf(data, doc, {"region": "CL"})
     assert _light_fraction(out, 0) > 0.5, "la página con capa de texto se ve"
     assert _light_fraction(out, 1) < 0.001, "el escaneo sin texto verificable no debe mostrarse"
-    assert _light_fraction(out, 2) > 0.99, "la página realmente blanca no se tapa"
+    assert _uniform(out, 1) == 0, "el escaneo sale negro uniforme (sin restos legibles)"
+    assert _uniform(out, 2) == 255, "la página realmente blanca sale blanca uniforme"
     assert report["page_errors"] == [2] and report["pages_hidden"] == 1
     d1 = make_pdf()
     doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
     out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
-    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 2) < 0.001 and _light_fraction(out, 3) > 0.99
+    assert _light_fraction(out, 0) > 0.5 and _uniform(out, 2) == 0 and _uniform(out, 3) == 255
     assert report["page_errors"] == [3]

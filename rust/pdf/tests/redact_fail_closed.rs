@@ -354,3 +354,54 @@ fn a_scanned_page_whose_first_ocr_saw_nothing_is_hidden() {
         assert_eq!(report["page_errors"], serde_json::json!([2]));
     }
 }
+
+/// Revisión de Codex: escaneo de muy bajo contraste (trazos gris 225 sobre blanco) y página
+/// blanca, como imágenes JPEG sin capa de texto.
+fn faint_scan_and_blank() -> Vec<u8> {
+    use anonimizer_pdf::writer::{write_pdf, JpegPage};
+    use jpeg_encoder::{ColorType, Encoder};
+    let (w, h) = (595usize, 842usize);
+    let page = |faint: bool| {
+        let mut px = vec![255u8; w * h * 3];
+        if faint {
+            for y in 100..112 {
+                for x in (60..400).filter(|x| x % 9 < 6) {
+                    px[(y * w + x) * 3..(y * w + x) * 3 + 3].fill(225);
+                }
+            }
+        }
+        let mut jpeg = vec![];
+        Encoder::new(&mut jpeg, 95).encode(&px, w as u16, h as u16, ColorType::Rgb).unwrap();
+        JpegPage { width_pt: w as f64, height_pt: h as f64, jpeg, pixel_width: w as u32, pixel_height: h as u32, gray: false }
+    };
+    write_pdf(&[page(true), page(false)])
+}
+
+/// Valor de gris si la página es de un solo color.
+fn uniform(pdf: &[u8], index: usize) -> Option<u8> {
+    let lib = pdfium::lock().unwrap();
+    let doc = Doc::open(lib.bindings(), pdf).unwrap();
+    let img = render_rgb(&doc.page(index).unwrap(), 1.0).unwrap();
+    let first = img.data[0];
+    img.data.iter().all(|&c| c == first).then_some(first)
+}
+
+#[test]
+fn a_faint_scan_without_verifiable_text_is_replaced_by_a_uniform_page() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let scan = faint_scan_and_blank();
+    let doc = load_bytes("tenue.pdf", &scan, OcrMode::Auto, Some(&BlindOcr { fail: false }), None).unwrap();
+    assert!(doc.pages[0].empty());
+    let (pdf, report, _) = redact_pdf(&scan, &doc, &Options::default(), &Settings::default(), None).unwrap();
+    assert_eq!((uniform(&pdf, 0), uniform(&pdf, 1)), (Some(0), Some(255)), "escaneo negro, blanca limpia");
+    assert_eq!(report["page_errors"], serde_json::json!([1]));
+    let clinical = synthetic_text_pdf(&["Hemoglobina 13.1 g/dL"]);
+    let doc1 = load_bytes("uno.pdf", &clinical, OcrMode::Off, None, None).unwrap();
+    let sources = [Source { data: &clinical, doc: &doc1 }, Source { data: &scan, doc: &doc }];
+    let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &Settings::default(), None).unwrap();
+    assert!(light_fraction(&pdf)[0] > 0.5);
+    assert_eq!((uniform(&pdf, 1), uniform(&pdf, 2)), (Some(0), Some(255)));
+    assert_eq!(report["page_errors"], serde_json::json!([2]));
+}

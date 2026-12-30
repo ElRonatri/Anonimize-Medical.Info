@@ -476,15 +476,13 @@ pub fn redact_pdfs_combined(sources: &[Source], docs: &[&Document], opts: &Optio
     redact_sources(sources, &result, &mut redactor, settings, progress)
 }
 
-/// Gris por debajo del cual un píxel cuenta como tinta (una página en blanco renderiza 255).
-const INK_LEVEL: f64 = 200.0;
+/// Una página en blanco renderiza 255 en todos sus píxeles: cualquier otro valor cuenta como
+/// contenido (también un escaneo de muy bajo contraste).
+const INK_LEVEL: u8 = 255;
 
-/// ¿La página renderizada muestra algo más que fondo blanco? (Gris como PIL `convert("L")`.)
+/// ¿La página renderizada muestra algo más que blanco puro? (cualquier canal bajo 255).
 fn has_ink(image: &Rgb) -> bool {
-    image.data.as_chunks::<3>().0.iter().any(|p| {
-        let gray = (p[0] as f64 * 299.0 + p[1] as f64 * 587.0 + p[2] as f64 * 114.0) / 1000.0;
-        gray < INK_LEVEL
-    })
+    image.data.iter().any(|&c| c < INK_LEVEL)
 }
 
 fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, settings: &Settings,
@@ -559,6 +557,10 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
             }
             if hidden {
                 image.data.fill(0);
+            } else if unread {
+                // Sin texto verificable nunca se copian los píxeles originales: página blanca limpia
+                // (sólo llega aquí si ya era blanca pura).
+                image.data.fill(255);
             } else {
                 draw(&mut image, &redactions, scale, frame, settings.labels);
             }

@@ -58,6 +58,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - PDF censurado (Python y Rust): una página donde no se ubica ningún texto pero que muestra
   contenido (p. ej. un escaneo cuyo OCR no reconoció nada, o con el motor caído) sale tapada
   entera. Una página realmente en blanco queda igual. Revisión de Codex (bacc81c).
+- PDF censurado: en una página sin texto verificable nunca se copian sus píxeles. Cualquier
+  píxel que no sea blanco puro cuenta como contenido (también un escaneo de muy bajo contraste)
+  y la página sale negra; si era blanca pura, sale una página blanca limpia. Revisión de Codex
+  (530e967).
 
 ## [1.5.0] - 2026-12-22
 

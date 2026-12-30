@@ -42,8 +42,9 @@ from .privacy import log_exception
 if TYPE_CHECKING:
     from pdfplumber.page import Page as PdfPage
 
-# Gris por debajo del cual un píxel cuenta como tinta (una página en blanco renderiza 255).
-INK_LEVEL = 200
+# Una página en blanco renderiza 255 en todos sus píxeles: cualquier otro valor cuenta como
+# contenido (también un escaneo de muy bajo contraste).
+INK_LEVEL = 255
 
 log = logging.getLogger(__name__)
 
@@ -225,8 +226,8 @@ def find_redactions(page_map: PageMap, redactor: Redactor,
 # --------------------------------------------------------------------------- render y salida
 
 def _has_ink(image: Any) -> bool:
-    """¿La página renderizada muestra algo más que fondo blanco?"""
-    darkest: int = image.convert("L").getextrema()[0]
+    """¿La página renderizada muestra algo más que blanco puro? (cualquier canal bajo 255)."""
+    darkest: int = min(low for low, _ in image.convert("RGB").getextrema())
     return darkest < INK_LEVEL
 
 
@@ -421,6 +422,10 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                     hidden = True
                 if hidden:
                     image.paste((0, 0, 0) if image.mode == "RGB" else 0, (0, 0, *image.size))
+                elif unread:
+                    # Sin texto verificable nunca se copian los píxeles originales: página blanca
+                    # limpia (sólo llega aquí si ya era blanca pura).
+                    image.paste((255, 255, 255) if image.mode == "RGB" else 255, (0, 0, *image.size))
                 else:
                     _draw(image, redactions, scale, _frame_offset(target, target.get_rotation()), labels)
                 if post_rotation:  # /Rotate gira en sentido horario; PIL, antihorario
