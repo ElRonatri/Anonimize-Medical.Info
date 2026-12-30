@@ -188,11 +188,12 @@ fn words(text: &str) -> std::collections::HashSet<String> {
         .collect()
 }
 
-/// ¿Hay una imagen grande y el OCR no aportó nada sobre el texto nativo (escaneo con un pie,
-/// corto o largo)? Sin imagen, que el OCR repita el texto nativo es lo esperable.
+/// ¿Hay alguna imagen (de cualquier tamaño) y el OCR no aportó nada sobre el texto nativo
+/// (escaneo con un pie, corto o largo)? Sin imagen, que el OCR repita el texto nativo es lo
+/// esperable.
 fn only_native_text(page: &Page, image_fraction: f64, lines: &[String]) -> bool {
     let native: Vec<String> = page.blocks.iter().map(|b| b.flat_text()).collect();
-    if native.iter().all(|t| t.trim().is_empty()) || image_fraction <= 0.3 {
+    if native.iter().all(|t| t.trim().is_empty()) || image_fraction <= 0.0 {
         return false;
     }
     words(&lines.join("\n")).is_subset(&words(&native.join("\n")))

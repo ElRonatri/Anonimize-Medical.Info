@@ -409,12 +409,13 @@ fn a_faint_scan_without_verifiable_text_is_replaced_by_a_uniform_page() {
 /// Revisión de Codex: página A4 con un escaneo de página completa (el paciente, en negro) y,
 /// si `footer`, un pie de página con texto nativo («Pagina 2»).
 fn hybrid_page(footer: bool) -> Vec<u8> {
-    hybrid_page_with(if footer { Some("Pagina 2") } else { None })
+    hybrid_page_with(if footer { Some("Pagina 2") } else { None }, false)
 }
 
 const LONG_FOOTER: &str = "Informe clinico confidencial - Pagina 2";
 
-fn hybrid_page_with(footer: Option<&str>) -> Vec<u8> {
+/// `strip`: en lugar del escaneo de página completa, sólo una franja arriba (21 % de la página).
+fn hybrid_page_with(footer: Option<&str>, strip: bool) -> Vec<u8> {
     use jpeg_encoder::{ColorType, Encoder};
     let note = synthetic_text_pdf(&NOTE);
     let lib = pdfium::lock().unwrap();
@@ -422,10 +423,17 @@ fn hybrid_page_with(footer: Option<&str>) -> Vec<u8> {
     let scan = render_rgb(&doc.page(0).unwrap(), 1.0).unwrap();
     drop(doc);
     drop(lib);
+    let scan = if strip {
+        let rows = scan.height * 180 / 842;
+        Rgb { width: scan.width, height: rows, data: scan.data[..scan.width * rows * 3].to_vec() }
+    } else {
+        scan
+    };
+    let place = if strip { "595 0 0 180 0 662" } else { "595 0 0 842 0 0" };
     let mut jpeg = vec![];
     Encoder::new(&mut jpeg, 90).encode(&scan.data, scan.width as u16, scan.height as u16, ColorType::Rgb).unwrap();
     let text = footer.map(|f| format!("BT /F1 10 Tf 1 0 0 1 45 32 Tm ({f}) Tj ET\n")).unwrap_or_default();
-    let ops = format!("q 595 0 0 842 0 0 cm /Im0 Do Q\n{text}");
+    let ops = format!("q {place} cm /Im0 Do Q\n{text}");
     let mut image = format!(
         "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
         scan.width, scan.height, jpeg.len()
@@ -530,7 +538,7 @@ fn a_scan_with_a_long_native_footer_is_covered_without_ocr() {
     if !pdfium_ok() {
         return eprintln!("pdfium no disponible: prueba omitida");
     }
-    let data = hybrid_page_with(Some(LONG_FOOTER));
+    let data = hybrid_page_with(Some(LONG_FOOTER), false);
     let doc = load_bytes("hibrido.pdf", &data, OcrMode::Auto, Some(&BlindOcr { fail: false }), None).unwrap();
     assert!(!doc.pages[0].ocr && !doc.pages[0].ocr_failed && !doc.pages[0].empty());
     let (pdf, report, _) = redact_pdf(&data, &doc, &Options::default(), &Settings::default(), None).unwrap();
@@ -561,4 +569,26 @@ fn forced_ocr_matching_a_short_text_page_without_image_keeps_it() {
     let data = synthetic_text_pdf(&["Informe clinico normal"]);
     let doc = load_bytes("breve.pdf", &data, OcrMode::Force, Some(&LinesOcr(vec!["Informe clinico normal"])), None).unwrap();
     assert!(!doc.pages[0].ocr_failed);
+}
+
+#[test]
+fn forced_ocr_that_only_reads_the_footer_hides_a_small_scanned_strip() {
+    // Revisión de Codex: franja escaneada (21 % de la página) con el paciente y un pie largo que
+    // el OCR sí lee. La franja no se verificó: la página se tapa (individual y agrupada).
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = hybrid_page_with(Some(LONG_FOOTER), true);
+    let doc = load_bytes("franja.pdf", &data, OcrMode::Force, Some(&LinesOcr(vec![LONG_FOOTER])), None).unwrap();
+    assert!(doc.pages[0].ocr_failed && !doc.pages[0].ocr);
+    let (pdf, report, _) = redact_pdf(&data, &doc, &Options::default(), &Settings::default(), None).unwrap();
+    assert_eq!(uniform(&pdf, 0), Some(0));
+    assert_eq!(report["page_errors"], serde_json::json!([1]));
+    let clinical = synthetic_text_pdf(&["Hemoglobina 13.1 g/dL"]);
+    let doc1 = load_bytes("uno.pdf", &clinical, OcrMode::Off, None, None).unwrap();
+    let sources = [Source { data: &clinical, doc: &doc1 }, Source { data: &data, doc: &doc }];
+    let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &Settings::default(), None).unwrap();
+    assert!(light_fraction(&pdf)[0] > 0.5);
+    assert_eq!(uniform(&pdf, 1), Some(0));
+    assert_eq!(report["page_errors"], serde_json::json!([2]));
 }

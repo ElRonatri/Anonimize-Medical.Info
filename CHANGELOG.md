@@ -73,6 +73,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   exporta sin verificar. La regla del OCR que sólo repite el texto nativo ahora exige una imagen
   grande (más del 30 % de la página), con pies cortos o largos; una página de texto breve sin
   imagen ya no se tapa al forzar OCR. Revisión de Codex (114aeaa).
+- Lectura (Python y Rust): la regla del OCR que sólo repite el texto nativo vale con imágenes de
+  cualquier tamaño (antes, sólo más del 30 % de la página): una franja escaneada cuyo OCR sólo
+  lee el pie ya no se exporta sin verificar. Revisión de Codex (2808746).
 
 ## [1.5.0] - 2026-12-22
 

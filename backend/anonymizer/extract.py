@@ -163,10 +163,11 @@ def _words(text: str) -> set[str]:
 
 
 def _only_native_text(pdf_page: PdfPage, page: Page, lines: list[str]) -> bool:
-    """¿Hay una imagen grande y el OCR no aportó nada sobre el texto nativo (escaneo con un pie,
-    corto o largo)? Sin imagen, que el OCR repita el texto nativo es lo esperable."""
+    """¿Hay alguna imagen (de cualquier tamaño) y el OCR no aportó nada sobre el texto nativo
+    (escaneo con un pie, corto o largo)? Sin imagen, que el OCR repita el texto nativo es lo
+    esperable."""
     native = "\n".join(b.flat_text() for b in page.blocks)
-    if not native.strip() or _image_fraction(pdf_page) <= 0.3:
+    if not native.strip() or _image_fraction(pdf_page) <= 0.0:
         return False
     return _words("\n".join(lines)) <= _words(native)
 

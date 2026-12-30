@@ -524,7 +524,7 @@ def test_a_scanned_page_whose_first_ocr_saw_nothing_is_hidden(monkeypatch, scan_
 LONG_FOOTER = "Informe clinico confidencial - Pagina 2"
 
 
-def _hybrid_pdf(footer: bool | str) -> bytes:
+def _hybrid_pdf(footer: bool | str, strip: bool = False) -> bytes:
     """Revisión de Codex: página 1 con capa de texto; página 2 con un escaneo de página completa
     (el paciente en negro) y, opcionalmente, un pie de página con texto nativo."""
     from reportlab.lib.utils import ImageReader
@@ -536,7 +536,11 @@ def _hybrid_pdf(footer: bool | str) -> bytes:
     c.drawString(80, 700, "Diagnostico: Neumonia adquirida en la comunidad.")
     c.drawString(80, 680, "Evolucion favorable con tratamiento antibiotico.")
     c.showPage()
-    c.drawImage(ImageReader(scan), 0, 0, width=595, height=842)
+    if strip:  # franja escaneada arriba (21 % de la página) con el paciente
+        band = scan.crop((0, 0, scan.width, scan.height * 180 // 842))
+        c.drawImage(ImageReader(band), 0, 842 - 180, width=595, height=180)
+    else:
+        c.drawImage(ImageReader(scan), 0, 0, width=595, height=842)
     if footer:
         c.setFont("Helvetica", 10)
         c.drawString(45, 32, footer if isinstance(footer, str) else "Pagina 2")
@@ -647,3 +651,25 @@ def test_forced_ocr_matching_a_short_text_page_without_image_keeps_it(monkeypatc
     monkeypatch.setattr(ocr, "ocr_word_lines", _text_words)
     out, report = redact_pdf(data, doc, {"region": "CL"})
     assert report["page_errors"] == [] and _light_fraction(out) > 0.5
+
+
+def test_forced_ocr_that_only_reads_the_footer_hides_a_small_scanned_strip(monkeypatch):
+    """Revisión de Codex: una franja escaneada (21 % de la página) con el paciente y un pie largo
+    que el OCR sí lee. La franja no se verificó: la página se tapa (individual y agrupada)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _hybrid_pdf(LONG_FOOTER, strip=True)
+    _first_read(monkeypatch, [LONG_FOOTER])
+
+    def footer_only(page, engine):
+        return [line for line in _text_words(page, engine) if line[0][2] > 700]
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", footer_only)
+    doc = load_bytes("franja.pdf", data, ocr_mode="force")
+    assert doc.pages[1].ocr_failed and not doc.pages[1].ocr
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _uniform(out, 1) == 0 and 2 in report["page_errors"]
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _uniform(out, 2) == 0 and 3 in report["page_errors"]
