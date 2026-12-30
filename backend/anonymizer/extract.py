@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from pdfplumber.table import Table as PdfTable
 
 from . import ocr
+from .detector import norm
 from .document import Block, Document, Page
 from .privacy import log_exception
 
@@ -133,7 +134,11 @@ def _load_pdf(name: str, data: bytes, ocr_mode: str, ocr_engine: str,
                     progress(index, total, "ocr")
                 try:
                     lines = ocr.ocr_page(pdf_page, engine)
-                    if any(t.strip() for t in lines):
+                    if _only_native_text(page, lines):
+                        # El OCR sólo repitió el poco texto nativo (p. ej. el pie «Página 2»): la
+                        # imagen de la página quedó sin leer.
+                        page.ocr_failed = True
+                    elif any(t.strip() for t in lines):
                         page.blocks = [Block("line", text=t) for t in lines]
                         page.ocr = True
                     else:
@@ -151,6 +156,19 @@ def _load_pdf(name: str, data: bytes, ocr_mode: str, ocr_engine: str,
     if any(p.ocr for p in doc.pages):
         doc.ocr_engine = engine
     return doc
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", norm(text)))
+
+
+def _only_native_text(page: Page, lines: list[str]) -> bool:
+    """¿El OCR no aportó nada sobre el poco texto nativo de la página (escaneo con un pie)?"""
+    native = "\n".join(b.flat_text() for b in page.blocks)
+    chars = sum(len(b.flat_text().strip()) for b in page.blocks)
+    if chars == 0 or chars >= MIN_TEXT_CHARS:  # mismo umbral que `_needs_ocr`
+        return False
+    return _words("\n".join(lines)) <= _words(native)
 
 
 def _needs_ocr(pdf_page: PdfPage, page: Page, mode: str) -> bool:

@@ -476,3 +476,43 @@ fn a_scan_with_a_native_footer_whose_first_ocr_failed_is_hidden() {
         }
     }
 }
+
+/// OCR de la primera lectura que devuelve las líneas dadas.
+struct LinesOcr(Vec<&'static str>);
+
+impl anonimizer_pdf::OcrEngine for LinesOcr {
+    fn name(&self) -> &str {
+        "falso"
+    }
+    fn dpi(&self) -> f64 {
+        72.0
+    }
+    fn recognize_lines(&self, _: Rgb) -> Result<Vec<String>, String> {
+        Ok(self.0.iter().map(|l| l.to_string()).collect())
+    }
+}
+
+#[test]
+fn a_scan_whose_ocr_only_reads_the_native_footer_is_hidden() {
+    // Revisión de Codex: el OCR sólo lee el pie «Pagina 2»; la imagen con el paciente quedó sin
+    // leer y no debe exportarse aunque el pie se ubique bien.
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = hybrid_page(true);
+    let doc = load_bytes("hibrido.pdf", &data, OcrMode::Auto, Some(&LinesOcr(vec!["Pagina 2"])), None).unwrap();
+    assert!(doc.pages[0].ocr_failed && !doc.pages[0].ocr);
+    let (pdf, report, _) = redact_pdf(&data, &doc, &Options::default(), &Settings::default(), None).unwrap();
+    assert_eq!(uniform(&pdf, 0), Some(0));
+    assert_eq!(report["page_errors"], serde_json::json!([1]));
+    let clinical = synthetic_text_pdf(&["Hemoglobina 13.1 g/dL"]);
+    let doc1 = load_bytes("uno.pdf", &clinical, OcrMode::Off, None, None).unwrap();
+    let sources = [Source { data: &clinical, doc: &doc1 }, Source { data: &data, doc: &doc }];
+    let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &Settings::default(), None).unwrap();
+    assert_eq!(uniform(&pdf, 1), Some(0));
+    assert_eq!(report["page_errors"], serde_json::json!([2]));
+    // Control: si el OCR lee la imagen además del pie, la página se usa como OCR normal.
+    let read = LinesOcr(vec!["Nombre: Juana Zxqwerty Ficticia", "Pagina 2"]);
+    let doc = load_bytes("hibrido.pdf", &data, OcrMode::Auto, Some(&read), None).unwrap();
+    assert!(doc.pages[0].ocr && !doc.pages[0].ocr_failed);
+}

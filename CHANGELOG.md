@@ -65,6 +65,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Lectura y PDF censurado (Python y Rust): cada página anota si su OCR falló o no reconoció
   nada (`ocr_failed`). Al exportar, esa página se tapa aunque conserve texto nativo (p. ej. un
   pie de página sobre un escaneo). Revisión de Codex (853c934).
+- Lectura (Python y Rust): en una página con poco texto nativo (menos de 25 caracteres), si el
+  OCR no aporta ninguna palabra nueva (sólo repite el pie), la página cuenta como OCR fallido y
+  el PDF censurado la tapa. Revisión de Codex (c664c84).
 
 ## [1.5.0] - 2026-12-22
 

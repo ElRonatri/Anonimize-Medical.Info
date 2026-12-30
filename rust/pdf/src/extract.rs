@@ -180,6 +180,24 @@ pub fn page_blocks(layout: &Layout) -> Vec<Block> {
     positioned.into_iter().map(|(_, b)| b).collect()
 }
 
+fn words(text: &str) -> std::collections::HashSet<String> {
+    anonimizer_core::normalize::norm(text)
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// ¿El OCR no aportó nada sobre el poco texto nativo de la página (escaneo con un pie)?
+fn only_native_text(page: &Page, lines: &[String]) -> bool {
+    let chars: usize = page.blocks.iter().map(|b| b.flat_text().trim().chars().count()).sum();
+    if chars == 0 || chars >= MIN_TEXT_CHARS {
+        return false; // mismo umbral que `needs_ocr`
+    }
+    let native: Vec<String> = page.blocks.iter().map(|b| b.flat_text()).collect();
+    words(&lines.join("\n")).is_subset(&words(&native.join("\n")))
+}
+
 /// ¿Conviene reconocer esta página como imagen?
 pub fn needs_ocr(layout: &Layout, page: &Page, mode: OcrMode) -> bool {
     if mode == OcrMode::Force || page.empty() {
@@ -248,6 +266,9 @@ fn load_pdf(
         let Some((number, image)) = pending else { break };
         let (engine, page) = (engine.expect("OCR pendiente sin motor"), &mut doc.pages[number - 1]);
         match image.and_then(|img| engine.recognize_lines(img)) {
+            // El OCR sólo repitió el poco texto nativo (p. ej. el pie «Página 2»): la imagen de
+            // la página quedó sin leer.
+            Ok(lines) if only_native_text(page, &lines) => page.ocr_failed = true,
             Ok(lines) if lines.iter().any(|t| !t.trim().is_empty()) => {
                 page.blocks = lines.into_iter().map(Block::line).collect();
                 page.ocr = true;

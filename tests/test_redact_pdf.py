@@ -561,3 +561,34 @@ def test_a_scan_with_a_native_footer_whose_first_ocr_failed_is_hidden(monkeypatc
     out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
     assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) > 0.5 and _uniform(out, 2) == 0
     assert report["page_errors"] == [3]
+
+
+def test_a_scan_whose_ocr_only_reads_the_native_footer_is_hidden(monkeypatch):
+    """Revisión de Codex: el OCR sólo lee el pie «Pagina 2»; la imagen con el paciente quedó sin
+    leer y no debe exportarse aunque el pie se ubique bien."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _hybrid_pdf(footer=True)
+    _first_read(monkeypatch, ["Pagina 2"])
+
+    def footer_only(page, engine):
+        return [line for line in _text_words(page, engine) if line[0][2] > 700]
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", footer_only)
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="auto")
+    assert doc.pages[1].ocr_failed and not doc.pages[1].ocr
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _uniform(out, 1) == 0
+    assert report["page_errors"] == [2]
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _uniform(out, 2) == 0 and report["page_errors"] == [3]
+
+
+def test_ocr_that_adds_text_to_a_footer_page_is_used_normally(monkeypatch):
+    """Control: si el OCR lee la imagen además del pie, la página se usa como OCR normal."""
+    data = _hybrid_pdf(footer=True)
+    _first_read(monkeypatch, ["Paciente: " + NAME, "Pagina 2"])
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="auto")
+    assert doc.pages[1].ocr and not doc.pages[1].ocr_failed
