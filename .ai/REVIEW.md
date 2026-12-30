@@ -2,10 +2,10 @@ ESTADO: NO_FUSIONAR
 
 # PR #16 · claude/tauri-rust
 
-Última revisión: 4a2b183. Comparación desde be0ea9b.
+Última revisión: c17d573. Comparación desde 4a2b183.
 
-- [ ] backend/anonymizer/redact_pdf.py:290 — Fuga crítica reproducida con OCR parcial simulado dentro de una línea. Crear un PDF de imagen blanca 1240×1754 a 150 ppp, con «Ingreso     RUT: 15.234.567-K     Estable» en negro en (65,160), ImageFont.load_default(size=50). En OCR forzado devolver «Ingreso Estable» y conservar solo las cajas reales de la primera y última palabra. El rectángulo de línea marca como leído también el hueco central. Cero censuras, page_errors y unlocated vacíos. Tesseract sin filtros recuperó el RUT sintético completo al releer la salida. Proteger solo las cajas de palabras verificadas y cubrir la tinta intermedia no reconocida. Probar salida individual y agrupada con relectura del identificador.
-- [ ] rust/pdf/src/redact.rs:434 — Riesgo equivalente por inspección. El rectángulo entre extremos marca el hueco como leído en la línea 442. Añadir una prueba dorada con dos cajas separadas y un identificador sin caja entre ellas.
-- [x] backend/anonymizer/redact_pdf.py:314 — La máscara ahora incluye el fondo. Pasaron ambas pruebas de líneas completas omitidas en franja y página entera con exportación individual y agrupada. El control independiente de una línea negra omitida tampoco reveló el RUT.
-- [x] tests/test_redact_pdf.py:721 — La regresión comprueba el original como control negativo y relee el PDF con Tesseract. Rust también comprueba el fondo. Sin cambios en aislamiento ni cancelación.
-- [x] .github/workflows/ci.yml:1 — Diez controles activos aprobados. Dos builds Windows omitidas por configuración.
+- [ ] backend/anonymizer/redact_pdf.py:309 — Fuga crítica reproducida en el mismo escenario de _gap_scan. Mantener «Ingreso» y «Estable» en negro, dibujar el RUT en RGB (230,230,230) sobre blanco y simular que ambas pasadas OCR solo reconocen los extremos. El umbral CELL_INK=224 excluye el identificador. Sin avisos en page_errors ni unlocated. El OCR de página completa omitió el RUT, pero renderizando el PDF exportado a 150 ppp, recortando (280,135,741,247), aplicando ImageOps.autocontrast en gris y Tesseract --psm 7 se recuperó el RUT sintético completo. Sustituir por un fondo uniforme los píxeles sin verificar, incluidos los claros. Probar la salida individual y agrupada tras aumentar el contraste.
+- [ ] rust/pdf/src/redact.rs:470 — Riesgo equivalente por inspección. El mismo umbral conserva trazos claros en regiones sin cajas OCR. Comprobar uniformidad del área exportada y usar un control positivo que recupere el identificador original tras ajustar contraste.
+- [x] backend/anonymizer/redact_pdf.py:266 — El caso anterior con RUT negro entre palabras quedó cubierto. Pasaron las tres pruebas dirigidas de huecos y líneas omitidas, con exportación individual y agrupada.
+- [x] rust/pdf/src/redact.rs:35 — Se separan las cajas con huecos grandes. Sin cambios en aislamiento ni cancelación.
+- [x] .github/workflows/ci.yml:1 — Diez controles activos aprobados y dos compilaciones Windows omitidas por configuración.
