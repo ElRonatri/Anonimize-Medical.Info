@@ -1,11 +1,12 @@
-ESTADO: NO_FUSIONAR
+ESTADO: APROBADO_PARA_FUSION
 
 # PR #18 · claude/release-rust
 
-Última revisión: 7cbb05a frente a main (18f108b).
+Última revisión: e90cf88. Comparación desde 7cbb05a.
 
-- [ ] scripts/publish_release.sh:64 — Integridad de la publicación. El nuevo workflow Rust reutiliza un fallo preexistente del script compartido. Reproducción local con gh simulado desde main, sin release y con GITHUB_SHA=A. La primera consulta del tag devuelve HTTP 503 y tag_commit lo interpreta como ausencia. La segunda devuelve B, distinto de A. El script ejecuta release create --verify-tag sin comparar B con A. Esa opción solo comprueba existencia. Los ZIP de A podrían quedar asociados a B. Distinguir un 404 confirmado de errores de consulta, abortar ante errores y usar un único resultado validado para decidir la publicación. Añadir una regresión que exija salida fallida sin create, upload ni edit.
-- [ ] scripts/publish_release.sh:58 — Al completar un borrador, --clobber reemplaza archivos homónimos pero conserva adjuntos adicionales. Un ZIP anterior con otro nombre quedaría publicado fuera de SHA256SUMS.txt. Comprobar la lista de adjuntos antes de publicar y bloquear el borrador si contiene archivos inesperados. Probar con un ZIP sobrante.
-- [x] .github/workflows/release-rust.yml:107 — La publicación manual está desactivada por defecto. Sin cambios en el procesamiento clínico, OCR, aislamiento ni cancelación.
+- [x] scripts/publish_release.sh:35 — El script consulta el tag una vez, valida el SHA y aborta ante un 503 o un commit diferente antes de publicar.
+- [x] scripts/publish_release.sh:72 — El script bloquea el borrador si hay adjuntos ajenos a la compilación antes de subir archivos o editar el release.
 
-Pasaron 20 pruebas locales de publicación y los 10 checks activos del PR. Se omitieron ambas builds de Windows. La reproducción usó un doble local de gh sin publicar artefactos. El caso del borrador se identificó por inspección.
+Pasaron 27 pruebas locales y tres simulaciones adicionales con la configuración Rust. Un 503 con y sin borrador y un ZIP antiguo en el borrador interrumpieron la publicación sin escrituras. Sin cambios en OCR, aislamiento ni cancelación.
+
+CI de e90cf88 con 10 checks exitosos. Las dos compilaciones de Windows se omitieron por configuración. No se ejecutó una publicación real.
