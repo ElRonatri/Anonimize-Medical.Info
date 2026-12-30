@@ -1,18 +1,15 @@
 # PR #16 · claude/tauri-rust
 
-Última revisión: 512fcd2. Comparación desde 5a63e17. Cambios funcionales en 902f8db.
+Última revisión: fd1c325. Comparación desde 512fcd2. Cambio funcional 7137e02.
 
 ## Pendientes
 
-- [ ] backend/anonymizer/redact_pdf.py:341 — Privacidad crítica reproducida con make_pdf() y Tesseract forzado. En la segunda pasada, conservar solo la tercera línea real de ocr_word_lines mediante [2:3]. El PDF sale con cero censuras, cero páginas ocultas y page_errors vacío. unlocated advierte de ID y paciente, pero al releer el PDF se recupera el apellido ficticio. Con OCR normal hubo tres censuras y con [] se ocultó la página. Si faltan ubicaciones de datos sensibles detectados en esa página, bloquear la salida o taparla completa. Probar también exportación agrupada y el mismo nombre en varias páginas.
-- [ ] rust/pdf/src/redact.rs:462 — Riesgo equivalente por inspección. Si el mapa conserva texto clínico pero pierde las cajas del paciente, la rama Ok deja hidden=false. Validar la cobertura de los datos sensibles por página antes de renderizar. Añadir prueba con OCR parcial.
-- [ ] rust/ocr/src/lib.rs:315 — Cancelación parcial. RapidOCR sigue ejecutándose en el padre sin consultar cancel. El vigilante excluye ese tiempo en rust/api/src/worker.rs:391. Si la inferencia se bloquea, cerrar el lector PDF no libera el lote. Probar una inferencia detenida y asegurar una salida acotada.
+- [ ] backend/anonymizer/redact_pdf.py:163 — Fuga reproducida sin aviso. El conjunto de valores no distingue dos apariciones del mismo paciente en una página. Con make_pdf(extra=[("Paciente: "+NAME, 550)]) y Tesseract forzado, devolver real(*args)[:-1] en ocr_word_lines al exportar. Hubo tres censuras en lugar de cuatro, pages_hidden=0, page_errors=[] y unlocated=[]. Un nuevo OCR recuperó el apellido ficticio. Comparar las apariciones esperadas por página con las efectivamente cubiertas por cajas distintas y tapar la página si falta alguna. Probar también la salida agrupada.
+- [ ] rust/pdf/src/redact.rs:197 — El mismo riesgo por inspección. found.contains(k) acepta una sola localización para todas las repeticiones del valor. Añadir un caso dorado que pierda solo la segunda aparición en la misma página.
+- [ ] rust/ocr/src/rapid.rs:171 — Si run_inner entra en pánico con cancel presente y sin activar, se omite done.store. El scope espera al vigilante, que continúa en el bucle de la línea 162 hasta una cancelación externa. Marcar done mediante Drop dentro del scope y probar un pánico simulado con tiempo límite.
 
-## Correcciones comprobadas
+## Comprobaciones
 
-- [x] backend/anonymizer/redact_pdf.py:341 — OCR vacío oculta la página en la reproducción local.
-- [x] .github/checks/test_export_privacy.py:29 — El control acepta bloqueo o página tapada y cubre excepciones y respuestas vacías, individual y agrupada. Pasó en GitHub.
-- [x] rust/pdf/src/redact.rs:462 — Por inspección, mapa vacío con texto previo activa el ocultamiento.
-- [x] rust/api/src/worker.rs:524 — Finished notifica al vigilante durante el desenrollado por pánico.
-- [x] rust/api/src/worker.rs:439 — La ruta de ejecutable ausente falla sin abrir el PDF en la aplicación.
-- [x] rust/ocr/src/tesseract.rs:99 — Tesseract recibe la cancelación durante la extracción y termina el proceso. Revisión Rust por inspección.
+- [x] backend/anonymizer/redact_pdf.py:356 — El caso anterior de OCR parcial con solo la tercera línea oculta la página. El control completo censuró las cuatro apariciones sin dejar legible el apellido.
+- [x] rust/pdf/src/redact.rs:488 — La pérdida total de un valor en una página se comprueba por página. Revisión estática.
+- [x] rust/ocr/src/rapid.rs:164 — La cancelación solicita terminate a ONNX Runtime. Comprobado por lectura del código, sin medir latencia.
