@@ -1,32 +1,19 @@
 name: Revisión independiente
 on:
-  push:
-    branches: ["claude/**", main]
   pull_request:
     branches: [main]
-  # La rama Rust aún no tiene revision.yml. Revisar su SHA al arrancar CI.
-  workflow_run:
-    workflows: ["CI"]
-    branches: ["claude/tauri-rust"]
-    types: [requested]
-  workflow_dispatch:
-    inputs:
-      revisar_claude:
-        description: Revisar solo Rust en claude/tauri-rust
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: revision-${{ github.event_name }}-${{ github.event.workflow_run.head_branch || github.ref }}
+  group: revision-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   privacidad:
     name: Privacidad del PDF ante fallos de OCR
-    if: github.event.repository.private == false && github.event_name != 'workflow_run' && !inputs.revisar_claude
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -46,7 +33,7 @@ jobs:
 
   rendimiento:
     name: Rendimiento y equivalencia de motores
-    if: github.event.repository.private == false && github.event_name != 'workflow_run' && !inputs.revisar_claude
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -65,29 +52,19 @@ jobs:
 
   rust:
     name: Rust · pruebas del motor y Clippy
-    if: >-
-      github.event.repository.private == false &&
-      (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || (inputs.revisar_claude && 'refs/heads/claude/tauri-rust') || github.sha }}
           persist-credentials: false
       - name: Identificar el código revisado
         id: codigo
         run: |
           echo "Commit: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$GITHUB_EVENT_NAME" == workflow_run && -f .github/workflows/revision.yml ]]; then
-            echo "La rama ya ejecuta su propia revisión por push." >> "$GITHUB_STEP_SUMMARY"
-          elif [[ -f rust/Cargo.toml ]]; then
+          if [[ -f rust/Cargo.toml ]]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_EVENT_NAME" == workflow_run || "${{ inputs.revisar_claude }}" == true ]]; then
-            echo "::error::Falta rust/Cargo.toml en la rama de Claude"
-            exit 1
           else
             echo "Este commit no contiene el proyecto Rust." >> "$GITHUB_STEP_SUMMARY"
           fi
