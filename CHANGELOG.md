@@ -20,6 +20,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Versión Rust: pdfium lee cada archivo y genera el PDF censurado en un proceso aparte. Si se cae,
   la app sigue y sólo ese archivo o esa exportación queda con error («El lector de PDF se cerró
   inesperadamente…»). Todo por tuberías, sin disco.
+- Versión Rust: una sola copia abierta a la vez. Abrir la app de nuevo trae al frente la ventana
+  existente (antes la segunda copia borraba el perfil de la vista web de la primera).
 
 ## [1.5.0] - 2026-12-22
 

@@ -309,3 +309,15 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
   página renderizada. En reposo vuelve a ~415 MB (los procesos se cierran). OCR 4,0–4,4 s, igual
   que antes.
 - En la app sólo queda pdfium para la autoprueba (PDF sintéticos, sin datos del usuario).
+
+## Una sola copia abierta
+
+- `tauri-plugin-single-instance` (Apache-2.0 OR MIT, idea tomada de `Universal-Urg-Esp`): si ya
+  hay una copia abierta, la segunda trae al frente su ventana y se cierra con código 0.
+- Antes era un error: la segunda copia, al iniciar, borraba el perfil de WebView2 que la primera
+  estaba usando, y las dos escribían las mismas preferencias. Ahora el perfil se limpia en
+  `setup`, que corre después del chequeo del plugin.
+- Windows: mutex con nombre (se libera solo si la app se cae). Linux: nombre en D-Bus; sin bus de
+  sesión arranca normal. La autoprueba y el proceso de extracción no pasan por el plugin.
+- Probado en Linux (Xvfb + D-Bus: la segunda copia sale en 0,05 s y el perfil de la primera
+  sigue) y en el CI de Windows (paso «Una sola copia abierta», variante rust-ocr).

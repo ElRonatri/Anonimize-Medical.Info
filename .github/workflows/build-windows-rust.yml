@@ -159,6 +159,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Se encontró el dato centinela en el disco" }
           Get-ChildItem -Force -Recurse $appDirs -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table
           "### Privacidad en disco (${{ inputs.variant }})`nCentinela no encontrado; perfil borrado; crashpad-handler: $crashpad" >> $env:GITHUB_STEP_SUMMARY
+      - name: Una sola copia abierta (la segunda se cierra sin tocar el perfil)
+        if: inputs.variant == 'rust-ocr' # la primera copia es la sonda de memoria (usa OCR)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $exe = Resolve-Path "$env:DIST\AnonimizeMedical.exe"
+          $out = Join-Path $env:RUNNER_TEMP "single-instance"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $env:ANONIMIZE_DATA_DIR = Join-Path $out "datos"
+          $report = Join-Path $out "primera.json"
+          $first = Start-Process $exe -PassThru -ArgumentList @("--memory-probe", "`"$report`"", "--probe-idle", "40")
+          $limit = (Get-Date).AddSeconds(180)
+          while (-not ((Test-Path $report) -and ((Get-Content $report -Raw) -match '"stage":\s*"(reposo|idle|ocr_peak|after_ocr)"'))) {
+            if ($first.HasExited -or (Get-Date) -gt $limit) { throw "La primera copia no llegó a abrir la ventana" }
+            Start-Sleep -Milliseconds 500
+          }
+          $wvProfile = Join-Path $env:ANONIMIZE_DATA_DIR "WebView2"
+          if (-not (Test-Path $wvProfile)) { throw "La primera copia no creó su perfil de WebView2" }
+          $second = Start-Process $exe -PassThru
+          if (-not $second.WaitForExit(30000)) { & taskkill /PID $second.Id /T /F | Out-Null; throw "La segunda copia no se cerró" }
+          if ($second.ExitCode -ne 0) { throw "La segunda copia terminó con código $($second.ExitCode)" }
+          if (-not (Test-Path $wvProfile)) { throw "La segunda copia borró el perfil de la primera" }
+          if ($first.HasExited) { throw "La primera copia se cerró al abrir la segunda" }
+          if (-not $first.WaitForExit(240000)) { & taskkill /PID $first.Id /T /F | Out-Null; throw "La primera copia no terminó" }
+          $data = Get-Content $report -Raw | ConvertFrom-Json
+          if ($first.ExitCode -ne 0 -or -not $data.ok) { throw "La primera copia falló tras abrir la segunda" }
+          "### Una sola copia (${{ inputs.variant }})`nLa segunda copia se cerró sola y el perfil de la primera siguió intacto." >> $env:GITHUB_STEP_SUMMARY
       - name: Memoria (ventana real + OCR; normal y «Ahorro de recursos»)
         if: inputs.variant == 'rust-ocr'
         shell: pwsh

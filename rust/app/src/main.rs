@@ -150,10 +150,10 @@ fn main() {
     }
 
     // Perfil de la vista web en una carpeta propia, en modo privado: nada de la página (caché,
-    // almacenamiento local) sobrevive al cierre. Se limpia también al iniciar, por si un cierre
-    // con error dejó restos. Las preferencias van a prefs.json (validadas en Rust).
+    // almacenamiento local) sobrevive al cierre. Se limpia también al iniciar (en `setup`, ya
+    // confirmado que no hay otra copia abierta usándolo), por si un cierre con error dejó restos.
+    // Las preferencias van a prefs.json (validadas en Rust).
     let profile = webview_profile_dir();
-    cleanup_profile(&profile);
     let low = args.low_resources;
     let privacy = args.privacy.clone().map(|dir| {
         std::sync::Arc::new(probe::Privacy::start(probe::PrivacyArgs {
@@ -169,9 +169,19 @@ fn main() {
     });
     let (privacy_setup, memory_setup) = (privacy.clone(), memory.clone());
     let app = tauri::Builder::default()
+        // Una sola copia abierta: la segunda trae al frente la ventana de la primera y se cierra
+        // antes de tocar el perfil de la vista web o las preferencias.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![api])
         .setup(move |app| {
+            cleanup_profile(&webview_profile_dir());
             let handle = app.handle().clone();
             let api = Api::new(PrefStore::new(None), low, Some(Box::new(TauriWindow(handle.clone()))))
                 .with_worker(WorkerCommand::current_exe());
