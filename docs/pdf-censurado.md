@@ -1,12 +1,43 @@
 # PDF censurado
 
-**Exportar → «PDF censurado (.pdf)»** recrea cada PDF **página por página, con el mismo tamaño y
-aspecto**, y cubre con un recuadro negro cada dato que la aplicación oculta en el texto. Dentro
+Hay dos tipos (*Opciones → PDF censurado → Tipo de PDF*). Ninguno es una garantía absoluta de
+anonimato: revisa siempre el resultado antes de compartirlo.
+
+## Reconstruido (predeterminado, privacidad estricta)
+
+Crea un **PDF nuevo** con el texto ya anonimizado de cada página, en el mismo orden: títulos en
+negrita, párrafos, listas y tablas con columnas alineadas (Courier estándar, sin fuentes
+incrustadas). Código: `backend/anonymizer/rebuild_pdf.py` y `rust/pdf/src/rebuild.rs` (mismo
+diseño en las dos versiones).
+
+- **Nada del original llega a la salida:** ni píxeles, ni imágenes, ni objetos, anotaciones,
+  formularios, adjuntos, capas, metadatos o revisiones. Por eso no se puede recuperar nada con
+  contraste, brillo, inversión, extracción de imágenes ni un OCR nuevo.
+- **Todo el texto pasa por el motor de anonimización** (las mismas decisiones que el texto
+  exportado; en *Ver todo junto*, las del grupo). Incluye también el texto pegado y los `.txt`.
+- **Control final independiente:** antes de guardar se busca en el texto escrito cada valor
+  ocultado (sin tildes ni mayúsculas, espacios flexibles, fuera de la lista de excepciones). Si
+  queda alguno, **no se guarda nada** y se muestra un error sin el valor (`privacy_check_failed`).
+- **Páginas sin texto verificable** (sin texto, OCR fallido o vacío): salen con un aviso neutro en
+  lugar de su contenido. El informe cuenta páginas verificadas y no verificadas, y pide revisión
+  manual si hubo OCR o páginas no verificadas.
+
+**Limitaciones conocidas.** No conserva la apariencia original: imágenes, firmas, sellos, logos,
+gráficos y escritura a mano se omiten. Lo que el OCR no leyó no aparece (puede faltar texto
+clínico, no datos del original). El diseño es aproximado: columnas de tablas muy anchas se pasan a
+líneas `a | b | c`. Caracteres fuera de WinAnsi (p. ej. griegos) se escriben como `?`. Si la
+detección automática omite un dato que nunca reconoció, el control final tampoco lo conoce:
+igual que en el texto exportado, revisa el resultado.
+
+## Diseño original (opcional, con advertencia)
+
+**Exportar → «PDF censurado (.pdf)»** con *Diseño original* recrea cada PDF **página por página,
+con el mismo tamaño y aspecto**, y cubre con un recuadro negro cada dato que la aplicación oculta en el texto. Dentro
 del recuadro se puede escribir el marcador (`[PACIENTE_1]`, `[RUN_CL_1]`…), opción *Mostrar el
 marcador sobre la censura*. Está disponible para documentos que provienen de un PDF (no para texto
 pegado ni `.txt`), uno a la vez o todos a una carpeta.
 
-## Cómo funciona
+### Cómo funciona
 
 1. **Mismas decisiones que el texto exportado.** Se usa el mismo motor con las mismas opciones,
    lista de excepciones, datos marcados como «no anonimizar» y la misma numeración de marcadores.

@@ -34,6 +34,7 @@ const DEFAULT_OPTIONS = {
   whitelist: [],
   pdf_dpi: 200,
   pdf_labels: true,
+  pdf_mode: 'rebuilt', // privacidad estricta: PDF nuevo con el texto anonimizado
 }
 
 // Documento que proviene de un PDF (se puede recrear censurado página por página).
@@ -135,6 +136,7 @@ export default function App() {
     max_workers: undefined,
     pdf_dpi: undefined, // sólo afectan al PDF censurado, no al texto
     pdf_labels: undefined,
+    pdf_mode: undefined,
   })
 
   // ---------------------------------------------------------------- utilidades de estado
@@ -389,8 +391,19 @@ export default function App() {
 
   // Informe del PDF censurado: lo que el usuario debe revisar (sin valores, sólo marcadores).
   const pdfReportMessage = (report, prefix) => {
-    const notes = [prefix, t('pdfSaved', report.redactions ?? 0, report.pages ?? 0)]
+    const rebuilt = report.mode === 'rebuilt'
+    const notes = [prefix, t(rebuilt ? 'pdfRebuiltSaved' : 'pdfSaved', report.redactions ?? 0, report.pages ?? 0)]
     let kind = 'success'
+    const unverified = report.pages_unverified?.length ?? report.pages_unverified ?? 0
+    const withoutText = report.pages_without_text?.length ?? 0
+    if (unverified + withoutText > 0) {
+      notes.push(t('pdfUnverifiedPages', unverified + withoutText))
+      kind = 'warning'
+    }
+    if (report.manual_review) {
+      notes.push(t('pdfManualReview'))
+      kind = 'warning'
+    }
     if (report.unlocated?.length) {
       notes.push(t('pdfUnlocated', report.unlocated.join(', ')))
       kind = 'warning'

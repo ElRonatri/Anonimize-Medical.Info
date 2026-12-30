@@ -27,6 +27,9 @@ class Page:
     number: int
     blocks: list[Block] = field(default_factory=list)
     ocr: bool = False
+    # La lectura intentó OCR en esta página y falló o no reconoció nada: lo que muestre la imagen
+    # no se pudo verificar (el PDF censurado la tapa).
+    ocr_failed: bool = False
 
     @property
     def empty(self) -> bool:

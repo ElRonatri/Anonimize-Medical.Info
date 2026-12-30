@@ -2,7 +2,8 @@
 // - Las preferencias simulan prefs.json: persisten entre recargas en una clave aparte.
 // - Registra las llamadas en window.__calls para verificar qué se copió o exportó.
 // - Sin portapapeles del navegador: la copia pasa por el backend simulado.
-export function mockBackend(fixture, { prefs = null } = {}) {
+// - tauri: true expone el mismo mock como la versión Rust (window.__TAURI__.core.invoke).
+export function mockBackend(fixture, { prefs = null, tauri = false } = {}) {
   return `(() => {
     const D = ${JSON.stringify(fixture)};
     const KEY = '__mock_prefs_json';
@@ -32,17 +33,25 @@ export function mockBackend(fixture, { prefs = null } = {}) {
       if (k === 'then') return undefined;
       return async (...a) => { window.__calls.push([String(k), a]); return t[k] ? t[k](...a) : { ok: true } };
     }});
-    window.pywebview = { api };
+    if (${tauri}) {
+      window.__TAURI__ = { core: { invoke: async (cmd, { method, args }) => {
+        if (cmd !== 'api') throw new Error('comando desconocido');
+        window.__calls.push(['__tauri__', method]);
+        return api[method](...args);
+      } } };
+    } else {
+      window.pywebview = { api };
+    }
     try { Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }) } catch {}
   })()`
 }
 
 export async function newPage(browser, url, fixture, options = {}) {
-  const { scheme = 'light', locale = 'es-CL', prefs = null } = options
+  const { scheme = 'light', locale = 'es-CL', prefs = null, tauri = false } = options
   const ctx = await browser.newContext({ locale, colorScheme: scheme, viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 })
   const external = []
   ctx.on('request', (r) => { if (!r.url().startsWith(url)) external.push(r.url()) })
-  await ctx.addInitScript(mockBackend(fixture, { prefs }))
+  await ctx.addInitScript(mockBackend(fixture, { prefs, tauri }))
   const page = await ctx.newPage()
   page.external = external
   return { ctx, page }

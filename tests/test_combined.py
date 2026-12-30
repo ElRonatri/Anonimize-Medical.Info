@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import time
 from pathlib import Path
@@ -146,7 +147,8 @@ def test_combined_redacted_pdf_has_every_page_and_shares_decisions(api, tmp_path
     pasted = api.process_text("Nota: sin cambios.", {})["item"]["id"]
     document = {"id": "combined", "ids": [*ids, pasted], "name": "x", "text": "", "edited": False, "meta": {}}
 
-    res = api.export_document(tmp_path / "todo.pdf", document, "pdf", {"region": "CL", "pdf_dpi": 150})
+    original = {"region": "CL", "pdf_dpi": 150, "pdf_mode": "original"}
+    res = api.export_document(tmp_path / "todo.pdf", document, "pdf", original)
     assert res["ok"], res
     report = res["report"]
     assert report["pages"] == 2 and report["skipped"] == 1 and report["unlocated"] == []
@@ -157,9 +159,53 @@ def test_combined_redacted_pdf_has_every_page_and_shares_decisions(api, tmp_path
     assert b"Vadremkuz" not in out and "Vadremkuz" not in json.dumps(report)
 
     # Control negativo: censurado por separado, el nombre sin etiqueta queda a la vista.
-    alone = api.export_document(tmp_path / "solo.pdf", {"id": ids[1], "name": "b.pdf"}, "pdf", {"region": "CL"})
+    alone = api.export_document(tmp_path / "solo.pdf", {"id": ids[1], "name": "b.pdf"}, "pdf",
+                                {"region": "CL", "pdf_mode": "original"})
     assert alone["report"]["redactions"] == 0
     assert report["redactions"] >= alone["report"]["redactions"] + 2
+
+
+def test_combined_rebuilt_pdf_includes_every_document_and_shares_decisions(api, tmp_path):
+    """Modo predeterminado (reconstruido): un PDF nuevo con el texto anonimizado de todos los
+    documentos del grupo, también el texto pegado, sin imágenes ni nombres de archivo."""
+    import pdfplumber
+
+    labelled = make_pdf()
+    unlabelled = pdf_with_lines([f"Se revisa a {NAME} sin fiebre.", "Indicaciones: reposo."])
+    ids = load_pdfs(api, labelled, unlabelled)
+    pasted = api.process_text("Nota: sin cambios.", {})["item"]["id"]
+    document = {"id": "combined", "ids": [*ids, pasted], "name": "x", "text": "", "edited": False, "meta": {}}
+    res = api.export_document(tmp_path / "todo.pdf", document, "pdf", {"region": "CL"})
+    assert res["ok"], res
+    report = res["report"]
+    assert report["mode"] == "rebuilt" and report["privacy_check"] == "passed"
+    assert report["pages"] == 3 and report["skipped"] == 0
+    out = Path(res["path"]).read_bytes()
+    with pdfplumber.open(io.BytesIO(out)) as pdf:
+        text = "\n".join(p.extract_text() or "" for p in pdf.pages)
+        assert not any(p.images for p in pdf.pages)
+    assert "Vadremkuz" not in text and "Vadremkuz" not in json.dumps(report)
+    assert "Indicaciones: reposo." in text and "Nota: sin cambios." in text
+    assert "Se revisa a [PACIENTE_1] sin fiebre." in text, "decisiones compartidas en el grupo"
+
+
+def test_original_mode_blocks_a_pdf_with_unlocated_values(api, tmp_path, monkeypatch):
+    """Modo original: si un dato detectado no se ubicó en las páginas podría seguir visible; no se
+    guarda nada y se informa sin valores."""
+    import api as api_module
+
+    ids = load_pdfs(api, make_pdf())
+    real = api_module.redact_pdf
+
+    def unlocated(*args, **kwargs):
+        pdf, report = real(*args, **kwargs)
+        return pdf, {**report, "unlocated": ["[PACIENTE_1]"]}
+
+    monkeypatch.setattr(api_module, "redact_pdf", unlocated)
+    target = tmp_path / "x.pdf"
+    res = api.export_document(target, {"id": ids[0], "name": "a.pdf"}, "pdf", {"pdf_mode": "original"})
+    assert res["error"] == "privacy_check_failed" and not target.exists()
+    assert "Vadremkuz" not in json.dumps(res)
 
 
 def test_combined_pdf_requires_at_least_one_pdf(api, tmp_path):

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from pdfplumber.table import Table as PdfTable
 
 from . import ocr
+from .detector import norm
 from .document import Block, Document, Page
 from .privacy import log_exception
 
@@ -133,10 +134,17 @@ def _load_pdf(name: str, data: bytes, ocr_mode: str, ocr_engine: str,
                     progress(index, total, "ocr")
                 try:
                     lines = ocr.ocr_page(pdf_page, engine)
-                    if any(t.strip() for t in lines):
+                    if _only_native_text(pdf_page, page, lines):
+                        # El OCR sólo repitió el poco texto nativo (p. ej. el pie «Página 2»): la
+                        # imagen de la página quedó sin leer.
+                        page.ocr_failed = True
+                    elif any(t.strip() for t in lines):
                         page.blocks = [Block("line", text=t) for t in lines]
                         page.ocr = True
+                    else:
+                        page.ocr_failed = True
                 except Exception as exc:
+                    page.ocr_failed = True
                     log_exception(log, "Error de OCR en la página %s", exc, index)
                     doc.warnings.append(f"ocr_error:{index}:{exc}")
             doc.pages.append(page)
@@ -150,6 +158,30 @@ def _load_pdf(name: str, data: bytes, ocr_mode: str, ocr_engine: str,
     return doc
 
 
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", norm(text)))
+
+
+def _only_native_text(pdf_page: PdfPage, page: Page, lines: list[str]) -> bool:
+    """¿Hay alguna imagen (de cualquier tamaño) y el OCR no aportó nada sobre el texto nativo
+    (escaneo con un pie, corto o largo)? Sin imagen, que el OCR repita el texto nativo es lo
+    esperable."""
+    native = "\n".join(b.flat_text() for b in page.blocks)
+    if not native.strip() or _image_fraction(pdf_page) <= 0.0:
+        return False
+    return _words("\n".join(lines)) <= _words(native)
+
+
+def _image_fraction(pdf_page: PdfPage) -> float:
+    """Parte de la página cubierta por imágenes (0 si no se puede medir)."""
+    page_area = float(pdf_page.width * pdf_page.height) or 1.0
+    try:
+        image_area = sum(abs((im["x1"] - im["x0"]) * (im["bottom"] - im["top"])) for im in pdf_page.images)
+    except Exception:
+        return 0.0
+    return float(image_area / page_area)
+
+
 def _needs_ocr(pdf_page: PdfPage, page: Page, mode: str) -> bool:
     """¿Conviene reconocer esta página como imagen?"""
     if mode == OCR_FORCE or page.empty:
@@ -158,12 +190,7 @@ def _needs_ocr(pdf_page: PdfPage, page: Page, mode: str) -> bool:
     if chars >= MIN_TEXT_CHARS:
         return False
     # Poco texto (p. ej. sólo un pie de página) y una imagen que cubre gran parte de la página.
-    page_area = float(pdf_page.width * pdf_page.height) or 1.0
-    try:
-        image_area = sum(abs((im["x1"] - im["x0"]) * (im["bottom"] - im["top"])) for im in pdf_page.images)
-    except Exception:
-        return False
-    return bool(image_area / page_area > 0.3)
+    return _image_fraction(pdf_page) > 0.3
 
 
 def _extract_page_blocks(pdf_page: PdfPage) -> list[Block]:

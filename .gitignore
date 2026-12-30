@@ -16,6 +16,9 @@ frontend/dist/
 # Datos de prueba generados (nunca subir documentos reales de pacientes)
 samples/
 *.pdf
+# Excepción: PDF sintéticos de las pruebas (datos ficticios) para el corpus dorado de Rust.
+!rust/golden/pdf/*.pdf
+!rust/golden/ocr/*.pdf
 
 # Sistema
 .DS_Store
@@ -28,3 +31,9 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 frontend/e2e/screenshots/
+
+# Rust
+rust/target/
+
+# Tauri: esquemas generados al compilar rust/app
+rust/app/gen/

@@ -1,10 +1,26 @@
-// Puente hacia el backend de Python expuesto por PyWebView en `window.pywebview.api`.
+// Puente hacia el backend: Python expuesto por PyWebView en `window.pywebview.api`, o la
+// versión Rust (Tauri), que recibe todas las llamadas en un único comando `api`.
 
 let apiPromise = null
+
+// Objeto con la misma forma que `window.pywebview.api`: api.metodo(...args) -> Promise.
+export function tauriApi(invoke) {
+  return new Proxy(
+    {},
+    {
+      get: (_, method) =>
+        typeof method === 'string' && method !== 'then'
+          ? (...args) => invoke('api', { method, args })
+          : undefined,
+    },
+  )
+}
 
 export function getApi(timeoutMs = 4000) {
   if (!apiPromise) {
     apiPromise = new Promise((resolve) => {
+      const invoke = window.__TAURI__?.core?.invoke
+      if (typeof invoke === 'function') return resolve(tauriApi(invoke))
       if (window.pywebview?.api) return resolve(window.pywebview.api)
       const onReady = () => resolve(window.pywebview?.api ?? null)
       window.addEventListener('pywebviewready', onReady, { once: true })

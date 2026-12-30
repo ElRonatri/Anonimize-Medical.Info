@@ -23,10 +23,12 @@ from typing import Any
 
 import resources
 from anonymizer import ExtractionError, __version__, anonymize_document, identifiers, load_text, ner, ocr, parallel
+from anonymizer.detector import compile_terms
 from anonymizer.document import Document
 from anonymizer.exporters import FORMATS, export_bytes
-from anonymizer.pipeline import anonymize_combined
+from anonymizer.pipeline import anonymize_combined, anonymize_with_redactor
 from anonymizer.privacy import log_exception
+from anonymizer.rebuild_pdf import PrivacyCheckError, rebuild_pdf
 from anonymizer.redact_pdf import ALLOWED_DPI, DEFAULT_DPI, redact_pdf, redact_pdfs_combined
 from appdata import PrefStore
 
@@ -39,6 +41,9 @@ MAX_FILE_BYTES = 80 * 1024 * 1024  # 80 MB por archivo
 
 # Formatos de exportación: los de texto (exporters.FORMATS) y el PDF censurado (página por página).
 PDF_FORMAT = "pdf"
+# PDF censurado: "rebuilt" (predeterminado, privacidad estricta) crea un PDF nuevo con el texto
+# anonimizado; "original" recrea cada página como imagen con los datos tapados.
+PDF_MODES = ("rebuilt", "original")
 EXPORT_FORMATS: dict[str, tuple[str, str]] = {**FORMATS, PDF_FORMAT: ("PDF censurado", ".pdf")}
 # Vista "todo junto": id del resultado combinado y nombre genérico de su archivo (nunca el de un
 # documento: suele incluir el nombre del paciente).
@@ -72,6 +77,11 @@ def _merge_pdf_reports(reports: list[JSONDict]) -> JSONDict:
         "unlocated": sorted({u for r in reports for u in r.get("unlocated", [])}),
         "page_errors": sum(len(r.get("page_errors", [])) for r in reports),
         "edited_ignored": any(r.get("edited_ignored") for r in reports),
+        "pages_unverified": sum(len(r.get("pages_without_text", [])) + len(r.get("pages_unverified", []))
+                                for r in reports),
+        "manual_review": any(r.get("manual_review") for r in reports),
+        "privacy_check": "passed" if reports and all(r.get("privacy_check") == "passed" for r in reports) else None,
+        "mode": reports[0].get("mode") if reports else None,
     }
 
 
@@ -99,6 +109,42 @@ def _error(code: str, detail: str = "") -> JSONDict:
 
 
 _UNSAFE_NAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+
+
+def _hidden_values(meta: JSONDict | None) -> dict[str, str]:
+    """Valores ocultados del resultado (valor → marcador). Nunca se registran ni se devuelven."""
+    return {v: e.get("placeholder", "") for e in (meta or {}).get("entities", []) or []
+            for v in e.get("values", []) or [] if isinstance(v, str)}
+
+
+# Los nombres de archivo originales no se reutilizan nunca (salida, diálogo ni `source_file` del
+# .json): suelen llevar el nombre o el RUT del paciente, y lo que sólo está en el nombre no se puede
+# detectar en el texto. Siempre un nombre genérico.
+GENERIC_NAME = "documento"
+
+
+def _export_text(fmt: str, data: bytes) -> str:
+    """Texto que de verdad queda en el archivo exportado (en .docx, el de todas sus partes XML)."""
+    if fmt != "docx":
+        return data.decode("utf-8", "replace")
+    import html
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        xml = "\n".join(z.read(n).decode("utf-8", "replace") for n in z.namelist() if n.endswith(".xml"))
+    return html.unescape(re.sub(r"<[^>]+>", "", xml))
+
+
+def leaked_values(text: str, meta: JSONDict | None, whitelist: list[str] | None = None) -> int:
+    """Control final de una exportación: cuántos valores ocultados siguen en `text` (fuera de la
+    lista de excepciones). Sólo un número: nunca los valores."""
+    pattern = compile_terms(_hidden_values(meta))
+    if pattern is None:
+        return 0
+    allowed_re = compile_terms(whitelist or [])
+    allowed = [(m.start(), m.end()) for m in allowed_re.finditer(text)] if allowed_re else []
+    return sum(1 for m in pattern.finditer(text) if not any(a <= m.start() and m.end() <= b for a, b in allowed))
 
 
 def safe_stem(name: str | None, fallback: str = "documento") -> str:
@@ -643,10 +689,10 @@ class Api:
                                       else self._pdf_source(document)):
             return _error("not_pdf")
         label, ext = EXPORT_FORMATS[fmt]
-        name = COMBINED_NAME if combined else document.get("name")
+        name = COMBINED_NAME if combined else GENERIC_NAME
         result = self._window.create_file_dialog(
             _dialog_type("SAVE"),
-            save_filename=f"{safe_stem(name)}_anonimizado{ext}",
+            save_filename=f"{name}_anonimizado{ext}",
             file_types=(f"{label} (*{ext})",),
         )
         if not result:
@@ -665,13 +711,11 @@ class Api:
                 return self._write_combined_pdf(target, document, options)
             return self._write_redacted_pdf(target, document, options)
         text, meta = self._content(document, fmt, options)
-        if combined:
-            meta["name"] = COMBINED_NAME  # sin nombres de archivo (suelen llevar el del paciente)
-        meta.setdefault("name", document.get("name"))
-        return self._write(target, fmt, text, meta)
+        meta["name"] = COMBINED_NAME if combined else GENERIC_NAME  # nunca el nombre original
+        return self._write(target, fmt, text, meta, options)
 
     def export_batch(self, documents: list[JSONDict], fmt: str = "md", options: JSONDict | None = None,
-                     generic_names: bool = False) -> JSONDict:
+                     generic_names: bool = True) -> JSONDict:
         """Exporta varios resultados a una carpeta elegida por el usuario."""
         if fmt not in EXPORT_FORMATS:
             return _error("unsupported_format", fmt)
@@ -684,7 +728,7 @@ class Api:
         return self.export_to_folder(str(folder_path), documents, fmt, options, generic_names)
 
     def export_to_folder(self, folder: str, documents: list[JSONDict], fmt: str,
-                         options: JSONDict | None = None, generic_names: bool = False) -> JSONDict:
+                         options: JSONDict | None = None, generic_names: bool = True) -> JSONDict:
         if fmt not in EXPORT_FORMATS:
             return _error("unsupported_format", fmt)
         folder_path = Path(folder)
@@ -698,7 +742,8 @@ class Api:
                 skipped += 1  # texto pegado o .txt: no hay PDF que recrear
                 continue
             # Los nombres originales suelen incluir el nombre del paciente: opción genérica.
-            stem = f"documento_{index:02d}" if generic_names else safe_stem(document.get("name"))
+            # `generic_names` se mantiene por compatibilidad: el nombre original no se usa nunca.
+            stem = f"{GENERIC_NAME}_{index:02d}"
             stem = f"{stem}_anonimizado"
             candidate, n = stem, 2
             while candidate.lower() in used or (folder_path / f"{candidate}{ext}").exists():
@@ -710,8 +755,8 @@ class Api:
                     reports.append(res["report"])
             else:
                 text, meta = self._content(document, fmt, options)
-                meta["name"] = f"{candidate}{ext}" if generic_names else document.get("name")
-                res = self._write(folder_path / f"{candidate}{ext}", fmt, text, meta)
+                meta["name"] = f"{candidate}{ext}"
+                res = self._write(folder_path / f"{candidate}{ext}", fmt, text, meta, options)
             if not res.get("ok"):
                 return {**res, "written": written}
             written.append(res["path"])
@@ -744,6 +789,29 @@ class Api:
         return sources
 
     @staticmethod
+    def _pdf_mode(options: JSONDict | None) -> str:
+        mode = (options or {}).get("pdf_mode")
+        return mode if mode in PDF_MODES else "rebuilt"
+
+    @staticmethod
+    def _rebuilt(docs: list[Any], options: JSONDict) -> tuple[bytes, JSONDict]:
+        if len(docs) == 1:
+            result, redactor = anonymize_with_redactor(docs[0], options)
+        else:
+            result, redactor = anonymize_combined(docs, options)
+        return rebuild_pdf(docs, result, redactor)
+
+    @staticmethod
+    def _blocked(report: JSONDict) -> JSONDict | None:
+        """Control final del modo "original": un dato detectado que no se ubicó en las páginas podría
+        seguir visible, así que no se guarda (se sugiere el PDF reconstruido)."""
+        if report.get("unlocated"):
+            return {**_error("privacy_check_failed"), "report": {**report, "privacy_check": "failed"}}
+        report["privacy_check"] = "passed"
+        report["mode"] = "original"
+        return None
+
+    @staticmethod
     def _pdf_settings(options: JSONDict | None) -> tuple[JSONDict, int, bool]:
         opts = dict(options or {})
         try:
@@ -759,13 +827,23 @@ class Api:
         if not sources:
             return _error("not_pdf")
         opts, dpi, labels = self._pdf_settings(options)
+        rebuilt = self._pdf_mode(opts) == "rebuilt"
         try:
-            pdf, report = redact_pdfs_combined(sources, docs, opts, dpi=dpi, labels=labels)
+            if rebuilt:  # incluye también el texto pegado y los .txt del grupo
+                pdf, report = self._rebuilt(docs, opts)
+            else:
+                pdf, report = redact_pdfs_combined(sources, docs, opts, dpi=dpi, labels=labels)
+        except PrivacyCheckError:
+            log.warning("El control final de privacidad bloqueó un PDF agrupado")
+            return _error("privacy_check_failed")
         except Exception as exc:
             log_exception(log, "Error generando el PDF censurado agrupado", exc)
             return _error("process_error", str(exc))
+        if not rebuilt and (blocked := self._blocked(report)) is not None:
+            return blocked
         report["edited_ignored"] = bool(document.get("edited"))
-        report["skipped"] = len(ids) - len(sources)  # texto pegado o .txt: no hay páginas que recrear
+        # Modo original: el texto pegado o los .txt no tienen páginas que recrear.
+        report["skipped"] = 0 if rebuilt else len(ids) - len(sources)
         try:
             target.write_bytes(pdf)
         except OSError as exc:
@@ -779,11 +857,20 @@ class Api:
         item, data = source
         assert item.doc is not None
         opts, dpi, labels = self._pdf_settings(options)
+        rebuilt = self._pdf_mode(opts) == "rebuilt"
         try:
-            pdf, report = redact_pdf(data, item.doc, opts, dpi=dpi, labels=labels)
+            if rebuilt:
+                pdf, report = self._rebuilt([item.doc], opts)
+            else:
+                pdf, report = redact_pdf(data, item.doc, opts, dpi=dpi, labels=labels)
+        except PrivacyCheckError:
+            log.warning("El control final de privacidad bloqueó un PDF")
+            return _error("privacy_check_failed")
         except Exception as exc:
             log_exception(log, "Error generando el PDF censurado", exc)
             return _error("process_error", str(exc))
+        if not rebuilt and (blocked := self._blocked(report)) is not None:
+            return blocked
         # Las ediciones manuales del texto no se pueden trasladar al PDF: se avisa.
         report["edited_ignored"] = bool(document.get("edited"))
         try:
@@ -793,9 +880,18 @@ class Api:
         return {"ok": True, "path": str(target), "report": report}
 
     @staticmethod
-    def _write(target: Path, fmt: str, content: str, meta: JSONDict | None) -> JSONDict:
+    def _write(target: Path, fmt: str, content: str, meta: JSONDict | None,
+               options: JSONDict | None = None) -> JSONDict:
+        name = str((meta or {}).get("name") or "")
+        if meta is not None and not (name == COMBINED_NAME or name.startswith(GENERIC_NAME)):
+            meta = {**meta, "name": GENERIC_NAME}  # sólo nombres genéricos llegan al archivo
         try:
-            target.write_bytes(export_bytes(fmt, content, meta))
+            data = export_bytes(fmt, content, meta)
+            # Control final: si queda un valor ocultado (p. ej. reescrito al editar), no se guarda.
+            if leaked_values(_export_text(fmt, data), meta, (options or {}).get("whitelist")):
+                log.warning("El control final de privacidad bloqueó una exportación %s", fmt)
+                return _error("privacy_check_failed")
+            target.write_bytes(data)
         except ImportError as exc:
             return _error("missing_dependency", str(exc))
         except OSError as exc:

@@ -1,0 +1,1039 @@
+//! Detección de datos personales y reemplazo por marcadores (port de `detector.py`).
+//!
+//! Igual que Python con el motor "auto": nombres, términos e identificadores se buscan con
+//! una regex combinada si son menos de [`AHO_MIN_TERMS`], y con Aho-Corasick si son más.
+//! La variante NER (spaCy) no existe en Rust.
+
+use crate::fastmatch::TermMatcher;
+use crate::identifiers::{self, Hallazgo};
+use crate::lang;
+use crate::normalize::{
+    by_length_desc, compile_terms, fuzzy_digits_pattern, fuzzy_text_pattern, lookup_key, norm, norm_digits,
+    NAME_SPACE, SPACE,
+};
+use crate::rules::{self, LabelRule};
+use fancy_regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+pub const NAME_CATEGORIES: [&str; 3] = ["PATIENT", "PERSON", "PROFESSIONAL"];
+const CATEGORY_ORDER: [&str; 14] = [
+    "PATIENT", "BIRTHDATE", "ID", "RECORD", "PERSON", "PHONE", "EMAIL", "ADDRESS", "PROFESSIONAL",
+    "ORGANIZATION", "CUSTOM", "URL", "IP", "DATE",
+];
+pub const AHO_MIN_TERMS: usize = 100;
+
+pub fn category_priority(category: &str) -> usize {
+    CATEGORY_ORDER.iter().position(|c| *c == category).unwrap_or(99)
+}
+
+fn is_name_category(category: &str) -> bool {
+    NAME_CATEGORIES.contains(&category)
+}
+
+fn chars(s: &str) -> usize {
+    s.chars().count()
+}
+
+fn digit_count(s: &str) -> usize {
+    s.chars().filter(|c| c.is_numeric()).count()
+}
+
+fn re(pattern: &str) -> Regex {
+    crate::rx::fancy(pattern).unwrap_or_else(|e| panic!("regex inválida: {e}"))
+}
+
+use crate::rx::find_all;
+
+// --------------------------------------------------------------------------- opciones
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    pub language: String,
+    pub output_format: String,
+    pub replacement_style: String,
+    pub anonymize_professionals: bool,
+    pub anonymize_all_dates: bool,
+    pub anonymize_addresses: bool,
+    pub remove_repeated: bool,
+    pub page_markers: bool,
+    pub region: String,
+    pub aggressive_numbers: bool,
+    pub custom_terms: Vec<String>,
+    pub only_custom: bool,
+    pub whitelist: Vec<String>,
+    pub exclude: Vec<String>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            language: "auto".into(),
+            output_format: "markdown".into(),
+            replacement_style: "numbered".into(),
+            anonymize_professionals: false,
+            anonymize_all_dates: false,
+            anonymize_addresses: true,
+            remove_repeated: true,
+            page_markers: true,
+            region: "general".into(),
+            aggressive_numbers: false,
+            custom_terms: vec![],
+            only_custom: false,
+            whitelist: vec![],
+            exclude: vec![],
+        }
+    }
+}
+
+impl Options {
+    /// Como `Options.from_dict`: claves desconocidas o nulas se ignoran; listas limpias.
+    pub fn from_value(data: &Value) -> Options {
+        let mut map = serde_json::Map::new();
+        if let Some(obj) = data.as_object() {
+            for (k, v) in obj {
+                if !v.is_null() {
+                    map.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        let mut opts: Options = serde_json::from_value(Value::Object(map)).unwrap_or_default();
+        opts.custom_terms = opts.custom_terms.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+        opts.whitelist = opts.whitelist.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+        opts.exclude.retain(|t| !t.is_empty());
+        opts
+    }
+}
+
+// --------------------------------------------------------------------------- conocimiento
+
+#[derive(Debug, Clone)]
+pub struct Literal {
+    pub category: String,
+    pub key: String,
+    pub value: String,
+    pub source: String,
+    pub digits: bool,
+    pub name_token: bool,
+    pub label: Option<String>,
+}
+
+impl Literal {
+    fn lookup(&self) -> String {
+        if self.digits { norm_digits(&self.value) } else { lookup_key(&self.value) }
+    }
+}
+
+const DIGIT_KINDS: [&str; 3] = ["ID", "RECORD", "PHONE"];
+
+#[derive(Default)]
+pub struct Knowledge {
+    excluded: HashSet<String>,
+    pub whitelist: HashSet<String>,
+    whitelist_re: Option<Regex>,
+    literals: Vec<Literal>,
+    slots: HashMap<(String, bool), usize>,
+    token_keys: HashMap<String, (String, String)>,
+    name_keys: HashMap<String, (String, HashSet<String>)>,
+    token_owners: HashMap<String, Vec<String>>,
+    professional_re: Option<Regex>,
+    counter: usize,
+    text_re: Option<Regex>,
+    digit_re: Option<Regex>,
+    text_lookup: HashMap<String, Vec<usize>>,
+    digit_lookup: HashMap<String, Vec<usize>>,
+    term_matcher: Option<TermMatcher>,
+    digit_matcher: Option<TermMatcher>,
+}
+
+fn end_boundary(value: &str) -> &'static str {
+    if value.chars().last().is_some_and(|c| c.is_numeric()) { r"(?![0-9])" } else { r"(?![\w])" }
+}
+
+impl Knowledge {
+    pub fn new(excluded: HashSet<String>, whitelist: &[String]) -> Self {
+        Knowledge {
+            excluded,
+            whitelist: whitelist.iter().map(|t| norm(t)).collect(),
+            whitelist_re: compile_terms(whitelist),
+            ..Default::default()
+        }
+    }
+
+    pub fn is_excluded(&self, value: &str) -> bool {
+        let n = norm(value);
+        self.excluded.contains(&n) || self.whitelist.contains(&n) || self.excluded.contains(&norm_digits(value))
+    }
+
+    fn store(&mut self, slot: (String, bool), literal: Literal) {
+        match self.slots.get(&slot) {
+            Some(&i) => self.literals[i] = literal,
+            None => {
+                self.slots.insert(slot, self.literals.len());
+                self.literals.push(literal);
+            }
+        }
+    }
+
+    /// Prepara la búsqueda: regex combinadas o Aho-Corasick según la cantidad de valores.
+    fn compile(mut self) -> Self {
+        let names = self.literals.iter().filter(|l| l.name_token || l.category == "CUSTOM").count();
+        let digit_lits = self.literals.iter().filter(|l| l.digits).count();
+        let mut term = (names >= AHO_MIN_TERMS).then(|| TermMatcher::new(false));
+        let mut digit = (digit_lits >= AHO_MIN_TERMS).then(|| TermMatcher::new(true));
+        let mut groups: [Vec<usize>; 2] = [vec![], vec![]];
+        self.text_lookup.clear();
+        self.digit_lookup.clear();
+        for (i, lit) in self.literals.iter().enumerate() {
+            if let Some(m) = term.as_mut().filter(|_| lit.name_token || lit.category == "CUSTOM") {
+                m.add(&lit.value, i);
+                continue;
+            }
+            if let Some(m) = digit.as_mut().filter(|_| lit.digits) {
+                m.add(&lit.value, i);
+                continue;
+            }
+            groups[lit.digits as usize].push(i);
+            let table = if lit.digits { &mut self.digit_lookup } else { &mut self.text_lookup };
+            table.entry(lit.lookup()).or_default().push(i);
+        }
+        let build = |ids: &[usize]| -> Option<Regex> {
+            if ids.is_empty() {
+                return None;
+            }
+            let mut ordered: Vec<&Literal> = ids.iter().map(|&i| &self.literals[i]).collect();
+            ordered.sort_by_key(|l| std::cmp::Reverse(chars(&l.value)));
+            let mut alternatives: Vec<String> = vec![];
+            for lit in ordered {
+                let alt = format!("(?:{}){}", lit.source, end_boundary(&lit.value));
+                if !alternatives.contains(&alt) {
+                    alternatives.push(alt);
+                }
+            }
+            Some(re(&format!(r"(?i)(?<![\w])(?:{})", alternatives.join("|"))))
+        };
+        self.text_re = build(&groups[0]);
+        self.digit_re = build(&groups[1]);
+        for m in [term.as_mut(), digit.as_mut()].into_iter().flatten() {
+            m.build();
+        }
+        self.term_matcher = term;
+        self.digit_matcher = digit;
+        self
+    }
+
+    pub fn add_value(&mut self, category: &str, value: &str, label: Option<&str>) {
+        let value = value.trim_matches([' ', '.', ',', ';', ':', '-', '|']);
+        if chars(value) < 3 || self.is_excluded(value) {
+            return;
+        }
+        let digits = DIGIT_KINDS.contains(&category);
+        let (source, key) = if digits {
+            let canon = norm_digits(value);
+            if canon.chars().filter(|c| c.is_ascii_digit()).count() < 3 {
+                return;
+            }
+            (fuzzy_digits_pattern(value), format!("{category}:{canon}"))
+        } else {
+            (fuzzy_text_pattern(value, SPACE), format!("{category}:{}", norm(value)))
+        };
+        if let Some(&i) = self.slots.get(&(key.clone(), false)) {
+            if let Some(l) = label {
+                if self.literals[i].label.is_none() {
+                    self.literals[i].label = Some(l.to_string());
+                }
+            }
+            return;
+        }
+        self.store(
+            (key.clone(), false),
+            Literal {
+                category: category.into(),
+                key,
+                value: value.into(),
+                source,
+                digits,
+                name_token: false,
+                label: label.map(String::from),
+            },
+        );
+    }
+
+    pub fn add_custom(&mut self, term: &str) {
+        if self.is_excluded(term) {
+            return;
+        }
+        let key = format!("CUSTOM:{}", norm(term));
+        self.store(
+            (key.clone(), false),
+            Literal {
+                category: "CUSTOM".into(),
+                key,
+                value: term.into(),
+                source: fuzzy_text_pattern(term, SPACE),
+                digits: false,
+                name_token: false,
+                label: None,
+            },
+        );
+    }
+
+    pub fn add_name(&mut self, category: &str, raw: &str) {
+        let tokens = parse_name(raw);
+        if tokens.is_empty() {
+            return;
+        }
+        let full = tokens.join(" ");
+        if self.is_excluded(&full) {
+            return;
+        }
+        let significant: Vec<&String> =
+            tokens.iter().filter(|t| significant_token(t) && !self.is_excluded(t)).collect();
+        if significant.is_empty() {
+            return;
+        }
+        let sig_norm: HashSet<String> = significant.iter().map(|t| norm(t)).collect();
+
+        // ¿Persona ya conocida? Pacientes y profesionales nunca se mezclan.
+        let mut category = category.to_string();
+        let professional = category == "PROFESSIONAL";
+        let known: HashSet<String> = sig_norm.iter().filter_map(|t| self.first_owner(t, professional)).collect();
+        let mut key = None;
+        if known.len() == 1 {
+            let existing = known.into_iter().next().unwrap();
+            let existing_tokens = &self.name_keys[&existing].1;
+            if sig_norm.is_subset(existing_tokens) || sig_norm.intersection(existing_tokens).count() >= 2 {
+                category = self.name_keys[&existing].0.clone();
+                key = Some(existing);
+            }
+        }
+        let key = key.unwrap_or_else(|| {
+            self.counter += 1;
+            let k = format!("{category}:{}", self.counter);
+            self.name_keys.insert(k.clone(), (category.clone(), HashSet::new()));
+            k
+        });
+        self.name_keys.get_mut(&key).unwrap().1.extend(sig_norm.iter().cloned());
+        for t in &sig_norm {
+            let owners = self.token_owners.entry(t.clone()).or_default();
+            if !owners.contains(&key) {
+                owners.push(key.clone());
+            }
+        }
+
+        if tokens.len() > 1 {
+            let slot = (format!("{key}|{}", norm(&full)), true);
+            if !self.slots.contains_key(&slot) {
+                let source = fuzzy_text_pattern(&full, NAME_SPACE);
+                self.store(slot, Literal {
+                    category: category.clone(),
+                    key: key.clone(),
+                    value: full.clone(),
+                    source,
+                    digits: false,
+                    name_token: true,
+                    label: None,
+                });
+            }
+        }
+        for token in significant {
+            let t_norm = norm(token);
+            if self.token_keys.contains_key(&t_norm) {
+                continue;
+            }
+            self.token_keys.insert(t_norm.clone(), (category.clone(), key.clone()));
+            self.store((format!("{key}|{t_norm}"), true), Literal {
+                category: category.clone(),
+                key: key.clone(),
+                value: token.clone(),
+                source: fuzzy_text_pattern(token, SPACE),
+                digits: false,
+                name_token: true,
+                label: None,
+            });
+        }
+    }
+
+    fn first_owner(&self, token: &str, professional: bool) -> Option<String> {
+        self.token_owners
+            .get(token)?
+            .iter()
+            .find(|k| (self.name_keys[*k].0 == "PROFESSIONAL") == professional)
+            .cloned()
+    }
+
+    pub fn professional_key(&self, text: &str) -> Option<String> {
+        let parsed = parse_name(text);
+        let tokens: Vec<String> =
+            if parsed.is_empty() { text.split_whitespace().map(String::from).collect() } else { parsed };
+        tokens.iter().find_map(|t| self.first_owner(&norm(t), true))
+    }
+
+    pub fn set_professionals(&mut self, names: &[String]) {
+        let mut full: Vec<String> = vec![];
+        for raw in names {
+            let tokens = parse_name(raw);
+            if tokens.len() > 1 && tokens.iter().filter(|t| significant_token(t)).count() > 1 {
+                let name = tokens.join(" ");
+                if !full.contains(&name) {
+                    full.push(name);
+                }
+            }
+        }
+        if full.is_empty() {
+            return;
+        }
+        let mut alternatives: Vec<String> = vec![];
+        for n in &full {
+            let p = fuzzy_text_pattern(n, NAME_SPACE);
+            if !alternatives.contains(&p) {
+                alternatives.push(p);
+            }
+        }
+        by_length_desc(&mut alternatives);
+        self.professional_re = Some(re(&format!(r"(?i)(?<![\w])(?:{})(?![\w])", alternatives.join("|"))));
+    }
+}
+
+static NON_NAME_NORM: LazyLock<HashSet<String>> =
+    LazyLock::new(|| rules::NON_NAME_WORDS.iter().map(|w| norm(w)).collect());
+static TITLES_NORM: LazyLock<HashSet<String>> = LazyLock::new(|| rules::TITLES.iter().map(|w| norm(w)).collect());
+
+fn is_particle(word: &str) -> bool {
+    rules::PARTICLES.contains(&word.to_lowercase().as_str())
+}
+
+fn is_initial(token: &str) -> bool {
+    rules::INITIAL_RE.is_match(token).unwrap_or(false)
+}
+
+pub fn significant_token(token: &str) -> bool {
+    let plain = token.trim_matches(['.', ',', '\'', '’', '-']);
+    chars(plain) >= 3 && !is_particle(plain) && !NON_NAME_NORM.contains(&norm(plain)) && !is_initial(token)
+}
+
+/// Secuencia de palabras que forman un nombre propio al inicio de `raw`.
+pub fn parse_name(raw: &str) -> Vec<String> {
+    let replaced = raw.replace(',', " , ");
+    let mut tokens: Vec<&str> = replaced.split_whitespace().collect();
+    let mut out: Vec<String> = vec![];
+    let mut comma_used = false;
+    while tokens.first().is_some_and(|t| TITLES_NORM.contains(&norm(t.trim_end_matches('.')))) {
+        tokens.remove(0);
+    }
+    for tok in tokens {
+        if tok == "," {
+            if !out.is_empty() && !comma_used && out.len() <= 3 {
+                comma_used = true;
+                continue;
+            }
+            break;
+        }
+        let bare = tok.trim_end_matches(['.', ':', ';']);
+        if bare.is_empty() {
+            break;
+        }
+        if !out.is_empty() && is_particle(bare) && tok == bare {
+            out.push(bare.into());
+            continue;
+        }
+        if is_initial(tok) {
+            out.push(tok.into());
+            continue;
+        }
+        if !rules::NAME_TOKEN_RE.is_match(bare).unwrap_or(false) || NON_NAME_NORM.contains(&norm(bare)) {
+            break;
+        }
+        out.push(bare.into());
+        if tok != bare || out.len() >= 7 {
+            break;
+        }
+    }
+    while out.last().is_some_and(|t| is_particle(t)) {
+        out.pop();
+    }
+    if !out.iter().any(|t| significant_token(t)) {
+        return vec![];
+    }
+    out
+}
+
+// --------------------------------------------------------------------------- valores rotulados
+
+static ID_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z]{0,4}[\s.\-]?\d[\dA-Za-z.\-/]*"));
+static GLUED_WORD_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?<=\d)[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}.*$"));
+static PHONE_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\+?\(?\d[\d\s().\-]{5,22}\d"));
+
+fn cut_value(rest: &str) -> String {
+    let mut rest = rest;
+    if let Some(m) = rules::VALUE_STOP_RE.find(rest).ok().flatten() {
+        rest = &rest[..m.start()];
+    }
+    if let Some(m) = rules::NEXT_LABEL_RE.find(rest).ok().flatten() {
+        if m.start() > 0 {
+            rest = &rest[..m.start()];
+        }
+    }
+    rest.trim().to_string()
+}
+
+fn match_date(value: &str) -> Option<String> {
+    for pattern in rules::DATE_PATTERNS.iter() {
+        if let Some(m) = pattern.find(value).ok().flatten() {
+            if chars(&value[..m.start()]) <= 2 {
+                return Some(m.as_str().into());
+            }
+        }
+    }
+    None
+}
+
+/// Líneas inmediatamente anteriores a una línea de profesión ("Médico Cirujano"): la firma.
+fn signature_lines(text: &str) -> Vec<(usize, usize)> {
+    let mut lines = vec![];
+    let mut previous: Option<(usize, usize)> = None;
+    let mut pos = 0;
+    for line in text.split('\n') {
+        let end = pos + line.len();
+        if !line.trim().is_empty() {
+            if let Some(prev) = previous {
+                if rules::PROFESSION_LINE_RE.is_match(line).unwrap_or(false) {
+                    lines.push(prev);
+                }
+            }
+            previous = Some((pos, end));
+        }
+        pos = end + 1;
+    }
+    lines
+}
+
+fn signature_names(text: &str) -> Vec<String> {
+    let mut names = vec![];
+    for (start, end) in signature_lines(text) {
+        let line = text[start..end].trim().trim_end_matches('.');
+        let tokens = parse_name(line);
+        let plain = line.replace(',', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        if tokens.len() >= 2 && tokens.join(" ") == plain {
+            names.push(line.to_string());
+        }
+    }
+    names
+}
+
+static COMBINED: LazyLock<Vec<(Regex, Vec<LabelRule>)>> = LazyLock::new(|| {
+    [(false, false), (false, true), (true, false), (true, true)]
+        .iter()
+        .map(|&(p, a)| rules::combined_rules(p, a))
+        .collect()
+});
+
+const SIGNATURE_RULE: LabelRule = LabelRule { category: "PROFESSIONAL", kind: "name", labels: &[], colon_required: true };
+
+/// Una pasada por el texto en minúsculas; si la etiqueta queda sola al final de la línea, el
+/// valor se toma de la siguiente. `sink` recibe (regla, valor).
+fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, &str)) {
+    let length = text.len();
+    let lowered = rules::lower_same_length(text);
+    let (regex, active) = &COMBINED[(opts.anonymize_professionals as usize) * 2 + opts.anonymize_addresses as usize];
+    let signatures = signature_lines(text);
+    for caps in regex.captures_iter(&lowered).map_while(Result::ok) {
+        let m = caps.get(0).unwrap();
+        let index = (0..active.len()).find(|i| caps.name(&format!("r{i}")).is_some()).unwrap_or(0);
+        let mut rule = &active[index];
+        if rule.kind == "name" && rule.category != "PROFESSIONAL"
+            && signatures.iter().any(|(a, b)| *a <= m.start() && m.start() < *b)
+        {
+            if !opts.anonymize_professionals {
+                continue;
+            }
+            rule = &SIGNATURE_RULE;
+        }
+        let line_end = text[m.end()..].find('\n').map_or(length, |i| m.end() + i);
+        let rest = &text[m.end()..line_end];
+        let mut value = cut_value(rest);
+        if value.is_empty() && rest.trim().is_empty() && line_end < length {
+            let next_end = text[line_end + 1..].find('\n').map_or(length, |i| line_end + 1 + i);
+            value = cut_value(&text[line_end + 1..next_end]);
+        }
+        if !value.is_empty() {
+            sink(rule, &value);
+        }
+    }
+}
+
+fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {
+    match rule.kind {
+        "name" => knowledge.add_name(rule.category, value),
+        "date" => {
+            if let Some(date) = match_date(value) {
+                knowledge.add_value(rule.category, &date, None);
+            }
+        }
+        "id" => {
+            if match_date(value).is_some() {
+                return;
+            }
+            let unglued = GLUED_WORD_RE.replace(value, "");
+            if let Some(m) = ID_VALUE_RE.find(&unglued).ok().flatten() {
+                if digit_count(m.as_str()) >= 3 {
+                    knowledge.add_value(rule.category, m.as_str().trim_end_matches(['.', '-', '/']), None);
+                }
+            }
+        }
+        "phone" => {
+            for m in find_all(&PHONE_VALUE_RE, value) {
+                if digit_count(m.as_str()) >= 7 {
+                    knowledge.add_value(rule.category, m.as_str().trim(), None);
+                }
+            }
+        }
+        "email" => {
+            if let Some(m) = rules::EMAIL_RE.find(value).ok().flatten() {
+                knowledge.add_value(rule.category, m.as_str(), None);
+            }
+        }
+        "address" => {
+            if value.chars().any(char::is_alphabetic) && chars(value) >= 3 {
+                knowledge.add_value(rule.category, value, None);
+            }
+        }
+        _ => knowledge.add_value(rule.category, value, None),
+    }
+}
+
+/// Nombres que las reglas identifican como profesionales (se anonimicen o no).
+pub fn professional_names(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = vec![];
+    let opts = Options { anonymize_professionals: true, anonymize_addresses: false, ..Default::default() };
+    extract_labeled(text, &opts, &mut |rule, value| {
+        if rule.kind == "name" && rule.category == "PROFESSIONAL" {
+            names.push(value.to_string());
+        }
+    });
+    for pattern in rules::PROFESSIONAL_PATTERNS.iter() {
+        for caps in pattern.captures_iter(text).map_while(Result::ok) {
+            names.push(caps.name("name").unwrap().as_str().to_string());
+        }
+    }
+    names.extend(signature_names(text));
+    names
+}
+
+pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
+    let mut excluded: HashSet<String> = opts.exclude.iter().map(|v| norm(v)).collect();
+    excluded.extend(opts.exclude.iter().map(|v| norm_digits(v)).filter(|v| !v.is_empty()));
+    let mut knowledge = Knowledge::new(excluded, &opts.whitelist);
+
+    if opts.only_custom {
+        for term in &opts.custom_terms {
+            knowledge.add_custom(term);
+        }
+        return knowledge.compile();
+    }
+
+    extract_labeled(text, opts, &mut |rule, value| register_value(&mut knowledge, rule, value));
+
+    let professionals = professional_names(text);
+    knowledge.set_professionals(&professionals);
+    if opts.anonymize_professionals {
+        for name in &professionals {
+            knowledge.add_name("PROFESSIONAL", name);
+        }
+    }
+    for pattern in rules::PERSON_PATTERNS.iter() {
+        for caps in pattern.captures_iter(text).map_while(Result::ok) {
+            knowledge.add_name("PERSON", caps.name("name").unwrap().as_str());
+        }
+    }
+    if identifiers::resolver_region(&opts.region).is_some() {
+        for hit in identifiers::contextuales(text) {
+            let (category, label) = identifier_category(&hit.etiqueta);
+            knowledge.add_value(category, &hit.texto, label);
+        }
+    }
+    for term in &opts.custom_terms {
+        knowledge.add_custom(term);
+    }
+    knowledge.compile()
+}
+
+fn identifier_category(etiqueta: &str) -> (&'static str, Option<&str>) {
+    if etiqueta == "FICHA_CLINICA" { ("RECORD", None) } else { ("ID", Some(etiqueta)) }
+}
+
+fn localized_label(specific: &str, lang: &str) -> String {
+    match (specific, lang) {
+        ("PASAPORTE", "en") => "PASSPORT".into(),
+        ("NUMERO", "en") => "NUMBER".into(),
+        _ => specific.into(),
+    }
+}
+
+// --------------------------------------------------------------------------- redacción
+
+/// Regex de literales, tabla de búsqueda y función de clave.
+type LiteralTable<'a> = (&'a Option<Regex>, &'a HashMap<String, Vec<usize>>, fn(&str) -> String);
+
+#[derive(Debug, Clone)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+    pub category: String,
+    pub key: String,
+    pub label: Option<String>,
+    pub rank: u8,
+}
+
+static DIGIT_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\d").unwrap());
+static URL_HINT_RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)www\.|https?://").unwrap());
+static JOINABLE_GAP: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?i)^[\s,]*(?:(?:de|del|la|las|los|y|e|van|von|da|di)[\s,]+)*$").unwrap()
+});
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Entity {
+    pub category: String,
+    pub placeholder: String,
+    pub values: Vec<String>,
+    pub count: usize,
+}
+
+pub struct Redactor {
+    knowledge: Knowledge,
+    opts: Options,
+    lang: String,
+    countries: Option<HashSet<String>>,
+    numbers: HashMap<(String, String), usize>,
+    per_category: HashMap<String, usize>,
+    report: Vec<Entity>,
+    report_index: HashMap<String, usize>,
+}
+
+fn upper_first(text: &str) -> bool {
+    text.chars().next().is_some_and(char::is_uppercase)
+}
+
+impl Redactor {
+    pub fn new(knowledge: Knowledge, opts: Options, lang: &str) -> Self {
+        let lang = if lang::SUPPORTED_LANGUAGES.contains(&lang) { lang } else { "es" };
+        Redactor {
+            countries: identifiers::resolver_region(&opts.region),
+            knowledge,
+            opts,
+            lang: lang.into(),
+            numbers: HashMap::new(),
+            per_category: HashMap::new(),
+            report: vec![],
+            report_index: HashMap::new(),
+        }
+    }
+
+    pub fn placeholder(&mut self, category: &str, key: &str, specific: Option<&str>) -> String {
+        let label = match specific {
+            Some(s) => localized_label(s, &self.lang),
+            None => lang::placeholder(&self.lang, category).map_or_else(|| category.to_string(), String::from),
+        };
+        if self.opts.replacement_style == "tag" {
+            return format!("[{label}]");
+        }
+        let number_key = (label.clone(), key.to_string());
+        if !self.numbers.contains_key(&number_key) {
+            let n = self.per_category.entry(label.clone()).or_default();
+            *n += 1;
+            self.numbers.insert(number_key.clone(), *n);
+        }
+        format!("[{label}_{}]", self.numbers[&number_key])
+    }
+
+    fn literal_spans(&self, text: &str, spans: &mut Vec<Span>) {
+        let kn = &self.knowledge;
+        let span_for = |start, end, lit: &Literal| Span {
+            start,
+            end,
+            category: lit.category.clone(),
+            key: lit.key.clone(),
+            label: lit.label.clone(),
+            rank: if lit.label.is_some() { 1 } else { 2 },
+        };
+        for matcher in [&kn.term_matcher, &kn.digit_matcher].into_iter().flatten() {
+            for (start, end, candidates) in matcher.find(text) {
+                let upper = upper_first(&text[start..]);
+                if let Some(lit) =
+                    candidates.iter().map(|&i| &kn.literals[i]).find(|l| !(l.name_token && !upper))
+                {
+                    spans.push(span_for(start, end, lit));
+                }
+            }
+        }
+        let tables: [LiteralTable; 2] =
+            [(&kn.text_re, &kn.text_lookup, lookup_key), (&kn.digit_re, &kn.digit_lookup, norm_digits)];
+        for (regex, table, keyfn) in tables {
+            let Some(regex) = regex else { continue };
+            for m in find_all(regex, text) {
+                let found = m.as_str();
+                let Some(ids) = table.get(&keyfn(found)) else { continue };
+                if let Some(lit) = ids.iter().map(|&i| &kn.literals[i]).find(|l| !(l.name_token && !upper_first(found))) {
+                    spans.push(span_for(m.start(), m.end(), lit));
+                }
+            }
+        }
+    }
+
+    fn find_spans(&self, text: &str) -> Vec<Span> {
+        let mut spans = vec![];
+        self.literal_spans(text, &mut spans);
+        if self.opts.only_custom {
+            return spans;
+        }
+        let has_digit = DIGIT_RE.is_match(text);
+        if text.contains('@') {
+            self.pattern_spans(text, &mut spans, &rules::EMAIL_RE, "EMAIL", false);
+        }
+        if URL_HINT_RE.is_match(text) {
+            self.pattern_spans(text, &mut spans, &rules::URL_RE, "URL", false);
+        }
+        if has_digit {
+            self.digit_spans(text, &mut spans);
+        }
+        if (self.countries.is_some() || self.opts.aggressive_numbers)
+            && rules::ID_CANDIDATE_RE.is_match(text).unwrap_or(false)
+        {
+            self.identifier_spans(text, &mut spans);
+        }
+        let mut spans = self.professional_context(text, spans);
+        if let Some(wl) = &self.knowledge.whitelist_re {
+            if !spans.is_empty() {
+                let allowed: Vec<(usize, usize)> = find_all(wl, text).map(|m| (m.start(), m.end())).collect();
+                if !allowed.is_empty() {
+                    spans.retain(|s| !allowed.iter().any(|(a, b)| *a <= s.start && s.end <= *b));
+                }
+            }
+        }
+        spans
+    }
+
+    /// Un apellido compartido con el paciente dentro del nombre de un profesional no se oculta
+    /// como [PACIENTE]: queda visible o, si se anonimizan profesionales, lleva su marcador.
+    fn professional_context(&self, text: &str, spans: Vec<Span>) -> Vec<Span> {
+        if !spans.iter().any(|s| is_name_category(&s.category) && s.category != "PROFESSIONAL") {
+            return spans;
+        }
+        let mut ranges: Vec<(usize, usize)> = vec![];
+        for pattern in rules::PROFESSIONAL_PATTERNS.iter() {
+            for caps in pattern.captures_iter(text).map_while(Result::ok) {
+                let n = caps.name("name").unwrap();
+                ranges.push((n.start(), n.end()));
+            }
+        }
+        if let Some(pro) = &self.knowledge.professional_re {
+            ranges.extend(find_all(pro, text).map(|m| (m.start(), m.end())));
+        }
+        if ranges.is_empty() {
+            return spans;
+        }
+        let mut out = vec![];
+        for span in spans {
+            let inside = is_name_category(&span.category)
+                && span.category != "PROFESSIONAL"
+                && text[span.start..span.end].split_whitespace().count() == 1
+                && ranges.iter().any(|(a, b)| *a <= span.start && span.end <= *b);
+            if !inside {
+                out.push(span);
+            } else if self.opts.anonymize_professionals {
+                match self.knowledge.professional_key(&text[span.start..span.end]) {
+                    Some(key) => out.push(Span { category: "PROFESSIONAL".into(), key, label: None, ..span }),
+                    None => out.push(span),
+                }
+            }
+        }
+        out
+    }
+
+    fn pattern_spans(&self, text: &str, spans: &mut Vec<Span>, regex: &Regex, category: &str, digits: bool) {
+        for m in find_all(regex, text) {
+            let value = m.as_str();
+            if self.knowledge.is_excluded(value) {
+                continue;
+            }
+            let canon = if digits { norm_digits(value) } else { norm(value) };
+            spans.push(Span {
+                start: m.start(),
+                end: m.end(),
+                category: category.into(),
+                key: format!("{category}:{canon}"),
+                label: None,
+                rank: 2,
+            });
+        }
+    }
+
+    fn digit_spans(&self, text: &str, spans: &mut Vec<Span>) {
+        if rules::IP_HINT_RE.is_match(text).unwrap_or(false) {
+            self.pattern_spans(text, spans, &rules::IP_RE, "IP", false);
+        }
+        if rules::ID_CANDIDATE_RE.is_match(text).unwrap_or(false) {
+            for regex in rules::ID_PATTERNS.iter() {
+                self.pattern_spans(text, spans, regex, "ID", true);
+            }
+            for regex in rules::PHONE_PATTERNS.iter() {
+                self.pattern_spans(text, spans, regex, "PHONE", true);
+            }
+        }
+        if self.opts.anonymize_addresses {
+            for regex in rules::ADDRESS_PATTERNS.iter() {
+                self.pattern_spans(text, spans, regex, "ADDRESS", false);
+            }
+        }
+        if self.opts.anonymize_all_dates {
+            for regex in rules::DATE_PATTERNS.iter() {
+                self.pattern_spans(text, spans, regex, "DATE", false);
+            }
+        }
+    }
+
+    fn identifier_spans(&self, text: &str, spans: &mut Vec<Span>) {
+        let mut hits: Vec<Hallazgo> = match &self.countries {
+            Some(c) => identifiers::estructurales(text, c),
+            None => vec![],
+        };
+        if self.opts.aggressive_numbers {
+            hits.extend(identifiers::agresivos(text));
+        }
+        for hit in hits {
+            if self.knowledge.is_excluded(&hit.texto) {
+                continue;
+            }
+            let (category, label) = identifier_category(&hit.etiqueta);
+            spans.push(Span {
+                start: hit.inicio,
+                end: hit.fin,
+                category: category.into(),
+                key: format!("{category}:{}", norm_digits(&hit.texto)),
+                label: label.map(String::from),
+                rank: if hit.capa == "agresiva" { 3 } else { 0 },
+            });
+        }
+    }
+
+    fn resolve(text: &str, mut spans: Vec<Span>) -> Vec<Span> {
+        // A igual longitud gana lo más específico; la capa agresiva siempre pierde.
+        spans.sort_by_key(|s| {
+            (
+                std::cmp::Reverse(chars(&text[s.start..s.end])),
+                s.rank >= 3,
+                category_priority(&s.category),
+                s.rank,
+                s.start,
+            )
+        });
+        let mut chosen: Vec<Span> = vec![];
+        for span in spans {
+            if chosen.iter().all(|c| span.end <= c.start || span.start >= c.end) {
+                chosen.push(span);
+            }
+        }
+        chosen.sort_by_key(|s| s.start);
+        chosen
+    }
+
+    fn merge_names(text: &str, spans: Vec<Span>) -> Vec<Span> {
+        let mut merged: Vec<Span> = vec![];
+        for span in spans {
+            if let Some(last) = merged.last_mut() {
+                if is_name_category(&span.category)
+                    && last.key == span.key
+                    && JOINABLE_GAP.is_match(&text[last.end..span.start])
+                {
+                    *last = Span { start: last.start, label: None, rank: 2, ..span };
+                    continue;
+                }
+            }
+            merged.push(span);
+        }
+        merged
+    }
+
+    fn spans(&self, text: &str) -> Vec<Span> {
+        Self::merge_names(text, Self::resolve(text, self.find_spans(text)))
+    }
+
+    /// Tramos a ocultar (inicio, fin en bytes, marcador), sin tocar el reporte (PDF censurado).
+    pub fn locate(&mut self, text: &str) -> Vec<(usize, usize, String)> {
+        if text.trim().is_empty() {
+            return vec![];
+        }
+        self.spans(text)
+            .into_iter()
+            .map(|s| {
+                let p = self.placeholder(&s.category, &s.key, s.label.as_deref());
+                (s.start, s.end, p)
+            })
+            .collect()
+    }
+
+    pub fn redact(&mut self, text: &str) -> String {
+        if text.trim().is_empty() {
+            return text.to_string();
+        }
+        let spans = self.spans(text);
+        if spans.is_empty() {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut pos = 0;
+        for span in spans {
+            let replacement = self.placeholder(&span.category, &span.key, span.label.as_deref());
+            out.push_str(&text[pos..span.start]);
+            out.push_str(&replacement);
+            pos = span.end;
+            let report_key = if self.opts.replacement_style != "tag" {
+                replacement.clone()
+            } else {
+                format!("{replacement}|{}", span.key)
+            };
+            let i = *self.report_index.entry(report_key).or_insert_with(|| {
+                self.report.push(Entity {
+                    category: span.category.clone(),
+                    placeholder: replacement.clone(),
+                    values: vec![],
+                    count: 0,
+                });
+                self.report.len() - 1
+            });
+            let entry = &mut self.report[i];
+            entry.count += 1;
+            let clean = text[span.start..span.end].split_whitespace().collect::<Vec<_>>().join(" ");
+            if !entry.values.contains(&clean) {
+                entry.values.push(clean);
+            }
+        }
+        out.push_str(&text[pos..]);
+        out
+    }
+
+    pub fn entities(&self) -> Vec<Entity> {
+        let mut items = self.report.clone();
+        items.sort_by(|a, b| {
+            (category_priority(&a.category), &a.placeholder).cmp(&(category_priority(&b.category), &b.placeholder))
+        });
+        items
+    }
+
+    /// Idioma de los marcadores ("es" o "en").
+    pub fn lang(&self) -> &str {
+        &self.lang
+    }
+
+    /// Regex de la lista de excepciones (el PDF censurado no tapa lo que está dentro de ella).
+    pub fn whitelist_re(&self) -> Option<&Regex> {
+        self.knowledge.whitelist_re.as_ref()
+    }
+
+    pub fn entities_json(&self) -> Value {
+        json!(self.entities())
+    }
+}

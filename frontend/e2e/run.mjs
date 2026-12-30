@@ -12,6 +12,7 @@ import { chromium } from 'playwright'
 import responsibleUse from './responsible-use.mjs'
 import ui from './ui.mjs'
 import accessibility from './accessibility.mjs'
+import tauri from './tauri.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const DIST = join(ROOT, 'dist')
@@ -43,7 +44,7 @@ const check = (ok, message) => {
 
 const browser = await chromium.launch()
 try {
-  for (const [name, suite] of [['Uso responsable', responsibleUse], ['Interfaz', ui], ['Accesibilidad (axe)', accessibility]]) {
+  for (const [name, suite] of [['Uso responsable', responsibleUse], ['Interfaz', ui], ['Accesibilidad (axe)', accessibility], ['Tauri', tauri]]) {
     console.log(`\n== ${name}`)
     await suite({ browser, url, fixture, check, screenshots })
   }

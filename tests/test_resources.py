@@ -6,6 +6,7 @@ import base64
 import json
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -72,8 +73,13 @@ def test_low_resources_uses_a_single_process(api):
 def test_ocr_is_released_after_idle(api, monkeypatch):
     released = []
     monkeypatch.setattr(resources, "IDLE_RELEASE_SECONDS", 0.2)
-    monkeypatch.setattr(ocr, "release_engines", lambda: released.append(time.monotonic()) or True)
-    wait(api, api.start_batch([{"name": "a.pdf", "data": text_pdf()}], {})["job_id"])
+    job = api.start_batch([{"name": "a.pdf", "data": text_pdf()}], {})["job_id"]
+    worker = api._worker
+    # Sólo cuenta las llamadas del hilo de esta instancia: los de otras pruebas pueden
+    # despertar a la vez (su reposo de 60 s coincide con la duración de la suite).
+    monkeypatch.setattr(ocr, "release_engines",
+                        lambda: (threading.current_thread() is worker and released.append(time.monotonic())) or True)
+    wait(api, job)
     deadline = time.monotonic() + 5
     while not released and time.monotonic() < deadline:
         time.sleep(0.05)

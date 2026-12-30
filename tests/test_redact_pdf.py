@@ -231,8 +231,8 @@ def test_pdf_prefs_are_allowed(tmp_path, monkeypatch):
 
     monkeypatch.setenv(appdata.ENV_DATA_DIR, str(tmp_path))
     store = appdata.PrefStore()
-    store.set("options", {"pdf_dpi": 300, "pdf_labels": False})
-    assert store.load()["options"] == {"pdf_dpi": 300, "pdf_labels": False}
+    store.set("options", {"pdf_dpi": 300, "pdf_labels": False, "pdf_mode": "original"})
+    assert store.load()["options"] == {"pdf_dpi": 300, "pdf_labels": False, "pdf_mode": "original"}
     store.set("options", {"pdf_dpi": 123, "pdf_labels": "si"})
     assert store.load()["options"] == {}
 
@@ -259,3 +259,659 @@ def test_only_custom_words_in_redacted_pdf():
     assert report["redactions"] == 2 and report["unlocated"] == []  # línea del paciente y evolución
     out_all, report_all = redact_pdf(data, doc, {"region": "CL"}, labels=False)
     assert report_all["redactions"] > report["redactions"]  # en modo normal también RUT, nombre completo...
+
+
+# --------------------------------------------------------------------------- fallos: censura segura
+
+def _light_fraction(data: bytes, index: int = 0, top_share: float = 1.0) -> float:
+    """Fracción de píxeles claros (de la parte superior de la página, si `top_share` < 1)."""
+    img = pdfium.PdfDocument(data)[index].render(scale=1.0).to_pil().convert("L")
+    img = img.crop((0, 0, img.width, int(img.height * top_share)))
+    hist = img.histogram()
+    return sum(hist[101:]) / (img.width * img.height)
+
+
+def _failing_ocr(*_args, **_kwargs):
+    raise RuntimeError("ocr_failed (simulado)")
+
+
+def _empty_ocr(*_args, **_kwargs):
+    """Revisión de Codex: el OCR responde bien pero sin ninguna palabra."""
+    return []
+
+
+def _as_ocr(doc):
+    for page in doc.pages:
+        page.ocr = True
+    doc.ocr_engine = "tesseract"
+    return doc
+
+
+@pytest.mark.parametrize("broken_ocr", [_failing_ocr, _empty_ocr])
+def test_page_whose_ocr_fails_is_hidden_entirely(monkeypatch, broken_ocr):
+    """Si no se pueden ubicar las palabras (el OCR falla o vuelve vacío), la página sale tapada entera."""
+    data = make_pdf()
+    out, report = redact(data)
+    assert report["redactions"] >= 1 and report["pages_hidden"] == 0
+    assert _light_fraction(out) > 0.5
+    monkeypatch.setattr(ocr, "ocr_word_lines", broken_ocr)
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out) < 0.001, "la página con OCR fallido no debe mostrar su contenido"
+    assert report["page_errors"] == [1] and report["pages_hidden"] == 1 and report["pages"] == 1
+
+
+@pytest.mark.parametrize("broken_ocr", [_failing_ocr, _empty_ocr])
+def test_combined_export_hides_only_the_failing_page(monkeypatch, broken_ocr):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", broken_ocr)
+    d1, d2 = make_pdf(), make_pdf(name="Qwmzk Ylbertso Prueba")
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    doc2 = _as_ocr(load_bytes("dos.pdf", d2, ocr_mode="off"))
+    out, report = redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
+    assert report["page_errors"] == [2] and report["pages_hidden"] == 1
+
+
+def _text_words(page, _engine):
+    """OCR falso: las palabras de la capa de texto, agrupadas por línea (como ocr_word_lines)."""
+    lines: dict[int, list] = {}
+    for w in page.extract_words():
+        lines.setdefault(round(w["top"]), []).append((w["text"], w["x0"], w["top"], w["x1"], w["bottom"]))
+    return [lines[k] for k in sorted(lines)]
+
+
+def _partial_ocr(page, engine):
+    """Revisión de Codex: el OCR sólo devuelve la línea del diagnóstico (sin datos del paciente)."""
+    return _text_words(page, engine)[2:3]
+
+
+def test_page_whose_ocr_loses_the_patient_is_hidden(monkeypatch):
+    data = make_pdf()
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    monkeypatch.setattr(ocr, "ocr_word_lines", _text_words)
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert report["redactions"] >= 2 and report["pages_hidden"] == 0, report
+    assert _light_fraction(out) > 0.5
+    monkeypatch.setattr(ocr, "ocr_word_lines", _partial_ocr)
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out) < 0.001, "la página con datos sin ubicar no debe mostrarse"
+    assert report["page_errors"] == [1] and report["pages_hidden"] == 1
+
+
+def test_same_name_on_two_pages_partial_ocr_hides_only_that_page(monkeypatch):
+    """El nombre ubicado en la página 1 no cubre la página 2: se revisa página por página."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    calls = []
+
+    def first_full_then_partial(page, engine):
+        calls.append(1)
+        return _text_words(page, engine) if len(calls) == 1 else _partial_ocr(page, engine)
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", first_full_then_partial)
+    d1, d2 = make_pdf(), make_pdf()
+    doc1 = _as_ocr(load_bytes("uno.pdf", d1, ocr_mode="off"))
+    doc2 = _as_ocr(load_bytes("dos.pdf", d2, ocr_mode="off"))
+    out, report = redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
+    assert report["page_errors"] == [2] and report["pages_hidden"] == 1
+
+
+def _drop_last_line(page, engine):
+    """Revisión de Codex: el OCR pierde sólo la última línea (la segunda aparición del paciente)."""
+    return _text_words(page, engine)[:-1]
+
+
+REPEATED = [("Paciente: " + NAME, 550)]
+
+
+def test_losing_the_second_occurrence_of_the_patient_hides_the_page(monkeypatch):
+    data = make_pdf(extra=REPEATED)
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    monkeypatch.setattr(ocr, "ocr_word_lines", _text_words)
+    _, control = redact_pdf(data, doc, {"region": "CL"})
+    assert control["pages_hidden"] == 0, control
+    monkeypatch.setattr(ocr, "ocr_word_lines", _drop_last_line)
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert report["redactions"] < control["redactions"], "el OCR falso debe perder una aparición"
+    assert _light_fraction(out) < 0.001, "una aparición sin tapar no debe quedar visible"
+    assert report["page_errors"] == [1] and report["pages_hidden"] == 1
+
+
+def test_combined_export_losing_a_repeated_occurrence_hides_that_page(monkeypatch):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", _drop_last_line)
+    d1, d2 = make_pdf(), make_pdf(extra=REPEATED)
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    doc2 = _as_ocr(load_bytes("dos.pdf", d2, ocr_mode="off"))
+    out, report = redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
+    assert report["page_errors"] == [2] and report["pages_hidden"] == 1
+
+
+def _repeat_first_instead_of_last(page, engine):
+    """Revisión de Codex: el OCR pierde la última línea y repite la primera en el mismo lugar."""
+    lines = _text_words(page, engine)
+    return lines[:-1] + [lines[0]]
+
+
+def test_two_detections_in_the_same_place_do_not_cover_two_occurrences(monkeypatch):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", _repeat_first_instead_of_last)
+    data = make_pdf(extra=REPEATED)
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out) < 0.001, "la segunda aparición quedaría visible"
+    assert report["page_errors"] == [1] and report["pages_hidden"] == 1
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
+    assert report["page_errors"] == [2]
+
+
+def _repeat_first_shifted(page, engine):
+    """Revisión de Codex: la copia de la primera línea, corrida 0,25 pt, en vez de la última."""
+    lines = _text_words(page, engine)
+    shifted = [(t, x0 + 0.25, top, x1 + 0.25, bottom) for t, x0, top, x1, bottom in lines[0]]
+    return lines[:-1] + [shifted]
+
+
+def test_a_slightly_shifted_duplicate_does_not_cover_a_lost_occurrence(monkeypatch):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", _repeat_first_shifted)
+    data = make_pdf(extra=REPEATED)
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out) < 0.001 and report["page_errors"] == [1]
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
+    assert report["page_errors"] == [2]
+
+
+def test_two_real_occurrences_on_close_lines_are_two_zones(monkeypatch):
+    """Control: dos líneas reales cercanas (sin solaparse) son dos apariciones bien tapadas."""
+    monkeypatch.setattr(ocr, "ocr_word_lines", _text_words)
+    data = make_pdf(extra=[("Paciente: " + NAME, 550), ("Paciente: " + NAME, 535)])
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert report["pages_hidden"] == 0 and not report["page_errors"], report
+    assert _light_fraction(out) > 0.5
+
+
+def _faint_scan():
+    """Revisión de Codex: escaneo de muy bajo contraste (texto gris 225 sobre blanco)."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (1240, 1754), "white")
+    ImageDraw.Draw(img).text((100, 200), "Paciente: " + NAME, fill=(225, 225, 225),
+                             font=ImageFont.load_default(size=45))
+    return img
+
+
+def _mixed_pdf(faint: bool = False) -> bytes:
+    """Revisión de Codex: página 1 con capa de texto (sin datos del paciente), página 2 escaneada
+    (imagen sin texto) con el paciente, página 3 en blanco de verdad."""
+    from PIL import Image
+
+    buf = io.BytesIO()
+    c = canvas_mod.Canvas(buf)
+    c.setFont("Helvetica", 14)
+    c.drawString(80, 700, "Diagnostico: Neumonia adquirida en la comunidad.")
+    c.drawString(80, 680, "Evolucion favorable con tratamiento antibiotico.")
+    c.showPage()
+    c.save()
+    scan = _faint_scan() if faint else pdfium.PdfDocument(make_pdf())[0].render(scale=2).to_pil().convert("RGB")
+    scan_pdf = io.BytesIO()
+    scan.save(scan_pdf, "PDF", resolution=144)
+    blank_pdf = io.BytesIO()
+    Image.new("RGB", scan.size, "white").save(blank_pdf, "PDF", resolution=144)
+    out = pdfium.PdfDocument.new()
+    for part in (buf.getvalue(), scan_pdf.getvalue(), blank_pdf.getvalue()):
+        out.import_pages(pdfium.PdfDocument(part))
+    data = io.BytesIO()
+    out.save(data)
+    return data.getvalue()
+
+
+def _first_read(monkeypatch, scan_result):
+    """La primera lectura usa un OCR falso: `scan_result` para la página escaneada."""
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+
+    def ocr_page(pdf_page, _engine=None):
+        if pdf_page.page_number == 2:
+            if isinstance(scan_result, Exception):
+                raise scan_result
+            return scan_result
+        return []
+
+    monkeypatch.setattr(ocr, "ocr_page", ocr_page)
+
+
+def _uniform(data: bytes, index: int) -> int | None:
+    """El valor de gris si la página es de un solo color; si no, None."""
+    low, high = pdfium.PdfDocument(data)[index].render(scale=1.0).to_pil().convert("L").getextrema()
+    return low if low == high else None
+
+
+@pytest.mark.parametrize("faint", [False, True])
+@pytest.mark.parametrize("scan_result", [[], RuntimeError("motor caído (simulado)")])
+def test_a_scanned_page_whose_first_ocr_saw_nothing_is_hidden(monkeypatch, scan_result, faint):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _mixed_pdf(faint)
+    _first_read(monkeypatch, scan_result)
+    doc = load_bytes("mixto.pdf", data, ocr_mode="auto")
+    assert doc.pages[1].empty and not doc.pages[1].ocr, "la lectura no vio nada en el escaneo"
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5, "la página con capa de texto se ve"
+    assert _light_fraction(out, 1) < 0.001, "el escaneo sin texto verificable no debe mostrarse"
+    assert _uniform(out, 1) == 0, "el escaneo sale negro uniforme (sin restos legibles)"
+    assert _uniform(out, 2) == 255, "la página realmente blanca sale blanca uniforme"
+    assert report["page_errors"] == [2] and report["pages_hidden"] == 1
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _uniform(out, 2) == 0 and _uniform(out, 3) == 255
+    assert report["page_errors"] == [3]
+
+
+LONG_FOOTER = "Informe clinico confidencial - Pagina 2"
+
+
+def _hybrid_pdf(footer: bool | str, strip: bool = False) -> bytes:
+    """Revisión de Codex: página 1 con capa de texto; página 2 con un escaneo de página completa
+    (el paciente en negro) y, opcionalmente, un pie de página con texto nativo."""
+    from reportlab.lib.utils import ImageReader
+
+    scan = pdfium.PdfDocument(make_pdf())[0].render(scale=2).to_pil().convert("RGB")
+    buf = io.BytesIO()
+    c = canvas_mod.Canvas(buf, pagesize=(595, 842))
+    c.setFont("Helvetica", 14)
+    c.drawString(80, 700, "Diagnostico: Neumonia adquirida en la comunidad.")
+    c.drawString(80, 680, "Evolucion favorable con tratamiento antibiotico.")
+    c.showPage()
+    if strip:  # franja escaneada arriba (21 % de la página) con el paciente
+        band = scan.crop((0, 0, scan.width, scan.height * 180 // 842))
+        c.drawImage(ImageReader(band), 0, 842 - 180, width=595, height=180)
+    else:
+        c.drawImage(ImageReader(scan), 0, 0, width=595, height=842)
+    if footer:
+        c.setFont("Helvetica", 10)
+        c.drawString(45, 32, footer if isinstance(footer, str) else "Pagina 2")
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("footer", [True, False])
+@pytest.mark.parametrize("scan_result", [[], RuntimeError("motor caído (simulado)")])
+def test_a_scan_with_a_native_footer_whose_first_ocr_failed_is_hidden(monkeypatch, scan_result, footer):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _hybrid_pdf(footer)
+    _first_read(monkeypatch, scan_result)
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="auto")
+    assert doc.pages[1].ocr_failed and not doc.pages[1].ocr
+    assert doc.pages[1].empty is not footer, "con pie, la página conserva su texto nativo"
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5
+    assert _uniform(out, 1) == 0, "el escaneo no verificado no debe mostrarse"
+    assert report["page_errors"] == [2] and report["pages_hidden"] == 1
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) > 0.5 and _uniform(out, 2) == 0
+    assert report["page_errors"] == [3]
+
+
+def test_a_scan_whose_ocr_only_reads_the_native_footer_is_hidden(monkeypatch):
+    """Revisión de Codex: el OCR sólo lee el pie «Pagina 2»; la imagen con el paciente quedó sin
+    leer y no debe exportarse aunque el pie se ubique bien."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _hybrid_pdf(footer=True)
+    _first_read(monkeypatch, ["Pagina 2"])
+
+    def footer_only(page, engine):
+        return [line for line in _text_words(page, engine) if line[0][2] > 700]
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", footer_only)
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="auto")
+    assert doc.pages[1].ocr_failed and not doc.pages[1].ocr
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _uniform(out, 1) == 0
+    assert report["page_errors"] == [2]
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _uniform(out, 2) == 0 and report["page_errors"] == [3]
+
+
+def test_ocr_that_adds_text_to_a_footer_page_is_used_normally(monkeypatch):
+    """Control: si el OCR lee la imagen además del pie, la página se usa como OCR normal."""
+    data = _hybrid_pdf(footer=True)
+    _first_read(monkeypatch, ["Paciente: " + NAME, "Pagina 2"])
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="auto")
+    assert doc.pages[1].ocr and not doc.pages[1].ocr_failed
+
+
+def test_a_scan_with_a_long_native_footer_is_covered_without_ocr(monkeypatch):
+    """Revisión de Codex: con un pie de 25 caracteres o más, el modo automático no hace OCR y el
+    escaneo no se verifica. Al exportar se tapa la imagen (la página de texto sigue visible)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _hybrid_pdf(LONG_FOOTER)
+
+    def no_ocr(*_a, **_k):
+        raise AssertionError("no debía hacer OCR")
+
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+    monkeypatch.setattr(ocr, "ocr_page", no_ocr)
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="auto")
+    assert not doc.pages[1].ocr and not doc.pages[1].ocr_failed and not doc.pages[1].empty
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5, "la página de texto se ve"
+    assert _light_fraction(out, 1) < 0.001, "el escaneo no verificado no debe mostrarse"
+    assert report["images_covered"] == 1 and report["page_errors"] == []
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 2) < 0.001
+
+
+def test_forced_ocr_that_only_reads_a_long_footer_hides_the_scan(monkeypatch):
+    data = _hybrid_pdf(LONG_FOOTER)
+    _first_read(monkeypatch, [LONG_FOOTER])
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="force")
+    assert doc.pages[1].ocr_failed and not doc.pages[1].ocr
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 1) < 0.001 and 2 in report["page_errors"]
+
+
+def test_forced_ocr_matching_a_short_text_page_without_image_keeps_it(monkeypatch):
+    """Revisión de Codex (regresión): una página sólo de texto breve, sin imagen, cuyo OCR
+    coincide con el texto nativo no se tapa."""
+    buf = io.BytesIO()
+    c = canvas_mod.Canvas(buf)
+    c.setFont("Helvetica", 14)
+    c.drawString(80, 700, "Informe clinico normal")
+    c.showPage()
+    c.save()
+    data = buf.getvalue()
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+    monkeypatch.setattr(ocr, "ocr_page", lambda *_a, **_k: ["Informe clinico normal"])
+    doc = load_bytes("breve.pdf", data, ocr_mode="force")
+    assert not doc.pages[0].ocr_failed
+    monkeypatch.setattr(ocr, "ocr_word_lines", _text_words)
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert report["page_errors"] == [] and _light_fraction(out) > 0.5
+
+
+def test_forced_ocr_that_only_reads_the_footer_hides_a_small_scanned_strip(monkeypatch):
+    """Revisión de Codex: una franja escaneada (21 % de la página) con el paciente y un pie largo
+    que el OCR sí lee. La franja no se verificó: la página se tapa (individual y agrupada)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _hybrid_pdf(LONG_FOOTER, strip=True)
+    _first_read(monkeypatch, [LONG_FOOTER])
+
+    def footer_only(page, engine):
+        return [line for line in _text_words(page, engine) if line[0][2] > 700]
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", footer_only)
+    doc = load_bytes("franja.pdf", data, ocr_mode="force")
+    assert doc.pages[1].ocr_failed and not doc.pages[1].ocr
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _uniform(out, 1) == 0 and 2 in report["page_errors"]
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _uniform(out, 2) == 0 and 3 in report["page_errors"]
+
+
+@pytest.mark.parametrize("strip", [True, False])
+def test_a_misread_footer_is_not_evidence_that_the_scan_was_read(monkeypatch, strip):
+    """Revisión de Codex: el OCR sólo lee el pie y con una letra mal («Paglna»). La palabra nueva
+    hace aceptar el OCR, pero ninguna caja leída cae en la imagen fuera del texto nativo: la imagen
+    se tapa (individual y agrupada)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    misread = LONG_FOOTER.replace("Pagina", "Paglna")
+    data = _hybrid_pdf(LONG_FOOTER, strip=strip)
+    _first_read(monkeypatch, [misread])
+
+    def footer_only(page, engine):
+        return [line for line in _text_words(page, engine) if line[0][2] > 700]
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", footer_only)
+    doc = load_bytes("franja.pdf", data, ocr_mode="force")
+    assert doc.pages[1].ocr, "la palabra mal leída hace aceptar el OCR"
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    top = _light_fraction(out, 1, top_share=0.2)
+    assert top < 0.001, "la imagen no leída no debe mostrarse"
+    assert report["images_covered"] == 1
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 2, top_share=0.2) < 0.001 and _light_fraction(out, 0) > 0.5
+
+
+def test_an_ocr_word_inside_the_scan_keeps_it_visible(monkeypatch):
+    """Control: si el OCR ubica palabras dentro de la imagen, la imagen no se tapa entera."""
+    data = _hybrid_pdf(LONG_FOOTER, strip=True)
+    _first_read(monkeypatch, ["Hallazgo", LONG_FOOTER])
+
+    def with_scan_line(page, engine):
+        return [[("Hallazgo", 80, 135, 150, 150)], *_text_words(page, engine)]
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", with_scan_line)
+    doc = load_bytes("franja.pdf", data, ocr_mode="force")
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert "images_covered" not in report and 2 not in report["page_errors"]
+
+
+def _light_in_ink_box(original: bytes, index_in: int, out: bytes, index_out: int,
+                      band: tuple[int, int]) -> int:
+    """Píxeles claros de la salida dentro del rectángulo que ocupa la tinta del original en la franja
+    `band` (top, bottom en puntos). 0 = el rectángulo quedó tapado entero, fondo incluido."""
+    src = pdfium.PdfDocument(original)[index_in].render(scale=1.0).to_pil().convert("L")
+    dst = pdfium.PdfDocument(out)[index_out].render(scale=1.0).to_pil().convert("L")
+    ink = [(x, y) for y in range(*band) for x in range(src.width) if src.getpixel((x, y)) < 128]
+    assert ink, "la franja del original debe tener tinta"
+    x0, x1 = min(x for x, _ in ink), max(x for x, _ in ink)
+    y0, y1 = min(y for _, y in ink), max(y for _, y in ink)
+    return sum(dst.getpixel((x, y)) > 128 for y in range(y0, y1 + 1) for x in range(x0, x1 + 1))
+
+
+def _tesseract_text(data: bytes, index: int) -> str | None:
+    """Relee una página con Tesseract real (None si no está instalado)."""
+    import pdfplumber
+
+    if "tesseract" not in _REAL_OCR["available_engines"]():
+        return None
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        return "\n".join(_REAL_OCR["ocr_page"](pdf.pages[index], "tesseract"))
+
+
+_REAL_OCR = {"available_engines": ocr.available_engines, "ocr_page": ocr.ocr_page}
+
+
+@pytest.mark.parametrize("strip", [False, True])
+def test_lines_the_ocr_did_not_read_inside_a_scan_are_covered(monkeypatch, strip):
+    """Revisión de Codex: el OCR sólo lee el diagnóstico y el pie; las líneas del paciente y del
+    RUT, dentro de la imagen, quedaron sin leer y se tapan con una superficie uniforme (fondo
+    incluido), individual y agrupada. El original sin tocar no pasa la misma comprobación."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _hybrid_pdf(LONG_FOOTER, strip=strip)
+    misread = LONG_FOOTER.replace("Pagina", "Paglna")
+    _first_read(monkeypatch, ["Diagnostico: Neumonia adquirida en la comunidad.", misread])
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(make_pdf())) as note:
+        scan_lines = _text_words(note.pages[0], None)
+
+    def diagnosis_and_footer(page, engine):
+        return [scan_lines[2], *[line for line in _text_words(page, engine) if line[0][2] > 700]]
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", diagnosis_and_footer)
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="force")
+    assert doc.pages[1].ocr
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    unread, diagnosis = [(128, 148), (150, 166)], (168, 186)  # «Paciente:», «RUT:» y diagnóstico
+    for band in unread:
+        assert _light_in_ink_box(data, 1, data, 1, band) > 0, "control: el original se lee"
+        assert _light_in_ink_box(data, 1, out, 1, band) == 0, "las líneas sin leer deben quedar tapadas"
+    assert _light_in_ink_box(data, 1, out, 1, diagnosis) > 0, "la línea leída sigue visible"
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    combined, _ = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert all(_light_in_ink_box(data, 1, combined, 2, band) == 0 for band in unread)
+    for pdf, index in ((out, 1), (combined, 2)):
+        text = _tesseract_text(pdf, index)
+        if text is not None:
+            assert "Vadremkuz" not in text and "15.234" not in text, text
+
+
+GAP_LINE = ["Ingreso", "     ", "RUT: 15.234.567-K", "     ", "Estable"]
+
+
+def _gap_scan(rut_color: tuple[int, int, int] = (0, 0, 0), noise: int = 0
+              ) -> tuple[bytes, dict[str, tuple[float, float, float, float]]]:
+    """Revisión de Codex: escaneo blanco 1240×1754 a 150 ppp con «Ingreso  RUT: …  Estable» en
+    negro. Devuelve el PDF y la caja (puntos) de cada tramo de texto."""
+    from PIL import Image, ImageDraw, ImageFont
+    from reportlab.lib.utils import ImageReader
+
+    img = Image.new("RGB", (1240, 1754), "white")
+    if noise:  # fondo gris con ruido, como un escaneo real
+        import random
+
+        rng = random.Random(7)
+        img.putdata([(v, v, v) for v in (240 + rng.randint(-noise, noise) for _ in range(1240 * 1754))])
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.load_default(size=50)
+    boxes, x = {}, 65.0
+    for part in GAP_LINE:
+        if part.strip():
+            left, top, right, bottom = draw.textbbox((x, 160), part, font=font)
+            boxes[part] = tuple(v * 72 / 150 for v in (left, top, right, bottom))
+            draw.text((x, 160), part, fill=rut_color if "RUT" in part else (0, 0, 0), font=font)
+        x += draw.textlength(part + " ", font=font)
+    buf = io.BytesIO()
+    c = canvas_mod.Canvas(buf, pagesize=(595.2, 841.92))
+    c.drawImage(ImageReader(img), 0, 0, width=595.2, height=841.92)
+    c.showPage()
+    c.save()
+    return buf.getvalue(), boxes
+
+
+def _light_in(data: bytes, index: int, box: tuple[float, float, float, float]) -> int:
+    """Píxeles claros dentro de `box` (puntos) en la página `index`."""
+    img = pdfium.PdfDocument(data)[index].render(scale=1.0).to_pil().convert("L")
+    x0, y0, x1, y1 = (int(v) for v in box)
+    return sum(img.getpixel((x, y)) > 128 for y in range(y0, y1 + 1) for x in range(x0, x1 + 1))
+
+
+def test_an_unread_value_between_two_read_words_is_covered(monkeypatch):
+    """Revisión de Codex: el OCR lee «Ingreso» y «Estable» pero no el RUT que hay entre ambos. Sólo
+    las palabras leídas quedan visibles; el RUT se tapa entero (individual y agrupada)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data, boxes = _gap_scan()
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+    monkeypatch.setattr(ocr, "ocr_page", lambda *_a, **_k: ["Ingreso Estable"])
+    read = [[("Ingreso", *boxes["Ingreso"]), ("Estable", *boxes["Estable"])]]
+    monkeypatch.setattr(ocr, "ocr_word_lines", lambda *_a, **_k: read)
+    doc = load_bytes("hueco.pdf", data, ocr_mode="force")
+    assert doc.pages[0].ocr
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    rut = boxes["RUT: 15.234.567-K"]
+    assert _light_in(data, 0, rut) > 0, "control: en el original se ve el RUT"
+    assert _light_in(out, 0, rut) == 0, "el RUT sin leer debe quedar tapado entero"
+    assert _light_in(out, 0, boxes["Ingreso"]) > 0 and _light_in(out, 0, boxes["Estable"]) > 0
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    combined, _ = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_in(combined, 1, rut) == 0
+    assert "15.234" in (_tesseract_text(data, 0) or "15.234"), "control: Tesseract lee el original"
+    for pdf, index in ((out, 0), (combined, 1)):
+        text = _tesseract_text(pdf, index)
+        if text is not None:
+            assert "15.234" not in text and "567" not in text, text
+
+
+def _tesseract_line(data: bytes, index: int, box: tuple[float, float, float, float]) -> str | None:
+    """Como en la revisión de Codex: recorta `box` (puntos) a 150 ppp, sube el contraste y lee con
+    Tesseract --psm 7. None si Tesseract no está instalado."""
+    import shutil
+    import subprocess
+
+    from PIL import ImageOps
+
+    cmd = shutil.which("tesseract")
+    if cmd is None:
+        return None
+    img = pdfium.PdfDocument(data)[index].render(scale=150 / 72).to_pil().convert("L")
+    crop = ImageOps.autocontrast(img.crop(tuple(int(v * 150 / 72) for v in box)))
+    buf = io.BytesIO()
+    crop.save(buf, format="PNG")
+    proc = subprocess.run([cmd, "stdin", "stdout", "--psm", "7"], input=buf.getvalue(), capture_output=True,
+                          timeout=60, check=False)
+    return proc.stdout.decode("utf-8", "replace")
+
+
+def _spread(data: bytes, index: int, box: tuple[float, float, float, float]) -> int:
+    """Diferencia entre el píxel más claro y el más oscuro dentro de `box` (0 = uniforme)."""
+    img = pdfium.PdfDocument(data)[index].render(scale=1.0).to_pil().convert("L")
+    low, high = img.crop(tuple(int(v) for v in box)).getextrema()
+    return high - low
+
+
+def test_a_faint_unread_value_is_covered_even_after_raising_contrast(monkeypatch):
+    """Revisión de Codex: el RUT en gris claro (230) entre dos palabras leídas. Debe quedar tapado
+    con una superficie uniforme: ni subiendo el contraste se recupera (individual y agrupada)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data, boxes = _gap_scan(rut_color=(230, 230, 230))
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+    monkeypatch.setattr(ocr, "ocr_page", lambda *_a, **_k: ["Ingreso Estable"])
+    read = [[("Ingreso", *boxes["Ingreso"]), ("Estable", *boxes["Estable"])]]
+    monkeypatch.setattr(ocr, "ocr_word_lines", lambda *_a, **_k: read)
+    doc = load_bytes("tenue.pdf", data, ocr_mode="force")
+    out, _ = redact_pdf(data, doc, {"region": "CL"})
+    rut = boxes["RUT: 15.234.567-K"]
+    pad = (rut[0] - 3, rut[1] - 3, rut[2] + 3, rut[3] + 3)
+    assert _spread(data, 0, rut) > 10, "control: el RUT tenue se distingue en el original"
+    assert _spread(out, 0, rut) <= 2, "el RUT tenue debe quedar bajo una superficie uniforme"
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    combined, _ = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _spread(combined, 1, rut) <= 2
+    original = _tesseract_line(data, 0, pad)
+    if original is not None:
+        assert "15.234" in original.replace(" ", ""), f"control: con contraste se lee: {original!r}"
+        for pdf, index in ((out, 0), (combined, 1)):
+            text = _tesseract_line(pdf, index, pad) or ""
+            assert "15.234" not in text.replace(" ", "") and "567" not in text, text
+
+
+def test_the_noisy_background_of_a_read_scan_is_not_covered(monkeypatch):
+    """Control: en un escaneo con fondo gris ruidoso cuyas palabras se leyeron todas, el fondo no se
+    confunde con tinta y no se tapa."""
+    data, boxes = _gap_scan(noise=4)
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+    monkeypatch.setattr(ocr, "ocr_page", lambda *_a, **_k: ["Ingreso RUT: 15.234.567-K Estable"])
+    read = [[(t, *b) for t, b in boxes.items()]]
+    monkeypatch.setattr(ocr, "ocr_word_lines", lambda *_a, **_k: read)
+    doc = load_bytes("ruido.pdf", data, ocr_mode="force")
+    out, _ = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.95, "el fondo leído no se ennegrece"

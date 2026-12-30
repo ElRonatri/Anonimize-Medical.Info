@@ -103,8 +103,6 @@
   "exportLabel": "Exportar",
   "exportCurrent": "Este documento",
   "exportAll": "Todos los documentos ({0})",
-  "exportGeneric": "Nombres de archivo genéricos",
-  "exportGenericHint": "documento_01, documento_02… Recomendado si los nombres originales contienen datos del paciente.",
   "exportFormats": {
     "md": "Markdown (.md)",
     "txt": "Texto plano (.txt)",
@@ -206,6 +204,9 @@
     "invalid_pdf": "El PDF está dañado o protegido con contraseña.",
     "read_error": "No se pudo leer el archivo.",
     "process_error": "Ocurrió un error al anonimizar el documento.",
+    "process_timeout": "El lector de PDF dejó de responder con este archivo y se cerró. La aplicación sigue funcionando.",
+    "worker_unavailable": "No se pudo iniciar el lector de PDF aislado (¿lo bloquea un antivirus?). El archivo no se procesó.",
+    "process_crashed": "El lector de PDF se cerró inesperadamente con este archivo (puede estar dañado). La aplicación sigue funcionando.",
     "empty_text": "Pega algún texto antes de anonimizar.",
     "no_document": "Primero carga un documento.",
     "clipboard_error": "No se pudo copiar al portapapeles.",
@@ -215,7 +216,8 @@
     "unsupported_format": "Formato de exportación no soportado.",
     "missing_dependency": "Falta un componente para exportar (python-docx).",
     "no_window": "La ventana de la aplicación no está disponible.",
-    "generic": "Ocurrió un error inesperado."
+    "generic": "Ocurrió un error inesperado.",
+    "privacy_check_failed": "Se bloqueó el PDF: el control de privacidad encontró un dato que no se pudo ocultar. No se guardó nada. Usa el PDF reconstruido o revisa el documento."
   },
   "showOriginal": "Ver original",
   "showOriginalHint": "Muestra en pantalla los valores originales en lugar de los marcadores, para revisar qué se ocultó. Copiar y exportar usan siempre el texto anonimizado.",
@@ -232,7 +234,7 @@
   "pdfHint": "Exportar → «PDF censurado» recrea cada PDF página por página con los datos tapados. Las páginas se guardan como imagen: el dato no queda oculto bajo el recuadro ni en el texto del archivo.",
   "pdfSaved": "PDF censurado: {0} datos tapados en {1} páginas.",
   "pdfUnlocated": "Revisa el PDF: {0} no se pudo ubicar en las páginas (sí se ocultó en el texto).",
-  "pdfPageErrors": "Algunas páginas no se pudieron analizar: revísalas.",
+  "pdfPageErrors": "Algunas páginas no se pudieron analizar y se taparon por completo en el PDF (no se muestra su contenido): revísalas.",
   "pdfEditedIgnored": "Las ediciones manuales del texto no se aplican al PDF censurado.",
   "pdfAnnotationsRemoved": {
     "one": "Se omitió {0} anotación o campo de formulario.",
@@ -279,5 +281,15 @@
   "censorUndoHint": "Ctrl+Z para deshacer ({0} s)",
   "censorUndone": "Se quitó «{0}» de palabras a censurar.",
   "lowResources": "Ahorro de recursos",
-  "lowResourcesHint": "Para equipos con poca memoria: un solo proceso y el OCR se libera apenas termina. El OCR de lotes grandes tarda más."
+  "lowResourcesHint": "Para equipos con poca memoria: un solo proceso y el OCR se libera apenas termina. El OCR de lotes grandes tarda más.",
+  "pdfMode": "Tipo de PDF",
+  "pdfModeRebuilt": "Reconstruido (recomendado)",
+  "pdfModeRebuiltTitle": "PDF nuevo con el texto anonimizado: no copia imágenes ni píxeles del original.",
+  "pdfModeOriginal": "Diseño original",
+  "pdfModeOriginalTitle": "Cada página como imagen, con los datos tapados.",
+  "pdfModeOriginalWarning": "Diseño original: conserva imágenes del documento. Lo que el sistema no pudo verificar se tapa, pero puede quedar información visual (sellos, firmas, fotos). Revisa siempre el resultado.",
+  "pdfRebuiltHint": "Exportar → «PDF censurado» crea un PDF nuevo con el texto anonimizado, página por página (títulos, párrafos y tablas). No incluye imágenes, firmas, sellos ni metadatos del original. Antes de guardar se comprueba que no quede ningún dato ocultado.",
+  "pdfRebuiltSaved": "PDF reconstruido: {0} datos ocultados en {1} páginas; control de privacidad superado.",
+  "pdfUnverifiedPages": "{0} página(s) no se pudieron leer por completo (sin texto u OCR fallido): su contenido se omitió.",
+  "pdfManualReview": "Revisa el PDF antes de compartirlo: incluye páginas leídas con OCR, que puede omitir texto."
 }

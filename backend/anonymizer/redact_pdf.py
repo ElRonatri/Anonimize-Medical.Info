@@ -26,6 +26,9 @@ from __future__ import annotations
 
 import io
 import logging
+import math
+import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -40,12 +43,27 @@ from .privacy import log_exception
 if TYPE_CHECKING:
     from pdfplumber.page import Page as PdfPage
 
+# Una página en blanco renderiza 255 en todos sus píxeles: cualquier otro valor cuenta como
+# contenido (también un escaneo de muy bajo contraste).
+INK_LEVEL = 255
+
 log = logging.getLogger(__name__)
 
 ALLOWED_DPI = (150, 200, 300)
 DEFAULT_DPI = 200
 JPEG_QUALITY = 88
 PAD = 1.2  # puntos de margen alrededor de cada dato
+# En páginas con OCR, cada imagen se revisa en celdas de este lado (puntos): una celda con tinta
+# donde no cae ninguna palabra leída no se verificó y se tapa. Tinta = algún canal más oscuro que
+# el fondo (el tono más común en las imágenes) por más de max(INK_MARGIN, 3 × su ruido); nunca se
+# exige menos que bajo CELL_INK.
+CELL_PT = 6.0
+CELL_INK = 224
+INK_MARGIN = 2
+WORD_PAD = 2.0  # margen (puntos) de cada palabra leída al decidir qué celdas cubre
+# Dos palabras leídas seguidas se protegen juntas (con el espacio entre ellas) sólo si el hueco no
+# supera esta fracción de su altura: un espacio normal. Un hueco mayor puede esconder un dato sin leer.
+WORD_GAP = 1.0
 
 Progress = Callable[[int, int], None]
 
@@ -146,6 +164,50 @@ def _rects(boxes: list[Box]) -> list[Box]:
     return [Box(r.x0 - PAD, r.top - PAD, r.x1 + PAD, r.bottom + PAD) for r in rects]
 
 
+def _literal_hits(text: str, redactor: Redactor, originals: dict[str, str]) -> list[re.Match[str]]:
+    """Apariciones literales de los valores ocultados, fuera de la lista de excepciones."""
+    pattern = compile_terms(list(originals))
+    if pattern is None:
+        return []
+    allowed: list[tuple[int, int]] = []
+    if redactor.knowledge.whitelist_re is not None:
+        allowed = [(m.start(), m.end()) for m in redactor.knowledge.whitelist_re.finditer(text)]
+    return [m for m in pattern.finditer(text) if not any(a <= m.start() and m.end() <= b for a, b in allowed)]
+
+
+def missing_on_page(page_text: str, page_map: PageMap, redactor: Redactor, originals: dict[str, str]) -> set[str]:
+    """Valores ocultados que la lectura del documento vio en esta página más veces de las que se
+    ubicaron ahora con cajas (cada aparición cuenta: dos veces el mismo nombre son dos)."""
+    seen = Counter(norm(m.group(0)) for m in _literal_hits(page_text, redactor, originals))
+    # Cada aparición necesita su propia zona en la página: detecciones que se solapan (p. ej. una
+    # línea repetida por el OCR, aunque corrida un poco) cubren una sola aparición.
+    regions: dict[str, list[Box]] = {}
+    for m in _literal_hits(page_map.text, redactor, originals):
+        boxes = [b for b in page_map.boxes[m.start():m.end()] if b is not None]
+        if boxes:
+            regions.setdefault(norm(m.group(0)), []).append(Box(
+                min(b.x0 for b in boxes), min(b.top for b in boxes),
+                max(b.x1 for b in boxes), max(b.bottom for b in boxes)))
+    return {value for value, n in seen.items() if _separate_zones(regions.get(value, [])) < n}
+
+
+def _separate_zones(boxes: list[Box]) -> int:
+    """Cuántas zonas físicas distintas forman las cajas (las que se solapan son una sola)."""
+    parent = list(range(len(boxes)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            i = parent[i]
+        return i
+
+    for i, a in enumerate(boxes):
+        for j in range(i):
+            b = boxes[j]
+            if a.x0 < b.x1 and b.x0 < a.x1 and a.top < b.bottom and b.top < a.bottom:
+                parent[root(i)] = root(j)
+    return len({root(i) for i in range(len(boxes))})
+
+
 def find_redactions(page_map: PageMap, redactor: Redactor,
                     originals: dict[str, str]) -> tuple[list[Redaction], set[str]]:
     """Tramos a tapar en una página y qué valores (normalizados) quedaron cubiertos en ella.
@@ -159,17 +221,10 @@ def find_redactions(page_map: PageMap, redactor: Redactor,
     # Red de seguridad: cada valor ya ocultado se busca también literalmente (sin tildes ni
     # mayúsculas, espacios flexibles), salvo dentro de un término de la lista de excepciones.
     covered: set[str] = set()
-    pattern = compile_terms(list(originals))
-    if pattern is not None:
-        allowed: list[tuple[int, int]] = []
-        if redactor.knowledge.whitelist_re is not None:
-            allowed = [(m.start(), m.end()) for m in redactor.knowledge.whitelist_re.finditer(text)]
-        for m in pattern.finditer(text):
-            if any(a <= m.start() and m.end() <= b for a, b in allowed):
-                continue
-            covered.add(norm(m.group(0)))
-            if not any(s < m.end() and m.start() < e for s, e, _ in spans):
-                spans.append((m.start(), m.end(), by_norm.get(norm(m.group(0)), "")))
+    for m in _literal_hits(text, redactor, originals):
+        covered.add(norm(m.group(0)))
+        if not any(s < m.end() and m.start() < e for s, e, _ in spans):
+            spans.append((m.start(), m.end(), by_norm.get(norm(m.group(0)), "")))
 
     redactions: list[Redaction] = []
     for start, end, label in sorted(spans):
@@ -181,6 +236,125 @@ def find_redactions(page_map: PageMap, redactor: Redactor,
 
 
 # --------------------------------------------------------------------------- render y salida
+
+def _image_covers(pdf_page: Any) -> list[Redaction]:
+    """Una tapa por cada imagen de la página (marco de pdfplumber, como el texto)."""
+    covers = []
+    for im in pdf_page.images:
+        box = Box(min(im["x0"], im["x1"]), min(im["top"], im["bottom"]),
+                  max(im["x0"], im["x1"]), max(im["top"], im["bottom"]))
+        if box.x1 > box.x0 and box.bottom > box.top:
+            covers.append(Redaction([box], ""))
+    return covers
+
+
+def _overlaps(a: Box, b: Box) -> bool:
+    return a.x0 < b.x1 and b.x0 < a.x1 and a.top < b.bottom and b.top < a.bottom
+
+
+def _unread_images(pdf_page: Any, lines: list[list[ocr.OcrWord]]) -> list[Redaction]:
+    """Imágenes de una página OCR sin ninguna palabra leída dentro, sin contar las que caen sobre
+    texto nativo (un pie mal leído no prueba que se leyó la imagen). Mismo marco que el OCR."""
+    native = [Box(c["x0"], c["top"], c["x1"], c["bottom"]) for c in pdf_page.chars if c["text"].strip()]
+    words = [Box(x0, top, x1, bottom) for line in lines for _t, x0, top, x1, bottom in line]
+    unread = []
+    for cover in _image_covers(pdf_page):
+        im = cover.rects[0]
+        read = any(im.x0 <= (w.x0 + w.x1) / 2 <= im.x1 and im.top <= (w.top + w.bottom) / 2 <= im.bottom
+                   and not any(_overlaps(w, n) for n in native) for w in words)
+        if not read:
+            unread.append(cover)
+    return unread
+
+
+def _read_spans(lines: list[list[ocr.OcrWord]]) -> list[Box]:
+    """Cajas de las palabras leídas; dos palabras seguidas de una línea se unen (con el espacio entre
+    ellas) sólo si el hueco no supera WORD_GAP veces su altura."""
+    spans: list[Box] = []
+    for line in lines:
+        current: Box | None = None
+        for _t, x0, top, x1, bottom in sorted(line, key=lambda w: w[1]):
+            word = Box(x0, top, x1, bottom)
+            height = max(current.bottom - current.top if current else 0.0, bottom - top)
+            if current is not None and x0 - current.x1 <= WORD_GAP * height:
+                current = Box(current.x0, min(current.top, top), max(current.x1, x1),
+                              max(current.bottom, bottom))
+            else:
+                if current is not None:
+                    spans.append(current)
+                current = word
+        if current is not None:
+            spans.append(current)
+    return spans
+
+
+def _ink_threshold(histogram: list[int]) -> int:
+    """Nivel bajo el cual un píxel es tinta, según el fondo (el tono más común) y su ruido (medido
+    sólo sobre los tonos más claros que el fondo, que no pueden ser tinta)."""
+    background = max(range(256), key=lambda v: histogram[v])
+    above = [(v, histogram[v]) for v in range(background + 1, min(256, background + 21))]
+    count = sum(c for _, c in above)
+    noise = (sum(c * (v - background) ** 2 for v, c in above) / count) ** 0.5 if count else 0.0
+    return max(CELL_INK, background - max(INK_MARGIN, math.ceil(3 * noise)))
+
+
+def _unread_ink(image: Any, scale: float, offset: tuple[float, float], pdf_page: Any,
+                lines: list[list[ocr.OcrWord]]) -> tuple[Any, int] | None:
+    """Máscara (blanco = tapar) de lo que tiene tinta dentro de las imágenes de la página y no cae
+    bajo ninguna palabra leída por el OCR: lo que muestra no se verificó. Se marca por celdas de
+    CELL_PT, más una celda alrededor (bordes suaves de las letras); cada celda se tapa entera, fondo
+    incluido (una superficie uniforme que no conserva la forma de los trazos), salvo las líneas
+    leídas. Devuelve la máscara y cuántas celdas marca,
+    o None si no hay nada que tapar. Marco del OCR."""
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+    images = _image_covers(pdf_page)
+    if not images:
+        return None
+    ox, oy = offset
+
+    def px(b: Box, pad: float = 0.0) -> tuple[float, float, float, float]:
+        return ((b.x0 - pad - ox) * scale, (b.top - pad - oy) * scale,
+                (b.x1 + pad - ox) * scale, (b.bottom + pad - oy) * scale)
+
+    n = max(1, round(CELL_PT * scale))
+    r, g, b = image.convert("RGB").split()
+    darkest = ImageChops.darker(r, ImageChops.darker(g, b))
+    area = Image.new("L", image.size, 0)
+    draw_area = ImageDraw.Draw(area)
+    for cover in images:
+        draw_area.rectangle(px(cover.rects[0]), fill=255)
+    level = _ink_threshold(darkest.histogram(mask=area))
+    ink = darkest.point(lambda v: 255 if v < level else 0)
+    read = Image.new("L", image.size, 0)
+    draw_read = ImageDraw.Draw(read)
+    for span in _read_spans(lines):
+        draw_read.rectangle(px(span, WORD_PAD), fill=255)
+    on = lambda v: 255 if v else 0  # noqa: E731
+    cells = ImageChops.subtract(ink, read).reduce(n).point(on).filter(ImageFilter.MaxFilter(3))
+    cells = ImageChops.multiply(cells, area.reduce(n).point(on))
+    box = cells.getbbox()
+    if box is None:
+        return None
+    mask = Image.new("L", image.size, 0)
+    draw_mask = ImageDraw.Draw(mask)
+    data = cells.load()
+    if data is None:
+        return None
+    count = 0
+    for j in range(box[1], box[3]):
+        for i in range(box[0], box[2]):
+            if data[i, j]:
+                count += 1
+                draw_mask.rectangle((i * n, j * n, (i + 1) * n - 1, (j + 1) * n - 1), fill=255)
+    return ImageChops.subtract(mask, read), count
+
+
+def _has_ink(image: Any) -> bool:
+    """¿La página renderizada muestra algo más que blanco puro? (cualquier canal bajo 255)."""
+    darkest: int = min(low for low, _ in image.convert("RGB").getextrema())
+    return darkest < INK_LEVEL
+
 
 def _frame_offset(page: Any, rotation: int) -> tuple[float, float]:
     """Desplazamiento de la cropbox (lo que se renderiza) en el marco de coordenadas de pdfplumber.
@@ -281,7 +455,8 @@ def _redact_sources(sources: list[tuple[bytes, Document]], result: dict[str, Any
     # Todo lo que se ocultó en el texto exportado: valor tal como apareció -> marcador.
     originals = {v: e["placeholder"] for e in result["entities"] for v in e["values"]}
     report: dict[str, Any] = {"pages": 0, "redactions": 0, "ocr_pages": 0, "annotations_removed": 0,
-                              "dpi": dpi, "unlocated": [], "page_errors": []}
+                              "dpi": dpi, "unlocated": [], "page_errors": [],
+                              "pages_hidden": 0}
     located: set[str] = set()
     output = pdfium.PdfDocument.new()
     try:
@@ -330,17 +505,34 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                 extracted = doc.pages[index] if index < len(doc.pages) else None
                 use_ocr = bool(extracted is not None and extracted.ocr and doc.ocr_engine)
                 redactions: list[Redaction] = []
+                hidden = unread = False
+                ocr_lines: list[list[ocr.OcrWord]] = []
                 try:
                     if use_ocr:
-                        page_map = map_ocr_words(ocr.ocr_word_lines(plumber.pages[index], doc.ocr_engine))
+                        ocr_lines = ocr.ocr_word_lines(plumber.pages[index], doc.ocr_engine)
+                        page_map = map_ocr_words(ocr_lines)
                         report["ocr_pages"] += 1
                     else:
                         page_map = map_text_page(plumber_flat.pages[index])
+                    if extracted is not None and not extracted.empty and not page_map.text.strip():
+                        # Se leyó texto en la página pero ahora no se ubica nada (p. ej. el OCR
+                        # volvió vacío): no se puede saber dónde están los datos.
+                        raise ValueError("página sin texto ubicable")
+                    unread = not page_map.text.strip()
                     redactions, found = find_redactions(page_map, redactor, originals)
+                    if use_ocr and extracted is not None and missing_on_page(
+                            "\n".join(b.flat_text() for b in extracted.blocks), page_map, redactor, originals):
+                        # El OCR de ahora perdió datos que el OCR de la lectura vio en esta página:
+                        # no se sabe dónde están, así que no se puede mostrar la página.
+                        raise ValueError("datos sin ubicar en la página")
                     located |= found
-                except Exception as exc:  # la página se reproduce igual; el informe lo advierte
+                except Exception as exc:
+                    # Sin ubicar el texto no se sabe qué censurar: la página sale tapada entera
+                    # (nunca con sus datos visibles) y el informe lo advierte.
                     log_exception(log, "Error ubicando datos en la página %s", exc, first_page + index + 1)
                     report["page_errors"].append(first_page + index + 1)
+                    report["pages_hidden"] += 1
+                    hidden = True
 
                 if use_ocr or not rotation:
                     target, post_rotation = page, 0
@@ -348,7 +540,43 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                     target, post_rotation = flat[index], rotation
                 bitmap = target.render(scale=scale, may_draw_forms=False, draw_annots=False)
                 image = bitmap.to_pil()
-                _draw(image, redactions, scale, _frame_offset(target, target.get_rotation()), labels)
+                # La lectura no pudo verificar el escaneo de esta página (OCR fallido o vacío): aunque
+                # quede texto nativo (p. ej. un pie de página), la imagen puede mostrar datos.
+                unverified = extracted is not None and extracted.ocr_failed and not extracted.ocr
+                if not hidden and (unread or unverified) and _has_ink(image):
+                    # No se ubicó ningún texto, pero la página muestra algo (p. ej. un escaneo cuyo
+                    # OCR no reconoció nada): no se puede verificar que no tenga datos.
+                    log.warning("Página %s con contenido visible y sin texto verificable", first_page + index + 1)
+                    report["page_errors"].append(first_page + index + 1)
+                    report["pages_hidden"] += 1
+                    redactions = []
+                    hidden = True
+                if not hidden:
+                    # Las imágenes de una página leída sólo por su capa de texto no se verificaron
+                    # (pueden ser un escaneo con datos): se tapan; el texto sigue visible y censurado.
+                    # Con OCR, se tapa cada imagen sin ninguna palabra leída dentro (fuera del texto
+                    # nativo, p. ej. un pie): el OCR no la leyó.
+                    covers = (_unread_images(plumber.pages[index], ocr_lines) if use_ocr
+                              else _image_covers(plumber_flat.pages[index]))
+                    if use_ocr:
+                        # Dentro de las imágenes leídas, lo que tiene tinta y no quedó bajo ninguna
+                        # palabra del OCR (p. ej. líneas que el OCR no reconoció) también se tapa.
+                        unread_ink = _unread_ink(image, scale, _frame_offset(target, target.get_rotation()),
+                                                 plumber.pages[index], ocr_lines)
+                        if unread_ink is not None:
+                            mask, _count = unread_ink
+                            image.paste((0, 0, 0) if image.mode == "RGB" else 0, (0, 0, *image.size), mask)
+                    if covers:
+                        _draw(image, covers, scale, _frame_offset(target, target.get_rotation()), False)
+                        report["images_covered"] = report.get("images_covered", 0) + len(covers)
+                if hidden:
+                    image.paste((0, 0, 0) if image.mode == "RGB" else 0, (0, 0, *image.size))
+                elif unread:
+                    # Sin texto verificable nunca se copian los píxeles originales: página blanca
+                    # limpia (sólo llega aquí si ya era blanca pura).
+                    image.paste((255, 255, 255) if image.mode == "RGB" else 255, (0, 0, *image.size))
+                else:
+                    _draw(image, redactions, scale, _frame_offset(target, target.get_rotation()), labels)
                 if post_rotation:  # /Rotate gira en sentido horario; PIL, antihorario
                     image = image.rotate(-post_rotation, expand=True)
                 report["redactions"] += sum(len(r.rects) for r in redactions)

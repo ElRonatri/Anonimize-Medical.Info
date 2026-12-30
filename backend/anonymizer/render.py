@@ -65,7 +65,7 @@ def strip_repeated_lines(doc: Document, window: int = 4) -> Document:
                         continue
                     seen.add(sig)
             blocks.append(block)
-        new_pages.append(Page(number=page.number, blocks=blocks, ocr=page.ocr))
+        new_pages.append(Page(number=page.number, blocks=blocks, ocr=page.ocr, ocr_failed=page.ocr_failed))
     return Document(name=doc.name, pages=new_pages, warnings=list(doc.warnings))
 
 

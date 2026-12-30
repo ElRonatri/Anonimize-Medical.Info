@@ -91,6 +91,62 @@ jobs:
       - run: npm run test:e2e
         working-directory: frontend
 
+  rust:
+    name: Rust (motor, pruebas doradas)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      # pdfium: la misma biblioteca que trae pypdfium2 (y que usa la versión Python).
+      - name: pdfium para las pruebas de PDF
+        run: |
+          pip install pypdfium2
+          echo "ANONIMIZE_PDFIUM=$(python -c 'import pypdfium2_raw, pathlib; print(next(pathlib.Path(pypdfium2_raw.__file__).parent.glob("*pdfium*.so")))')" >> "$GITHUB_ENV"
+      # OCR: Tesseract de Ubuntu (el mismo con que se generó rust/golden/ocr.jsonl) y los modelos
+      # y onnxruntime del paquete rapidocr de Python (los mismos que se empaquetan).
+      - name: Motores de OCR para las pruebas
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-spa
+          pip install "rapidocr==3.10.1" "onnxruntime==1.29.0"
+          python - >> "$GITHUB_ENV" <<'PY'
+          import pathlib, rapidocr, onnxruntime
+          print("ANONIMIZE_OCR_MODELS=" + str(pathlib.Path(rapidocr.__file__).parent / "models"))
+          print("ANONIMIZE_ONNXRUNTIME=" + str(next((pathlib.Path(onnxruntime.__file__).parent / "capi").glob("libonnxruntime.so*"))))
+          PY
+      - name: Pruebas (mismo resultado que el motor Python)
+        env:
+          ANONIMIZE_REQUIRE_PDFIUM: "1"
+          ANONIMIZE_REQUIRE_OCR: "1"
+        run: cargo test --locked --release --all-features
+      - name: Clippy
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+      # Ventana Tauri (rust/app): compila con la interfaz incrustada y pasa la autoprueba.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Interfaz para la ventana Tauri
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Ventana Tauri (compilación, clippy y autoprueba)
+        env:
+          ANONIMIZE_DATA_DIR: ${{ runner.temp }}/anonimize-data
+        run: |
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev
+          cargo clippy --locked -p anonimize-medical --all-targets --all-features -- -D warnings
+          cargo build --locked -p anonimize-medical --all-features
+          ./target/debug/anonimize-medical --self-test --expect-ocr tesseract
+          ./target/debug/anonimize-medical --self-test --expect-ocr rapidocr
+          test ! -e "$ANONIMIZE_DATA_DIR"  # la autoprueba no escribe nada
+
   build-windows:
     name: Build Windows (${{ matrix.variant }})
     # Solo compila las 4 variantes en main o por ejecución manual
@@ -101,5 +157,18 @@ jobs:
       matrix:
         variant: [base, ocr, tesseract, ner]
     uses: ./.github/workflows/build-windows.yml
+    with:
+      variant: ${{ matrix.variant }}
+
+  build-windows-rust:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    name: Build Windows Rust (${{ matrix.variant }})
+    needs: [rust, frontend]
+    strategy:
+      fail-fast: false
+      matrix:
+        # Versión Rust + Tauri (optativa). «rust-ocr» agrega RapidOCR (onnxruntime + modelos).
+        variant: [rust, rust-ocr]
+    uses: ./.github/workflows/build-windows-rust.yml
     with:
       variant: ${{ matrix.variant }}

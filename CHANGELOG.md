@@ -7,6 +7,125 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Agregado
+- Versión experimental en Rust + Tauri (rama `claude/tauri-rust`, carpeta `rust/`). La interfaz
+  detecta la ventana Tauri en `api.js` y usa el mismo backend con un solo comando `api`. La
+  versión Python no cambia. Detalle en `docs/rust-notas.md`.
+- CI de Windows para la versión Rust (`build-windows-rust.yml`): autoprueba, sondas de privacidad
+  y de memoria con la ventana real, ZIP y SHA-256.
+- Versión Rust: lotes en paralelo con hilos (mismas reglas que Python). El OCR ya no bloquea la
+  lectura de PDF: con Tesseract, 6 PDF escaneados pasan de 4,3 s a 1,7 s con 3 hilos.
+- Versión Rust: los hilos de un lote comparten una sola sesión de RapidOCR (se probó una por
+  hilo: casi sin ganancia y ~550 MB más cada una).
+- Versión Rust: pdfium lee cada archivo y genera el PDF censurado en un proceso aparte. Si se cae,
+  la app sigue y sólo ese archivo o esa exportación queda con error («El lector de PDF se cerró
+  inesperadamente…»). Todo por tuberías, sin disco.
+- Versión Rust: una sola copia abierta a la vez. Abrir la app de nuevo trae al frente la ventana
+  existente (antes la segunda copia borraba el perfil de la vista web de la primera).
+- Versión Rust: ejecutable un 20 % más chico (12,5 → 10,0 MB en Linux) con la misma velocidad:
+  se optimiza por tamaño todo salvo el motor, la lectura de PDF, el OCR y las imágenes.
+
+### Seguridad
+- Nombres de archivo (revisión de Codex bf0feb3): limpiar el nombre original no es fiable (un RUT
+  sin dígito verificador, u otro RUT o apellido que sólo está en el nombre, no se detectan). Ahora
+  el nombre original no se reutiliza nunca: salida a carpeta `documento_NN_anonimizado`, diálogo
+  `documento_anonimizado` y `source_file` del .json genérico (Python y Rust). Se quita la opción
+  «Nombres de archivo genéricos» del menú (ya no hace falta).
+- Nombres de archivo (revisión de Codex cf6d115): un RUT en el nombre (p. ej.
+  `15.234.567-K_epicrisis.pdf`) llegaba entero al nombre de salida, al `source_file` del .json y a
+  la sugerencia del diálogo de guardar. Ahora la búsqueda compara sólo letras y dígitos (cualquier
+  separador), el diálogo también la usa y, si quedara algo, el nombre pasa a «documento». La
+  exportación a carpeta usa nombres genéricos por defecto (Python y Rust).
+- Exportaciones TXT, Markdown, JSON y DOCX (Python y Rust): el nombre del archivo original (que
+  suele llevar el del paciente) llegaba al campo `source_file` del .json y al nombre del archivo
+  exportado a carpeta; ahora cada valor ocultado, y cada palabra de un nombre ocultado, se cambia
+  por su marcador. Control final antes de guardar: si el archivo aún tiene un valor ocultado (p.
+  ej. reescrito al editar) no se guarda (`privacy_check_failed`), salvo que esté en la lista de
+  excepciones.
+- Versión Rust: el mismo PDF reconstruido (`rust/pdf/src/rebuild.rs`, sin pdfium ni
+  dependencias nuevas), mismo diseño, control final y bloqueo del modo original con datos sin
+  ubicar. Pruebas equivalentes con controles negativos en `redact_fail_closed.rs`; la sonda de
+  Windows exporta en los dos modos.
+- PDF censurado en modo de privacidad estricta (nuevo predeterminado, versión Python): se crea un
+  PDF nuevo con el texto ya anonimizado de cada página (títulos, párrafos, tablas alineadas), en
+  Courier estándar, sin imágenes, píxeles, anotaciones, formularios, adjuntos ni metadatos del
+  original. Las páginas sin texto verificable (sin texto, OCR fallido o vacío) llevan un aviso.
+  Antes de guardar, un control independiente busca cada valor ocultado en el texto escrito: si
+  queda alguno no se guarda nada (`privacy_check_failed`, sin valores en el mensaje). El modo
+  «Diseño original» (páginas como imagen) sigue disponible con advertencia y ahora también se
+  bloquea si un dato detectado no se pudo ubicar. Informe: páginas verificadas y no verificadas,
+  revisión manual. Batería sintética `tests/test_privacy_battery.py` con controles negativos
+  (el original sin censurar debe fallar cada auditoría: texto, objetos, metadatos y relectura con
+  Tesseract con más contraste, brillo, inversión y binarización).
+- PDF censurado (Python y Rust): si no se puede ubicar el texto de una página (falla el OCR o
+  no hay motor), la página ya no se exporta con sus datos visibles: sale tapada entera en negro.
+  El informe la lista en `page_errors` y cuenta `pages_hidden`; el aviso de la interfaz lo dice.
+  Afecta a la exportación individual y a la agrupada. Hallazgo de la revisión de Codex (a3a0c79).
+- Versión Rust: si el proceso aparte no arranca, el archivo falla con `worker_unavailable`; ya
+  no se lee dentro de la app (no se pierde el aislamiento). Un vigilante cierra el proceso si se
+  cancela o si deja de responder (`process_timeout`); el lote sigue con los demás archivos.
+  Hallazgo de la revisión de Codex (a3a0c79).
+- PDF censurado (Python y Rust): si una página tenía texto pero el OCR vuelve sin ninguna
+  palabra, la página también sale tapada entera (antes salía sin censurar). Revisión de Codex.
+- Versión Rust: cancelar un lote ahora corta también el OCR de Tesseract en curso (antes podía
+  esperar hasta 180 s). Si el OCR entra en pánico, el pedido ya no queda bloqueado. Si la app no
+  puede saber la ruta de su ejecutable, los archivos fallan con `worker_unavailable` en vez de
+  leerse sin aislamiento. Revisión de Codex.
+- PDF censurado (Python y Rust): en páginas con OCR, si el OCR de la exportación pierde algún
+  dato que el OCR de la lectura vio en esa página (por ejemplo, el nombre del paciente), la
+  página sale tapada entera. Se revisa página por página. Revisión de Codex (512fcd2).
+- Versión Rust: cancelar corta también la inferencia de RapidOCR en curso (ONNX Runtime
+  `terminate`); antes la página seguía hasta el final. Revisión de Codex (512fcd2).
+- PDF censurado (Python y Rust): el control por página cuenta cada aparición de un dato (dos
+  veces el mismo nombre son dos). Si el OCR de la exportación pierde sólo una, la página sale
+  tapada entera. Versión Rust: un pánico de RapidOCR ya no deja bloqueado al vigilante de la
+  cancelación. Revisión de Codex (fd1c325).
+- PDF censurado (Python y Rust): cada aparición de un dato debe quedar en una zona distinta de
+  la página. Si el OCR repite una línea en el mismo lugar, no cubre otra aparición perdida y la
+  página sale tapada. Revisión de Codex (5d1d37d).
+- PDF censurado: detecciones que se solapan (aunque estén corridas unas décimas de punto)
+  cuentan como una sola zona; dos líneas reales cercanas siguen contando como dos. Revisión de
+  Codex (69cb21e). Prueba de accesibilidad: axe mide sin transiciones (fallo intermitente).
+- PDF censurado (Python y Rust): una página donde no se ubica ningún texto pero que muestra
+  contenido (p. ej. un escaneo cuyo OCR no reconoció nada, o con el motor caído) sale tapada
+  entera. Una página realmente en blanco queda igual. Revisión de Codex (bacc81c).
+- PDF censurado: en una página sin texto verificable nunca se copian sus píxeles. Cualquier
+  píxel que no sea blanco puro cuenta como contenido (también un escaneo de muy bajo contraste)
+  y la página sale negra; si era blanca pura, sale una página blanca limpia. Revisión de Codex
+  (530e967).
+- Lectura y PDF censurado (Python y Rust): cada página anota si su OCR falló o no reconoció
+  nada (`ocr_failed`). Al exportar, esa página se tapa aunque conserve texto nativo (p. ej. un
+  pie de página sobre un escaneo). Revisión de Codex (853c934).
+- Lectura (Python y Rust): en una página con poco texto nativo (menos de 25 caracteres), si el
+  OCR no aporta ninguna palabra nueva (sólo repite el pie), la página cuenta como OCR fallido y
+  el PDF censurado la tapa. Revisión de Codex (c664c84).
+- PDF censurado (Python y Rust): en páginas leídas por su capa de texto (sin OCR), cada imagen
+  se tapa en negro (`images_covered` en el informe): un escaneo con un pie nativo largo ya no se
+  exporta sin verificar. La regla del OCR que sólo repite el texto nativo ahora exige una imagen
+  grande (más del 30 % de la página), con pies cortos o largos; una página de texto breve sin
+  imagen ya no se tapa al forzar OCR. Revisión de Codex (114aeaa).
+- Lectura (Python y Rust): la regla del OCR que sólo repite el texto nativo vale con imágenes de
+  cualquier tamaño (antes, sólo más del 30 % de la página): una franja escaneada cuyo OCR sólo
+  lee el pie ya no se exporta sin verificar. Revisión de Codex (2808746).
+- PDF censurado (Python y Rust): en páginas con OCR, cada imagen sin ninguna palabra leída dentro
+  (sin contar las que caen sobre texto nativo, como un pie mal leído) se tapa en negro. Una letra
+  mal reconocida en el pie ya no basta para mostrar un escaneo sin leer. Revisión de Codex
+  (b46f8cc).
+- PDF censurado (Python y Rust): dentro de las imágenes de una página con OCR, la tinta que no cae
+  bajo ninguna línea leída (celdas de 6 pt con algún canal bajo 224, más una celda alrededor) se
+  tapa en negro, celda entera con su fondo (una superficie uniforme que no conserva la forma de
+  los trazos); sólo las líneas leídas quedan visibles. Una línea leída ya no basta para mostrar el
+  resto del escaneo sin leer. Revisión de Codex (14007f4 y be0ea9b).
+- PDF censurado (Python y Rust): dentro de los escaneos sólo se protegen las cajas de las palabras
+  leídas; dos palabras seguidas se protegen juntas sólo si el hueco no supera su altura (un
+  espacio normal). Un dato sin leer entre dos palabras leídas ya no queda visible. Revisión de
+  Codex (4a2b183).
+- PDF censurado (Python y Rust): el umbral de tinta dentro de los escaneos depende del fondo (el
+  tono más común en las imágenes): cuenta como tinta todo lo más oscuro que el fondo por más de
+  max(2, 3 × su ruido), y nunca menos que bajo 224. Un dato en gris claro (p. ej. 230 sobre blanco)
+  ya no queda visible ni se recupera subiendo el contraste; el fondo ruidoso de un escaneo leído no
+  se tapa. Revisión de Codex (c17d573).
+
 ## [1.5.0] - 2026-12-22
 
 ### Agregado

@@ -1,0 +1,76 @@
+# Versión Rust de Anonimize Medical (rama claude/tauri-rust). Ver docs/plan-rust.md.
+[workspace]
+resolver = "2"
+members = ["core", "pdf", "ocr", "api", "app"]
+# La ventana (app) necesita WebView2 / webkit2gtk: `cargo test` sin -p no la compila.
+default-members = ["core", "pdf", "ocr", "api"]
+
+[workspace.package]
+version = "1.5.0"
+edition = "2021"
+license = "MIT"
+
+# Optimizado por tamaño ("s"), salvo lo que hace el trabajo pesado: el motor y sus regex, la
+# lectura de PDF y el OCR, y la compresión de imágenes, que quedan en nivel 3. Medido en Linux:
+# ejecutable 12,5 -> 10,0 MB y misma velocidad. Todo en "s" era un 35 % más lento en el motor
+# (ver docs/rust-notas.md). Sin `panic = "abort"`: un pánico al procesar un archivo debe marcar
+# sólo ese archivo, no cerrar la app.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.release.package.anonimizer-core]
+opt-level = 3
+
+[profile.release.package.anonimizer-pdf]
+opt-level = 3
+
+[profile.release.package.anonimizer-ocr]
+opt-level = 3
+
+[profile.release.package.regex]
+opt-level = 3
+
+[profile.release.package.regex-automata]
+opt-level = 3
+
+[profile.release.package.regex-syntax]
+opt-level = 3
+
+[profile.release.package.fancy-regex]
+opt-level = 3
+
+[profile.release.package.aho-corasick]
+opt-level = 3
+
+[profile.release.package.memchr]
+opt-level = 3
+
+[profile.release.package.unicode-normalization]
+opt-level = 3
+
+[profile.release.package.jpeg-encoder]
+opt-level = 3
+
+[profile.release.package.png]
+opt-level = 3
+
+[profile.release.package.fdeflate]
+opt-level = 3
+
+[profile.release.package.flate2]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+[profile.release.package.crc32fast]
+opt-level = 3
+
+[profile.release.package.simd-adler32]
+opt-level = 3
+
+[profile.release.package.ndarray]
+opt-level = 3

@@ -80,6 +80,20 @@ def test_workflows_publish_checksums_and_sign_before_hashing():
     assert "contents: write" not in jobs.split("\n  publish:\n")[0]
 
 
+def test_rust_windows_build_runs_the_same_checks():
+    """La versión Rust (optativa) pasa la autoprueba, la sonda de privacidad y la de memoria."""
+    build = (ROOT / ".github" / "workflows" / "build-windows-rust.yml").read_text(encoding="utf-8")
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "uses: ./.github/workflows/build-windows-rust.yml" in ci
+    for needle in ("--self-test", "--privacy-probe", "--probe-crash", "scripts/scan_residue.ps1",
+                   "--memory-probe", "--low-resources", "scripts/checksums.py create"):
+        assert needle in build, needle
+    assert "cargo build --locked --release" in build
+    # Los mismos modelos y onnxruntime con que se generaron los dorados de OCR (job «rust»).
+    for pin in ("rapidocr==3.10.1", "onnxruntime==1.29.0"):
+        assert pin in build and pin in ci, pin
+
+
 # --------------------------------------------------------------------------- publicación
 
 FAKE_GH = r"""#!/usr/bin/env bash
