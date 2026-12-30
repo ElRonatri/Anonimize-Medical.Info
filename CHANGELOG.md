@@ -76,6 +76,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Lectura (Python y Rust): la regla del OCR que sólo repite el texto nativo vale con imágenes de
   cualquier tamaño (antes, sólo más del 30 % de la página): una franja escaneada cuyo OCR sólo
   lee el pie ya no se exporta sin verificar. Revisión de Codex (2808746).
+- PDF censurado (Python y Rust): en páginas con OCR, cada imagen sin ninguna palabra leída dentro
+  (sin contar las que caen sobre texto nativo, como un pie mal leído) se tapa en negro. Una letra
+  mal reconocida en el pie ya no basta para mostrar un escaneo sin leer. Revisión de Codex
+  (b46f8cc).
 
 ## [1.5.0] - 2026-12-22
 

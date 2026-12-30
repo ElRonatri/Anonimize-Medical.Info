@@ -236,6 +236,25 @@ def _image_covers(pdf_page: Any) -> list[Redaction]:
     return covers
 
 
+def _overlaps(a: Box, b: Box) -> bool:
+    return a.x0 < b.x1 and b.x0 < a.x1 and a.top < b.bottom and b.top < a.bottom
+
+
+def _unread_images(pdf_page: Any, lines: list[list[ocr.OcrWord]]) -> list[Redaction]:
+    """Imágenes de una página OCR sin ninguna palabra leída dentro, sin contar las que caen sobre
+    texto nativo (un pie mal leído no prueba que se leyó la imagen). Mismo marco que el OCR."""
+    native = [Box(c["x0"], c["top"], c["x1"], c["bottom"]) for c in pdf_page.chars if c["text"].strip()]
+    words = [Box(x0, top, x1, bottom) for line in lines for _t, x0, top, x1, bottom in line]
+    unread = []
+    for cover in _image_covers(pdf_page):
+        im = cover.rects[0]
+        read = any(im.x0 <= (w.x0 + w.x1) / 2 <= im.x1 and im.top <= (w.top + w.bottom) / 2 <= im.bottom
+                   and not any(_overlaps(w, n) for n in native) for w in words)
+        if not read:
+            unread.append(cover)
+    return unread
+
+
 def _has_ink(image: Any) -> bool:
     """¿La página renderizada muestra algo más que blanco puro? (cualquier canal bajo 255)."""
     darkest: int = min(low for low, _ in image.convert("RGB").getextrema())
@@ -392,9 +411,11 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                 use_ocr = bool(extracted is not None and extracted.ocr and doc.ocr_engine)
                 redactions: list[Redaction] = []
                 hidden = unread = False
+                ocr_lines: list[list[ocr.OcrWord]] = []
                 try:
                     if use_ocr:
-                        page_map = map_ocr_words(ocr.ocr_word_lines(plumber.pages[index], doc.ocr_engine))
+                        ocr_lines = ocr.ocr_word_lines(plumber.pages[index], doc.ocr_engine)
+                        page_map = map_ocr_words(ocr_lines)
                         report["ocr_pages"] += 1
                     else:
                         page_map = map_text_page(plumber_flat.pages[index])
@@ -435,10 +456,13 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                     report["pages_hidden"] += 1
                     redactions = []
                     hidden = True
-                if not hidden and not use_ocr:
+                if not hidden:
                     # Las imágenes de una página leída sólo por su capa de texto no se verificaron
                     # (pueden ser un escaneo con datos): se tapan; el texto sigue visible y censurado.
-                    covers = _image_covers(plumber_flat.pages[index])
+                    # Con OCR, se tapa cada imagen sin ninguna palabra leída dentro (fuera del texto
+                    # nativo, p. ej. un pie): el OCR no la leyó.
+                    covers = (_unread_images(plumber.pages[index], ocr_lines) if use_ocr
+                              else _image_covers(plumber_flat.pages[index]))
                     if covers:
                         _draw(image, covers, scale, _frame_offset(target, target.get_rotation()), False)
                         report["images_covered"] = report.get("images_covered", 0) + len(covers)

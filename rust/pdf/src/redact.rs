@@ -407,6 +407,35 @@ fn image_covers(layout: &Layout) -> Vec<Redaction> {
         .collect()
 }
 
+fn overlaps(a: &BoxF, b: &BoxF) -> bool {
+    a.x0 < b.x1 && b.x0 < a.x1 && a.top < b.bottom && b.top < a.bottom
+}
+
+/// Imágenes de una página OCR sin ninguna palabra leída dentro, sin contar las que caen sobre
+/// texto nativo (un pie mal leído no prueba que se leyó la imagen). Cajas en el marco mostrado.
+fn unread_images(layout: &Layout, frame: Frame, lines: &[Vec<OcrWord>]) -> Vec<Redaction> {
+    let native: Vec<BoxF> = layout
+        .chars
+        .iter()
+        .filter(|c| !c.text.trim().is_empty())
+        .map(|c| frame.to_display(&BoxF { x0: c.x0, top: c.top, x1: c.x1, bottom: c.bottom }))
+        .collect();
+    let words: Vec<BoxF> =
+        lines.iter().flatten().map(|&(_, x0, top, x1, bottom)| BoxF { x0, top, x1, bottom }).collect();
+    image_covers(layout)
+        .into_iter()
+        .filter_map(|mut cover| {
+            let im = frame.to_display(&cover.rects[0]);
+            let read = words.iter().any(|w| {
+                let (cx, cy) = ((w.x0 + w.x1) / 2.0, (w.top + w.bottom) / 2.0);
+                (im.x0..=im.x1).contains(&cx) && (im.top..=im.bottom).contains(&cy) && !native.iter().any(|n| overlaps(w, n))
+            });
+            cover.rects = vec![im];
+            (!read).then_some(cover)
+        })
+        .collect()
+}
+
 fn draw(image: &mut Rgb, redactions: &[Redaction], scale: f64, frame: Frame, labels: bool) {
     for red in redactions {
         for (i, r) in red.rects.iter().enumerate() {
@@ -524,9 +553,14 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
                 Frame::Page { rotation: page.rotation(), crop: page.cropbox(), mb_top: page.mediabox().top }
             };
             let mut covers: Vec<Redaction> = vec![];
+            let mut ocr_lines: Vec<Vec<OcrWord>> = vec![];
             let map = if use_ocr {
                 ocr_pages += 1;
-                settings.ocr.ok_or_else(|| "ocr_unavailable".to_string()).and_then(|o| ocr_word_lines(o, &page)).map(|l| map_ocr_words(&l))
+                settings.ocr.ok_or_else(|| "ocr_unavailable".to_string()).and_then(|o| ocr_word_lines(o, &page)).map(|l| {
+                    let map = map_ocr_words(&l);
+                    ocr_lines = l;
+                    map
+                })
             } else {
                 let layout = read_page(&page);
                 // Las imágenes de una página leída sólo por su capa de texto no se verificaron
@@ -573,6 +607,12 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
                 page_errors.push(number);
                 redactions.clear();
                 hidden = true;
+            }
+            if use_ocr && !hidden {
+                // Con OCR, se tapa cada imagen sin ninguna palabra leída dentro (fuera del texto
+                // nativo, p. ej. un pie): el OCR no la leyó.
+                let page_frame = Frame::Page { rotation: page.rotation(), crop: page.cropbox(), mb_top: page.mediabox().top };
+                covers = unread_images(&read_page(&page), page_frame, &ocr_lines);
             }
             if hidden {
                 image.data.fill(0);

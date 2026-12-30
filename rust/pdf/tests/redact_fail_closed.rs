@@ -592,3 +592,77 @@ fn forced_ocr_that_only_reads_the_footer_hides_a_small_scanned_strip() {
     assert_eq!(uniform(&pdf, 1), Some(0));
     assert_eq!(report["page_errors"], serde_json::json!([2]));
 }
+
+/// OCR de la exportación que devuelve las palabras dadas (cajas en puntos, marco mostrado).
+struct FixedWords(Vec<Vec<OcrWord>>);
+
+impl OcrWords for FixedWords {
+    fn dpi(&self) -> f64 {
+        72.0
+    }
+    fn recognize_words(&self, _: Rgb) -> Result<Vec<Vec<OcrWord>>, String> {
+        Ok(self.0.clone())
+    }
+}
+
+/// Palabras del pie con cajas dentro de la zona real del pie (x 46–200, Helvetica 10 en y=32).
+fn footer_words(line: &str) -> Vec<Vec<OcrWord>> {
+    let n = line.chars().count() as f64;
+    let mut x = 46.0;
+    let step = 154.0 / n;
+    vec![line
+        .split(' ')
+        .map(|w| {
+            let x0 = x;
+            x += step * (w.chars().count() as f64 + 1.0);
+            (w.to_string(), x0, 802.0, x0 + step * w.chars().count() as f64, 810.0)
+        })
+        .collect()]
+}
+
+/// Fracción de píxeles claros en el 20 % superior de la página `index`.
+fn top_light(pdf: &[u8], index: usize) -> f64 {
+    let lib = pdfium::lock().unwrap();
+    let doc = Doc::open(lib.bindings(), pdf).unwrap();
+    let img = render_rgb(&doc.page(index).unwrap(), 1.0).unwrap();
+    let rows = img.height / 5;
+    let px = &img.data[..img.width * rows * 3];
+    px.chunks(3).filter(|p| p.iter().map(|&c| c as u32).sum::<u32>() / 3 > 100).count() as f64 / (img.width * rows) as f64
+}
+
+#[test]
+fn a_misread_footer_is_not_evidence_that_the_scan_was_read() {
+    // Revisión de Codex: el OCR sólo lee el pie y con una letra mal («Paglna»). La palabra nueva
+    // hace aceptar el OCR, pero ninguna caja leída cae en la imagen fuera del texto nativo: la
+    // imagen se tapa (individual y agrupada).
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let misread = LONG_FOOTER.replace("Pagina", "Paglna");
+    let footer = footer_words(&misread);
+    let clinical = synthetic_text_pdf(&["Hemoglobina 13.1 g/dL"]);
+    let doc1 = load_bytes("uno.pdf", &clinical, OcrMode::Off, None, None).unwrap();
+    for strip in [true, false] {
+        let data = hybrid_page_with(Some(LONG_FOOTER), strip);
+        let first = LinesOcr(vec![Box::leak(misread.clone().into_boxed_str())]);
+        let doc = load_bytes("franja.pdf", &data, OcrMode::Force, Some(&first), None).unwrap();
+        assert!(doc.pages[0].ocr, "la palabra mal leída hace aceptar el OCR");
+        let ocr = FixedWords(footer.clone());
+        let settings = Settings { ocr: Some(&ocr), ..Default::default() };
+        let (pdf, report, _) = redact_pdf(&data, &doc, &Options::default(), &settings, None).unwrap();
+        assert!(top_light(&pdf, 0) < 0.001, "la imagen no leída no debe mostrarse (franja: {strip})");
+        assert_eq!(report["images_covered"], serde_json::json!(1));
+        let sources = [Source { data: &clinical, doc: &doc1 }, Source { data: &data, doc: &doc }];
+        let (pdf, _, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &settings, None).unwrap();
+        assert!(light_fraction(&pdf)[0] > 0.5 && top_light(&pdf, 1) < 0.001);
+    }
+    // Control: una palabra leída dentro de la imagen la deja visible.
+    let data = hybrid_page_with(Some(LONG_FOOTER), true);
+    let first = LinesOcr(vec!["Hallazgo", LONG_FOOTER]);
+    let doc = load_bytes("franja.pdf", &data, OcrMode::Force, Some(&first), None).unwrap();
+    let ocr = FixedWords([vec![vec![("Hallazgo".into(), 80.0, 135.0, 150.0, 150.0)]], footer_words(LONG_FOOTER)].concat());
+    let settings = Settings { ocr: Some(&ocr), ..Default::default() };
+    let (_, report, _) = redact_pdf(&data, &doc, &Options::default(), &settings, None).unwrap();
+    assert!(report.get("images_covered").is_none());
+    assert_eq!(report["page_errors"], serde_json::json!([]));
+}

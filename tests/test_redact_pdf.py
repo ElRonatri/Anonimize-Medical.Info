@@ -263,8 +263,10 @@ def test_only_custom_words_in_redacted_pdf():
 
 # --------------------------------------------------------------------------- fallos: censura segura
 
-def _light_fraction(data: bytes, index: int = 0) -> float:
+def _light_fraction(data: bytes, index: int = 0, top_share: float = 1.0) -> float:
+    """Fracción de píxeles claros (de la parte superior de la página, si `top_share` < 1)."""
     img = pdfium.PdfDocument(data)[index].render(scale=1.0).to_pil().convert("L")
+    img = img.crop((0, 0, img.width, int(img.height * top_share)))
     hist = img.histogram()
     return sum(hist[101:]) / (img.width * img.height)
 
@@ -673,3 +675,44 @@ def test_forced_ocr_that_only_reads_the_footer_hides_a_small_scanned_strip(monke
     doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
     out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
     assert _uniform(out, 2) == 0 and 3 in report["page_errors"]
+
+
+@pytest.mark.parametrize("strip", [True, False])
+def test_a_misread_footer_is_not_evidence_that_the_scan_was_read(monkeypatch, strip):
+    """Revisión de Codex: el OCR sólo lee el pie y con una letra mal («Paglna»). La palabra nueva
+    hace aceptar el OCR, pero ninguna caja leída cae en la imagen fuera del texto nativo: la imagen
+    se tapa (individual y agrupada)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    misread = LONG_FOOTER.replace("Pagina", "Paglna")
+    data = _hybrid_pdf(LONG_FOOTER, strip=strip)
+    _first_read(monkeypatch, [misread])
+
+    def footer_only(page, engine):
+        return [line for line in _text_words(page, engine) if line[0][2] > 700]
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", footer_only)
+    doc = load_bytes("franja.pdf", data, ocr_mode="force")
+    assert doc.pages[1].ocr, "la palabra mal leída hace aceptar el OCR"
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    top = _light_fraction(out, 1, top_share=0.2)
+    assert top < 0.001, "la imagen no leída no debe mostrarse"
+    assert report["images_covered"] == 1
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 2, top_share=0.2) < 0.001 and _light_fraction(out, 0) > 0.5
+
+
+def test_an_ocr_word_inside_the_scan_keeps_it_visible(monkeypatch):
+    """Control: si el OCR ubica palabras dentro de la imagen, la imagen no se tapa entera."""
+    data = _hybrid_pdf(LONG_FOOTER, strip=True)
+    _first_read(monkeypatch, ["Hallazgo", LONG_FOOTER])
+
+    def with_scan_line(page, engine):
+        return [[("Hallazgo", 80, 135, 150, 150)], *_text_words(page, engine)]
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", with_scan_line)
+    doc = load_bytes("franja.pdf", data, ocr_mode="force")
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert "images_covered" not in report and 2 not in report["page_errors"]
