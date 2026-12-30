@@ -147,8 +147,10 @@ fn process_text_and_export_to_folder() {
         let r = api.export_to_folder(&out, &[doc.clone(), doc.clone()], fmt, &json!({}), false);
         assert_eq!(r["count"], json!(2), "{fmt}");
         let written: Vec<String> = serde_json::from_value(r["written"].clone()).unwrap();
-        assert!(written[0].ends_with(&format!("Juana Prueba_anonimizado.{fmt}")));
-        assert!(written[1].ends_with(&format!("Juana Prueba_anonimizado_2.{fmt}")));
+        // El nombre del archivo llevaba el del paciente: sale con su marcador.
+        assert!(written[0].ends_with(&format!("PACIENTE_1_anonimizado.{fmt}")), "{written:?}");
+        assert!(written[1].ends_with(&format!("PACIENTE_1_anonimizado_2.{fmt}")));
+        assert!(!written.iter().any(|w| w.contains("Juana")));
     }
     // Nombres genéricos: sin el nombre del archivo original (suele llevar el del paciente).
     let r = api.export_to_folder(&out, std::slice::from_ref(&doc), "json", &json!({}), true);
@@ -453,6 +455,50 @@ fn parallel_rapidocr_shares_one_session() {
     assert!(texts(&par).iter().all(|t| *t == texts(&seq)[0] && !t.contains("Juana")));
     assert!(api.ocr().release());
     assert_eq!(api.ocr().rapid_sessions(), (0, 0));
+    api.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn text_exports_hide_the_file_name_and_block_restored_values() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let dir = temp_dir("export-check");
+    let api = api_in(&dir, None);
+    let pdf = anonimizer_pdf::writer::synthetic_text_pdf(&["Nombre: Juana Prueba Ficticia", "Hemoglobina 13.1 g/dL"]);
+    let name = "Ficticia_epicrisis.pdf";
+    let job = api.start_batch(vec![json!({"name": name, "data": b64(&pdf)})], json!({"ocr_mode": "off"}))["job_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let state = wait(&api, &job);
+    let id = state["items"][0]["id"].clone();
+    let result = state["results"][id.as_str().unwrap()].clone();
+    let doc = json!({"id": id, "name": name, "text": result["text"], "edited": false, "meta": result});
+    for fmt in ["md", "txt", "json", "docx"] {
+        // Control negativo: el nombre del archivo trae el apellido.
+        assert!(name.contains("Ficticia"));
+        let target = dir.join(format!("x.{fmt}"));
+        let r = api.export_document(&target, &doc, fmt, &json!({}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        let out = std::fs::read(&target).unwrap();
+        assert!(!out.windows(8).any(|w| w == b"Ficticia"), "{fmt}");
+        let folder = dir.join(format!("carpeta_{fmt}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let r = api.export_to_folder(&folder, std::slice::from_ref(&doc), fmt, &json!({}), false);
+        let path = r["written"][0].as_str().unwrap().to_string();
+        assert!(path.contains("PACIENTE_1_epicrisis_anonimizado") && !path.contains("Ficticia"), "{path}");
+        // Una edición que vuelve a escribir el dato no se guarda (salvo en la lista de excepciones).
+        let text = format!("{}\nNota: control de Juana Prueba Ficticia.", result["text"].as_str().unwrap());
+        let edited = json!({"id": doc["id"], "name": "a.pdf", "text": text, "edited": true, "meta": result});
+        let target = dir.join(format!("editado.{fmt}"));
+        let r = api.export_document(&target, &edited, fmt, &json!({}));
+        assert_eq!(r["error"], json!("privacy_check_failed"), "{fmt} {r}");
+        assert!(!target.exists() && !r.to_string().contains("Ficticia"));
+        let r = api.export_document(&target, &edited, fmt, &json!({"whitelist": ["Juana Prueba Ficticia"]}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+    }
     api.shutdown();
     let _ = std::fs::remove_dir_all(dir);
 }

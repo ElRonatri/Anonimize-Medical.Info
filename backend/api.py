@@ -23,6 +23,7 @@ from typing import Any
 
 import resources
 from anonymizer import ExtractionError, __version__, anonymize_document, identifiers, load_text, ner, ocr, parallel
+from anonymizer.detector import compile_terms, norm
 from anonymizer.document import Document
 from anonymizer.exporters import FORMATS, export_bytes
 from anonymizer.pipeline import anonymize_combined, anonymize_with_redactor
@@ -108,6 +109,60 @@ def _error(code: str, detail: str = "") -> JSONDict:
 
 
 _UNSAFE_NAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+
+
+def _hidden_values(meta: JSONDict | None) -> dict[str, str]:
+    """Valores ocultados del resultado (valor → marcador). Nunca se registran ni se devuelven."""
+    return {v: e.get("placeholder", "") for e in (meta or {}).get("entities", []) or []
+            for v in e.get("values", []) or [] if isinstance(v, str)}
+
+
+_NAME_SEP_RE = re.compile(r"[_\-.]+")
+
+
+def scrub_name(name: str | None, meta: JSONDict | None) -> str | None:
+    """Nombre de archivo sin los valores ocultados (los nombres suelen llevar el del paciente):
+    cada aparición se cambia por su marcador sin corchetes, p. ej. "PACIENTE_1_epicrisis.pdf".
+    También cada palabra de un nombre ocultado (el archivo suele llevar sólo el apellido)."""
+    originals = _hidden_values(meta)
+    for value, label in list(originals.items()):
+        words = value.split()
+        if len(words) > 1 and all(w.isalpha() for w in words):
+            originals.update({w: label for w in words if len(w) >= 3 and w not in originals})
+    pattern = compile_terms(originals)
+    if not name or pattern is None:
+        return name
+    path = Path(name)
+    spaced = _NAME_SEP_RE.sub(" ", path.stem)
+    if not pattern.search(spaced):
+        return name
+    keys = {norm(v): label for v, label in originals.items()}
+    stem = pattern.sub(lambda m: keys.get(norm(m.group(0)), "[DATO]").strip("[]"), spaced)
+    return "_".join(stem.split()) + path.suffix
+
+
+def _export_text(fmt: str, data: bytes) -> str:
+    """Texto que de verdad queda en el archivo exportado (en .docx, el de todas sus partes XML)."""
+    if fmt != "docx":
+        return data.decode("utf-8", "replace")
+    import html
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        xml = "\n".join(z.read(n).decode("utf-8", "replace") for n in z.namelist() if n.endswith(".xml"))
+    return html.unescape(re.sub(r"<[^>]+>", "", xml))
+
+
+def leaked_values(text: str, meta: JSONDict | None, whitelist: list[str] | None = None) -> int:
+    """Control final de una exportación: cuántos valores ocultados siguen en `text` (fuera de la
+    lista de excepciones). Sólo un número: nunca los valores."""
+    pattern = compile_terms(_hidden_values(meta))
+    if pattern is None:
+        return 0
+    allowed_re = compile_terms(whitelist or [])
+    allowed = [(m.start(), m.end()) for m in allowed_re.finditer(text)] if allowed_re else []
+    return sum(1 for m in pattern.finditer(text) if not any(a <= m.start() and m.end() <= b for a, b in allowed))
 
 
 def safe_stem(name: str | None, fallback: str = "documento") -> str:
@@ -677,7 +732,7 @@ class Api:
         if combined:
             meta["name"] = COMBINED_NAME  # sin nombres de archivo (suelen llevar el del paciente)
         meta.setdefault("name", document.get("name"))
-        return self._write(target, fmt, text, meta)
+        return self._write(target, fmt, text, meta, options)
 
     def export_batch(self, documents: list[JSONDict], fmt: str = "md", options: JSONDict | None = None,
                      generic_names: bool = False) -> JSONDict:
@@ -707,7 +762,8 @@ class Api:
                 skipped += 1  # texto pegado o .txt: no hay PDF que recrear
                 continue
             # Los nombres originales suelen incluir el nombre del paciente: opción genérica.
-            stem = f"documento_{index:02d}" if generic_names else safe_stem(document.get("name"))
+            stem = (f"documento_{index:02d}" if generic_names
+                    else safe_stem(scrub_name(document.get("name"), document.get("meta"))))
             stem = f"{stem}_anonimizado"
             candidate, n = stem, 2
             while candidate.lower() in used or (folder_path / f"{candidate}{ext}").exists():
@@ -720,7 +776,7 @@ class Api:
             else:
                 text, meta = self._content(document, fmt, options)
                 meta["name"] = f"{candidate}{ext}" if generic_names else document.get("name")
-                res = self._write(folder_path / f"{candidate}{ext}", fmt, text, meta)
+                res = self._write(folder_path / f"{candidate}{ext}", fmt, text, meta, options)
             if not res.get("ok"):
                 return {**res, "written": written}
             written.append(res["path"])
@@ -844,9 +900,17 @@ class Api:
         return {"ok": True, "path": str(target), "report": report}
 
     @staticmethod
-    def _write(target: Path, fmt: str, content: str, meta: JSONDict | None) -> JSONDict:
+    def _write(target: Path, fmt: str, content: str, meta: JSONDict | None,
+               options: JSONDict | None = None) -> JSONDict:
+        if meta and meta.get("name"):
+            meta = {**meta, "name": scrub_name(meta["name"], meta)}
         try:
-            target.write_bytes(export_bytes(fmt, content, meta))
+            data = export_bytes(fmt, content, meta)
+            # Control final: si queda un valor ocultado (p. ej. reescrito al editar), no se guarda.
+            if leaked_values(_export_text(fmt, data), meta, (options or {}).get("whitelist")):
+                log.warning("El control final de privacidad bloqueó una exportación %s", fmt)
+                return _error("privacy_check_failed")
+            target.write_bytes(data)
         except ImportError as exc:
             return _error("missing_dependency", str(exc))
         except OSError as exc:

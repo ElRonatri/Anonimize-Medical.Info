@@ -26,6 +26,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   se optimiza por tamaño todo salvo el motor, la lectura de PDF, el OCR y las imágenes.
 
 ### Seguridad
+- Exportaciones TXT, Markdown, JSON y DOCX (Python y Rust): el nombre del archivo original (que
+  suele llevar el del paciente) llegaba al campo `source_file` del .json y al nombre del archivo
+  exportado a carpeta; ahora cada valor ocultado, y cada palabra de un nombre ocultado, se cambia
+  por su marcador. Control final antes de guardar: si el archivo aún tiene un valor ocultado (p.
+  ej. reescrito al editar) no se guarda (`privacy_check_failed`), salvo que esté en la lista de
+  excepciones.
 - Versión Rust: el mismo PDF reconstruido (`rust/pdf/src/rebuild.rs`, sin pdfium ni
   dependencias nuevas), mismo diseño, control final y bloqueo del modo original con datos sin
   ubicar. Pruebas equivalentes con controles negativos en `redact_fail_closed.rs`; la sonda de

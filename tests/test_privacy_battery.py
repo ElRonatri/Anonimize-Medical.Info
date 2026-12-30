@@ -277,3 +277,69 @@ def test_long_documents_flow_onto_more_pages_and_tables_stay_aligned():
             if ch["text"] == "|":
                 bars.setdefault(round(ch["top"]), []).append(round(ch["x0"], 1))
     assert len(bars) == 3 and len({tuple(v) for v in bars.values()}) == 1, "columnas alineadas"
+
+
+# --------------------------------------------------------------------------- TXT, MD, JSON, DOCX
+
+def _api_with(tmp_path, monkeypatch, name, data):
+    import base64
+    import time
+
+    import appdata
+    from api import Api
+
+    monkeypatch.setenv(appdata.ENV_DATA_DIR, str(tmp_path / "datos"))
+    api = Api()
+    job = api.start_batch([{"name": name, "data": base64.b64encode(data).decode()}], {"region": "CL"})
+    state = api.get_job(job["job_id"])
+    while not state["done"]:
+        time.sleep(0.05)
+        state = api.get_job(job["job_id"])
+    item = state["items"][0]["id"]
+    return api, {"id": item, "name": name, "text": state["results"][item]["text"], "edited": False,
+                 "meta": state["results"][item]}
+
+
+def _exported_text(fmt: str, path) -> str:
+    from api import _export_text
+
+    return _export_text(fmt, open(path, "rb").read())
+
+
+@pytest.mark.parametrize("fmt", ["md", "txt", "json", "docx"])
+@pytest.mark.parametrize("name", ["Vadremkuz_epicrisis.pdf", "Fuentes-epicrisis.pdf"])
+def test_text_exports_hide_values_and_the_file_name(tmp_path, monkeypatch, fmt, name):
+    """El nombre del archivo suele traer el del paciente: antes llegaba al .json (`source_file`) y
+    al nombre del archivo exportado a carpeta."""
+    api, doc = _api_with(tmp_path, monkeypatch, name, make_pdf())
+    surname = name.split("_")[0].split("-")[0]
+    try:
+        assert surname in doc["name"], "control: el nombre original lo trae"
+        res = api.export_document(tmp_path / f"x.{fmt}", doc, fmt, {"region": "CL"})
+        assert res["ok"], res
+        text = _exported_text(fmt, res["path"])
+        assert not [s for s in [*SECRETS, surname] if s in text] and CLINICAL in text
+        out = tmp_path / "carpeta"
+        out.mkdir()
+        res = api.export_to_folder(str(out), [doc], fmt, {"region": "CL"})
+        assert res["ok"] and surname not in res["written"][0], res["written"]
+        assert "PACIENTE_1_epicrisis_anonimizado" in res["written"][0]
+        assert not [s for s in SECRETS if s in _exported_text(fmt, res["written"][0])]
+    finally:
+        api.shutdown()
+
+
+@pytest.mark.parametrize("fmt", ["md", "txt", "json", "docx"])
+def test_an_edit_that_brings_back_a_hidden_value_is_not_saved(tmp_path, monkeypatch, fmt):
+    api, doc = _api_with(tmp_path, monkeypatch, "a.pdf", make_pdf())
+    try:
+        edited = {**doc, "edited": True, "text": doc["text"] + f"\nNota: control de {NAME}."}
+        target = tmp_path / f"x.{fmt}"
+        res = api.export_document(target, edited, fmt, {"region": "CL"})
+        assert res["error"] == "privacy_check_failed" and not target.exists()
+        assert "Vadremkuz" not in str(res)
+        # En la lista de excepciones, el usuario decidió conservarlo: se guarda.
+        res = api.export_document(target, edited, fmt, {"region": "CL", "whitelist": [NAME]})
+        assert res["ok"], res
+    finally:
+        api.shutdown()

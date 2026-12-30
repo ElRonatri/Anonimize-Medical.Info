@@ -1032,7 +1032,7 @@ impl Api {
         if !meta.contains_key("name") {
             meta.insert("name".into(), document.get("name").cloned().unwrap_or(Value::Null));
         }
-        write(target, fmt, &text, &Value::Object(meta))
+        write(target, fmt, &text, &Value::Object(meta), options)
     }
 
     /// Exporta varios resultados a una carpeta elegida por el usuario.
@@ -1060,7 +1060,8 @@ impl Api {
             let stem = if generic_names {
                 format!("documento_{:02}", index + 1)
             } else {
-                safe_stem(document.get("name").and_then(Value::as_str), "documento")
+                let name = document.get("name").and_then(Value::as_str).map(|n| scrub_name(n, document.get("meta").unwrap_or(&Value::Null)));
+                safe_stem(name.as_deref(), "documento")
             };
             let stem = format!("{stem}_anonimizado");
             let (mut candidate, mut n) = (stem.clone(), 2);
@@ -1080,7 +1081,7 @@ impl Api {
                 let (text, mut meta) = self.content(document, fmt, options);
                 let name = if generic_names { json!(format!("{candidate}{ext}")) } else { document.get("name").cloned().unwrap_or(Value::Null) };
                 meta.insert("name".into(), name);
-                write(&target, fmt, &text, &Value::Object(meta))
+                write(&target, fmt, &text, &Value::Object(meta), options)
             };
             if res["ok"] != json!(true) {
                 let mut res = res;
@@ -1255,8 +1256,104 @@ fn anonymize(doc: &Document, options: &Value, id: &str, name: &str) -> Value {
     result
 }
 
-fn write(target: &Path, fmt: &str, text: &str, meta: &Value) -> Value {
-    match std::fs::write(target, export_bytes(fmt, text, meta)) {
+/// Valores ocultados del resultado (valor, marcador). Nunca se registran ni se devuelven.
+fn hidden_values(meta: &Value) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for e in meta.get("entities").and_then(Value::as_array).into_iter().flatten() {
+        let label = e.get("placeholder").and_then(Value::as_str).unwrap_or("").to_string();
+        for v in e.get("values").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            out.push((v.to_string(), label.clone()));
+        }
+    }
+    out
+}
+
+/// Nombre de archivo sin los valores ocultados (los nombres suelen llevar el del paciente): cada
+/// aparición se cambia por su marcador sin corchetes, p. ej. "PACIENTE_1_epicrisis.pdf".
+pub fn scrub_name(name: &str, meta: &Value) -> String {
+    let mut originals = hidden_values(meta);
+    // También cada palabra de un nombre ocultado (el archivo suele llevar sólo el apellido).
+    for (value, label) in originals.clone() {
+        let words: Vec<&str> = value.split_whitespace().collect();
+        if words.len() > 1 && words.iter().all(|w| w.chars().all(char::is_alphabetic)) {
+            for w in words.into_iter().filter(|w| w.chars().count() >= 3) {
+                if !originals.iter().any(|(v, _)| v == w) {
+                    originals.push((w.to_string(), label.clone()));
+                }
+            }
+        }
+    }
+    let values: Vec<String> = originals.iter().map(|(v, _)| v.clone()).collect();
+    let Some(pattern) = anonimizer_core::normalize::compile_terms(&values) else { return name.to_string() };
+    let path = Path::new(name);
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let suffix = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let spaced: String = stem.chars().map(|c| if matches!(c, '_' | '-' | '.') { ' ' } else { c }).collect();
+    let hits: Vec<(usize, usize)> = anonimizer_core::rx::find_all(&pattern, &spaced).map(|m| (m.start(), m.end())).collect();
+    if hits.is_empty() {
+        return name.to_string();
+    }
+    let norm = anonimizer_core::normalize::norm;
+    let keys: HashMap<String, &str> = originals.iter().map(|(v, l)| (norm(v), l.as_str())).collect();
+    let (mut out, mut last) = (String::new(), 0);
+    for (s, e) in hits {
+        out.push_str(&spaced[last..s]);
+        out.push_str(keys.get(&norm(&spaced[s..e])).copied().unwrap_or("[DATO]").trim_matches(|c| c == '[' || c == ']'));
+        last = e;
+    }
+    out.push_str(&spaced[last..]);
+    format!("{}{suffix}", out.split_whitespace().collect::<Vec<_>>().join("_"))
+}
+
+/// Texto que de verdad queda en el archivo exportado (el .docx va sin comprimir: su XML sin
+/// etiquetas).
+fn export_text(fmt: &str, data: &[u8]) -> String {
+    let raw = String::from_utf8_lossy(data);
+    if fmt != "docx" {
+        return raw.into_owned();
+    }
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in raw.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+/// Control final de una exportación: cuántos valores ocultados siguen en `text` (fuera de la
+/// lista de excepciones). Sólo un número: nunca los valores.
+pub fn leaked_values(text: &str, meta: &Value, whitelist: &[String]) -> usize {
+    let values: Vec<String> = hidden_values(meta).into_iter().map(|(v, _)| v).collect();
+    let Some(pattern) = anonimizer_core::normalize::compile_terms(&values) else { return 0 };
+    let allowed: Vec<(usize, usize)> = anonimizer_core::normalize::compile_terms(whitelist)
+        .map(|re| anonimizer_core::rx::find_all(&re, text).map(|m| (m.start(), m.end())).collect())
+        .unwrap_or_default();
+    anonimizer_core::rx::find_all(&pattern, text).filter(|m| !allowed.iter().any(|(a, b)| *a <= m.start() && m.end() <= *b)).count()
+}
+
+fn write(target: &Path, fmt: &str, text: &str, meta: &Value, options: &Value) -> Value {
+    let mut meta = meta.clone();
+    if let Some(name) = meta.get("name").and_then(Value::as_str).map(String::from) {
+        meta["name"] = json!(scrub_name(&name, &meta));
+    }
+    let data = export_bytes(fmt, text, &meta);
+    let whitelist: Vec<String> = options
+        .get("whitelist")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect();
+    // Control final: si queda un valor ocultado (p. ej. reescrito al editar), no se guarda.
+    if leaked_values(&export_text(fmt, &data), &meta, &whitelist) > 0 {
+        return error(PRIVACY_CHECK_FAILED, "");
+    }
+    match std::fs::write(target, data) {
         Ok(()) => json!({"ok": true, "path": target.to_string_lossy()}),
         Err(e) => error("write_error", &e.to_string()),
     }
