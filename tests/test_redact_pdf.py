@@ -784,13 +784,19 @@ def test_lines_the_ocr_did_not_read_inside_a_scan_are_covered(monkeypatch, strip
 GAP_LINE = ["Ingreso", "     ", "RUT: 15.234.567-K", "     ", "Estable"]
 
 
-def _gap_scan() -> tuple[bytes, dict[str, tuple[float, float, float, float]]]:
+def _gap_scan(rut_color: tuple[int, int, int] = (0, 0, 0), noise: int = 0
+              ) -> tuple[bytes, dict[str, tuple[float, float, float, float]]]:
     """Revisión de Codex: escaneo blanco 1240×1754 a 150 ppp con «Ingreso  RUT: …  Estable» en
     negro. Devuelve el PDF y la caja (puntos) de cada tramo de texto."""
     from PIL import Image, ImageDraw, ImageFont
     from reportlab.lib.utils import ImageReader
 
     img = Image.new("RGB", (1240, 1754), "white")
+    if noise:  # fondo gris con ruido, como un escaneo real
+        import random
+
+        rng = random.Random(7)
+        img.putdata([(v, v, v) for v in (240 + rng.randint(-noise, noise) for _ in range(1240 * 1754))])
     draw = ImageDraw.Draw(img)
     font = ImageFont.load_default(size=50)
     boxes, x = {}, 65.0
@@ -798,7 +804,7 @@ def _gap_scan() -> tuple[bytes, dict[str, tuple[float, float, float, float]]]:
         if part.strip():
             left, top, right, bottom = draw.textbbox((x, 160), part, font=font)
             boxes[part] = tuple(v * 72 / 150 for v in (left, top, right, bottom))
-            draw.text((x, 160), part, fill="black", font=font)
+            draw.text((x, 160), part, fill=rut_color if "RUT" in part else (0, 0, 0), font=font)
         x += draw.textlength(part + " ", font=font)
     buf = io.BytesIO()
     c = canvas_mod.Canvas(buf, pagesize=(595.2, 841.92))
@@ -841,3 +847,71 @@ def test_an_unread_value_between_two_read_words_is_covered(monkeypatch):
         text = _tesseract_text(pdf, index)
         if text is not None:
             assert "15.234" not in text and "567" not in text, text
+
+
+def _tesseract_line(data: bytes, index: int, box: tuple[float, float, float, float]) -> str | None:
+    """Como en la revisión de Codex: recorta `box` (puntos) a 150 ppp, sube el contraste y lee con
+    Tesseract --psm 7. None si Tesseract no está instalado."""
+    import shutil
+    import subprocess
+
+    from PIL import ImageOps
+
+    cmd = shutil.which("tesseract")
+    if cmd is None:
+        return None
+    img = pdfium.PdfDocument(data)[index].render(scale=150 / 72).to_pil().convert("L")
+    crop = ImageOps.autocontrast(img.crop(tuple(int(v * 150 / 72) for v in box)))
+    buf = io.BytesIO()
+    crop.save(buf, format="PNG")
+    proc = subprocess.run([cmd, "stdin", "stdout", "--psm", "7"], input=buf.getvalue(), capture_output=True,
+                          timeout=60, check=False)
+    return proc.stdout.decode("utf-8", "replace")
+
+
+def _spread(data: bytes, index: int, box: tuple[float, float, float, float]) -> int:
+    """Diferencia entre el píxel más claro y el más oscuro dentro de `box` (0 = uniforme)."""
+    img = pdfium.PdfDocument(data)[index].render(scale=1.0).to_pil().convert("L")
+    low, high = img.crop(tuple(int(v) for v in box)).getextrema()
+    return high - low
+
+
+def test_a_faint_unread_value_is_covered_even_after_raising_contrast(monkeypatch):
+    """Revisión de Codex: el RUT en gris claro (230) entre dos palabras leídas. Debe quedar tapado
+    con una superficie uniforme: ni subiendo el contraste se recupera (individual y agrupada)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data, boxes = _gap_scan(rut_color=(230, 230, 230))
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+    monkeypatch.setattr(ocr, "ocr_page", lambda *_a, **_k: ["Ingreso Estable"])
+    read = [[("Ingreso", *boxes["Ingreso"]), ("Estable", *boxes["Estable"])]]
+    monkeypatch.setattr(ocr, "ocr_word_lines", lambda *_a, **_k: read)
+    doc = load_bytes("tenue.pdf", data, ocr_mode="force")
+    out, _ = redact_pdf(data, doc, {"region": "CL"})
+    rut = boxes["RUT: 15.234.567-K"]
+    pad = (rut[0] - 3, rut[1] - 3, rut[2] + 3, rut[3] + 3)
+    assert _spread(data, 0, rut) > 10, "control: el RUT tenue se distingue en el original"
+    assert _spread(out, 0, rut) <= 2, "el RUT tenue debe quedar bajo una superficie uniforme"
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    combined, _ = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _spread(combined, 1, rut) <= 2
+    original = _tesseract_line(data, 0, pad)
+    if original is not None:
+        assert "15.234" in original.replace(" ", ""), f"control: con contraste se lee: {original!r}"
+        for pdf, index in ((out, 0), (combined, 1)):
+            text = _tesseract_line(pdf, index, pad) or ""
+            assert "15.234" not in text.replace(" ", "") and "567" not in text, text
+
+
+def test_the_noisy_background_of_a_read_scan_is_not_covered(monkeypatch):
+    """Control: en un escaneo con fondo gris ruidoso cuyas palabras se leyeron todas, el fondo no se
+    confunde con tinta y no se tapa."""
+    data, boxes = _gap_scan(noise=4)
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+    monkeypatch.setattr(ocr, "ocr_page", lambda *_a, **_k: ["Ingreso RUT: 15.234.567-K Estable"])
+    read = [[(t, *b) for t, b in boxes.items()]]
+    monkeypatch.setattr(ocr, "ocr_word_lines", lambda *_a, **_k: read)
+    doc = load_bytes("ruido.pdf", data, ocr_mode="force")
+    out, _ = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.95, "el fondo leído no se ennegrece"

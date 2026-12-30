@@ -421,11 +421,17 @@ fn hybrid_page_with(footer: Option<&str>, strip: bool) -> Vec<u8> {
 
 /// PDF de imagen: `lines` renderizadas (sin capa de texto), con `footer` nativo opcional.
 fn scan_of(lines: &[&str], footer: Option<&str>, strip: bool) -> Vec<u8> {
+    scan_edited(lines, footer, strip, &|_| {})
+}
+
+/// Como `scan_of`, pero `edit` retoca los píxeles del escaneo (1 px = 1 pt) antes de guardarlo.
+fn scan_edited(lines: &[&str], footer: Option<&str>, strip: bool, edit: &dyn Fn(&mut Rgb)) -> Vec<u8> {
     use jpeg_encoder::{ColorType, Encoder};
     let note = synthetic_text_pdf(lines);
     let lib = pdfium::lock().unwrap();
     let doc = Doc::open(lib.bindings(), &note).unwrap();
-    let scan = render_rgb(&doc.page(0).unwrap(), 1.0).unwrap();
+    let mut scan = render_rgb(&doc.page(0).unwrap(), 1.0).unwrap();
+    edit(&mut scan);
     drop(doc);
     drop(lib);
     let scan = if strip {
@@ -782,4 +788,83 @@ fn an_unread_value_between_two_read_words_is_covered() {
     let sources = [Source { data: &other, doc: &doc1 }, Source { data: &data, doc: &doc }];
     let (pdf, _, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &settings, None).unwrap();
     assert_eq!(light_in(&pdf, 1, rut), 0);
+}
+
+/// Diferencia entre el píxel más claro y el más oscuro (gris) de la página `index` dentro del
+/// rectángulo (x0, y0, x1, y1) en puntos. 0 = uniforme.
+fn spread(pdf: &[u8], index: usize, (x0, y0, x1, y1): (usize, usize, usize, usize)) -> u32 {
+    let lib = pdfium::lock().unwrap();
+    let doc = Doc::open(lib.bindings(), pdf).unwrap();
+    let img = render_rgb(&doc.page(index).unwrap(), 1.0).unwrap();
+    let grays: Vec<u32> = (y0..=y1)
+        .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+        .map(|(x, y)| img.data[(y * img.width + x) * 3..][..3].iter().map(|&c| c as u32).sum::<u32>() / 3)
+        .collect();
+    grays.iter().max().unwrap() - grays.iter().min().unwrap()
+}
+
+const GAP_LINE: &str = "Ingreso          RUT: 15.234.567-K          Estable";
+
+#[test]
+fn a_faint_unread_value_is_covered_even_after_raising_contrast() {
+    // Revisión de Codex: el RUT en gris claro (230) entre dos palabras leídas. Debe quedar bajo una
+    // superficie uniforme (ningún ajuste de contraste lo recupera), individual y agrupada.
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let runs = ink_runs(&scan_of(&[GAP_LINE], None, false), 128..148);
+    assert_eq!(runs.len(), 4, "{runs:?}");
+    let (rx0, rx1) = (runs[1].0, runs[2].1);
+    let data = scan_edited(&[GAP_LINE], None, false, &|img: &mut Rgb| {
+        for y in 120..156 {
+            for x in rx0 - 2..=rx1 + 2 {
+                let i = (y * img.width + x) * 3;
+                for c in &mut img.data[i..i + 3] {
+                    *c = 230 + (*c as u32 * 25 / 255) as u8; // negro → 230, blanco → 255
+                }
+            }
+        }
+    });
+    let word = |r: (usize, usize), t: &str| (t.to_string(), r.0 as f64, 131.0, r.1 as f64 + 1.0, 146.0);
+    let ocr = FixedWords(vec![vec![word(runs[0], "Ingreso"), word(runs[3], "Estable")]]);
+    let settings = Settings { ocr: Some(&ocr), ..Default::default() };
+    let doc = load_bytes("tenue.pdf", &data, OcrMode::Force, Some(&LinesOcr(vec!["Ingreso Estable"])), None).unwrap();
+    let rut = (rx0, 131, rx1, 146);
+    assert!(spread(&data, 0, rut) > 10, "control: el RUT tenue se distingue en el original");
+    let (pdf, _, _) = redact_pdf(&data, &doc, &Options::default(), &settings, None).unwrap();
+    assert!(spread(&pdf, 0, rut) <= 2, "el RUT tenue debe quedar bajo una superficie uniforme");
+    let other = synthetic_text_pdf(&["Control en 3 meses"]);
+    let doc1 = load_bytes("uno.pdf", &other, OcrMode::Off, None, None).unwrap();
+    let sources = [Source { data: &other, doc: &doc1 }, Source { data: &data, doc: &doc }];
+    let (pdf, _, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &settings, None).unwrap();
+    assert!(spread(&pdf, 1, rut) <= 2);
+}
+
+#[test]
+fn the_noisy_background_of_a_read_scan_is_not_covered() {
+    // Control: en un escaneo con fondo gris ruidoso cuyas palabras se leyeron todas, el fondo no se
+    // confunde con tinta y no se tapa.
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let runs = ink_runs(&scan_of(&[GAP_LINE], None, false), 128..148);
+    let data = scan_edited(&[GAP_LINE], None, false, &|img: &mut Rgb| {
+        let mut seed = 7u32;
+        for px in img.data.chunks_mut(3) {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let noise = (seed >> 16) % 9; // 0..=8
+            for c in px {
+                *c = (*c as u32 * (236 + noise) / 255) as u8; // fondo 236–244
+            }
+        }
+    });
+    let texts = ["Ingreso", "RUT:", "15.234.567-K", "Estable"];
+    let words: Vec<OcrWord> =
+        runs.iter().zip(texts).map(|(r, t)| (t.to_string(), r.0 as f64, 131.0, r.1 as f64 + 1.0, 146.0)).collect();
+    let ocr = FixedWords(vec![words]);
+    let settings = Settings { ocr: Some(&ocr), ..Default::default() };
+    let doc = load_bytes("ruido.pdf", &data, OcrMode::Force, Some(&LinesOcr(vec![GAP_LINE])), None).unwrap();
+    let (pdf, report, _) = redact_pdf(&data, &doc, &Options::default(), &settings, None).unwrap();
+    let light = light_fraction(&pdf)[0];
+    assert!(light > 0.95, "el fondo leído no se ennegrece: {light} {report}");
 }

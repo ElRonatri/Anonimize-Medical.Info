@@ -22,9 +22,28 @@ pub const DEFAULT_DPI: u32 = 200;
 pub const JPEG_QUALITY: u8 = 88;
 pub const PAD: f64 = 1.2;
 /// En páginas con OCR, cada imagen se revisa en celdas de este lado (puntos): una celda con tinta
-/// (algún canal bajo `CELL_INK`) donde no cae ninguna palabra leída no se verificó y se tapa.
+/// donde no cae ninguna palabra leída no se verificó y se tapa. Tinta = algún canal más oscuro que
+/// el fondo (el tono más común en las imágenes) por más de max(`INK_MARGIN`, 3 × su ruido); nunca
+/// se exige menos que bajo `CELL_INK`.
 const CELL_PT: f64 = 6.0;
 const CELL_INK: u8 = 224;
+const INK_MARGIN: u32 = 2;
+
+/// Nivel bajo el cual un píxel es tinta, según el fondo (el tono más común) y su ruido (medido sólo
+/// sobre los tonos más claros que el fondo, que no pueden ser tinta). Igual que `_ink_threshold`.
+fn ink_threshold(histogram: &[u64; 256]) -> u8 {
+    // Ante empates gana el tono más claro (como `max` en Python, que se queda con el primero).
+    let background = (0..256usize).fold(0, |best, v| if histogram[v] > histogram[best] { v } else { best });
+    let above = (background + 1..256.min(background + 21)).map(|v| (v, histogram[v]));
+    let count: u64 = above.clone().map(|(_, c)| c).sum();
+    let noise = if count == 0 {
+        0.0
+    } else {
+        (above.map(|(v, c)| c as f64 * ((v - background) as f64).powi(2)).sum::<f64>() / count as f64).sqrt()
+    };
+    let margin = INK_MARGIN.max((3.0 * noise).ceil() as u32) as i64;
+    (background as i64 - margin).max(CELL_INK as i64) as u8
+}
 /// Margen (puntos) de cada palabra leída al decidir qué celdas cubre.
 const WORD_PAD: f64 = 2.0;
 /// Dos palabras leídas seguidas se protegen juntas (con el espacio entre ellas) sólo si el hueco no
@@ -463,11 +482,26 @@ fn cover_unread_ink(image: &mut Rgb, scale: f64, layout: &Layout, frame: Frame, 
             read[y * w + xa..y * w + xb].fill(true);
         }
     }
+    // Fondo y ruido: tonos (canal más oscuro) de los píxeles dentro de las imágenes.
+    let mut inside = vec![false; w * h];
+    for im in &images {
+        let (xa, ya, xb, yb) = rect(im, 0.0);
+        for y in ya..yb {
+            inside[y * w + xa..y * w + xb.max(xa)].fill(true);
+        }
+    }
+    let mut histogram = [0u64; 256];
+    for (k, px) in image.data.chunks(3).enumerate() {
+        if inside[k] {
+            histogram[*px.iter().min().unwrap() as usize] += 1;
+        }
+    }
+    let level = ink_threshold(&histogram);
     let n = ((CELL_PT * scale).round() as usize).max(1);
     let (cw, ch) = (w.div_ceil(n), h.div_ceil(n));
     let mut ink = vec![false; cw * ch];
     for (k, px) in image.data.chunks(3).enumerate() {
-        if !read[k] && px.iter().any(|&c| c < CELL_INK) {
+        if !read[k] && px.iter().any(|&c| c < level) {
             ink[(k / w / n) * cw + (k % w) / n] = true;
         }
     }

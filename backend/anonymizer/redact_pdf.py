@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -53,9 +54,12 @@ DEFAULT_DPI = 200
 JPEG_QUALITY = 88
 PAD = 1.2  # puntos de margen alrededor de cada dato
 # En páginas con OCR, cada imagen se revisa en celdas de este lado (puntos): una celda con tinta
-# (algún canal bajo CELL_INK) donde no cae ninguna palabra leída no se verificó y se tapa.
+# donde no cae ninguna palabra leída no se verificó y se tapa. Tinta = algún canal más oscuro que
+# el fondo (el tono más común en las imágenes) por más de max(INK_MARGIN, 3 × su ruido); nunca se
+# exige menos que bajo CELL_INK.
 CELL_PT = 6.0
 CELL_INK = 224
+INK_MARGIN = 2
 WORD_PAD = 2.0  # margen (puntos) de cada palabra leída al decidir qué celdas cubre
 # Dos palabras leídas seguidas se protegen juntas (con el espacio entre ellas) sólo si el hueco no
 # supera esta fracción de su altura: un espacio normal. Un hueco mayor puede esconder un dato sin leer.
@@ -284,6 +288,16 @@ def _read_spans(lines: list[list[ocr.OcrWord]]) -> list[Box]:
     return spans
 
 
+def _ink_threshold(histogram: list[int]) -> int:
+    """Nivel bajo el cual un píxel es tinta, según el fondo (el tono más común) y su ruido (medido
+    sólo sobre los tonos más claros que el fondo, que no pueden ser tinta)."""
+    background = max(range(256), key=lambda v: histogram[v])
+    above = [(v, histogram[v]) for v in range(background + 1, min(256, background + 21))]
+    count = sum(c for _, c in above)
+    noise = (sum(c * (v - background) ** 2 for v, c in above) / count) ** 0.5 if count else 0.0
+    return max(CELL_INK, background - max(INK_MARGIN, math.ceil(3 * noise)))
+
+
 def _unread_ink(image: Any, scale: float, offset: tuple[float, float], pdf_page: Any,
                 lines: list[list[ocr.OcrWord]]) -> tuple[Any, int] | None:
     """Máscara (blanco = tapar) de lo que tiene tinta dentro de las imágenes de la página y no cae
@@ -306,15 +320,16 @@ def _unread_ink(image: Any, scale: float, offset: tuple[float, float], pdf_page:
     n = max(1, round(CELL_PT * scale))
     r, g, b = image.convert("RGB").split()
     darkest = ImageChops.darker(r, ImageChops.darker(g, b))
-    ink = darkest.point(lambda v: 255 if v < CELL_INK else 0)
-    read = Image.new("L", image.size, 0)
-    draw_read = ImageDraw.Draw(read)
-    for span in _read_spans(lines):
-        draw_read.rectangle(px(span, WORD_PAD), fill=255)
     area = Image.new("L", image.size, 0)
     draw_area = ImageDraw.Draw(area)
     for cover in images:
         draw_area.rectangle(px(cover.rects[0]), fill=255)
+    level = _ink_threshold(darkest.histogram(mask=area))
+    ink = darkest.point(lambda v: 255 if v < level else 0)
+    read = Image.new("L", image.size, 0)
+    draw_read = ImageDraw.Draw(read)
+    for span in _read_spans(lines):
+        draw_read.rectangle(px(span, WORD_PAD), fill=255)
     on = lambda v: 255 if v else 0  # noqa: E731
     cells = ImageChops.subtract(ink, read).reduce(n).point(on).filter(ImageFilter.MaxFilter(3))
     cells = ImageChops.multiply(cells, area.reduce(n).point(on))

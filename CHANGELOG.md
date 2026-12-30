@@ -89,6 +89,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   leídas; dos palabras seguidas se protegen juntas sólo si el hueco no supera su altura (un
   espacio normal). Un dato sin leer entre dos palabras leídas ya no queda visible. Revisión de
   Codex (4a2b183).
+- PDF censurado (Python y Rust): el umbral de tinta dentro de los escaneos depende del fondo (el
+  tono más común en las imágenes): cuenta como tinta todo lo más oscuro que el fondo por más de
+  max(2, 3 × su ruido), y nunca menos que bajo 224. Un dato en gris claro (p. ej. 230 sobre blanco)
+  ya no queda visible ni se recupera subiendo el contraste; el fondo ruidoso de un escaneo leído no
+  se tapa. Revisión de Codex (c17d573).
 
 ## [1.5.0] - 2026-12-22
 
