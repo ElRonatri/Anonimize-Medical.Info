@@ -481,7 +481,7 @@ const INK_LEVEL: f64 = 200.0;
 
 /// ¿La página renderizada muestra algo más que fondo blanco? (Gris como PIL `convert("L")`.)
 fn has_ink(image: &Rgb) -> bool {
-    image.data.chunks_exact(3).any(|p| {
+    image.data.as_chunks::<3>().0.iter().any(|p| {
         let gray = (p[0] as f64 * 299.0 + p[1] as f64 * 587.0 + p[2] as f64 * 114.0) / 1000.0;
         gray < INK_LEVEL
     })

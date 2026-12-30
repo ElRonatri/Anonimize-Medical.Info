@@ -226,7 +226,8 @@ def find_redactions(page_map: PageMap, redactor: Redactor,
 
 def _has_ink(image: Any) -> bool:
     """¿La página renderizada muestra algo más que fondo blanco?"""
-    return image.convert("L").getextrema()[0] < INK_LEVEL
+    darkest: int = image.convert("L").getextrema()[0]
+    return darkest < INK_LEVEL
 
 
 def _frame_offset(page: Any, rotation: int) -> tuple[float, float]:
