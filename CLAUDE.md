@@ -3,3 +3,4 @@
 - Nunca regeneres `rust/golden` completo; edita solo el campo puntual en `ocr.jsonl` o `pdf.jsonl`.
 - Si falla un test, corre primero ese test aislado (`cargo test <nombre>` o `pytest <archivo>`) antes de correr la suite completa.
 - Cuando termines un bloque lógico, haz `git commit` y `git push` para disparar el CI y que Codex pueda revisar.
+- Antes de hacer commit, ejecuta SOLO las pruebas unitarias del módulo que tocaste (ej. cargo test isolation o pytest tests/test_redact.py). NO ejecutes la suite completa ni clippy/pytest global en local; eso ya lo valida GitHub Actions en paralelo tras el push.
