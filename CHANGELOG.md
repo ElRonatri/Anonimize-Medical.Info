@@ -25,6 +25,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Versión Rust: ejecutable un 20 % más chico (12,5 → 10,0 MB en Linux) con la misma velocidad:
   se optimiza por tamaño todo salvo el motor, la lectura de PDF, el OCR y las imágenes.
 
+### Seguridad
+- PDF censurado (Python y Rust): si no se puede ubicar el texto de una página (falla el OCR o
+  no hay motor), la página ya no se exporta con sus datos visibles: sale tapada entera en negro.
+  El informe la lista en `page_errors` y cuenta `pages_hidden`; el aviso de la interfaz lo dice.
+  Afecta a la exportación individual y a la agrupada. Hallazgo de la revisión de Codex (a3a0c79).
+
 ## [1.5.0] - 2026-12-22
 
 ### Agregado

@@ -1,0 +1,93 @@
+//! Privacidad: si no se puede ubicar el texto de una página (falla el OCR), el PDF censurado no
+//! debe mostrarla con sus datos. La página sale tapada entera y el informe la lista.
+//! Sólo documentos sintéticos.
+
+use anonimizer_core::detector::Options;
+use anonimizer_core::document::Document;
+use anonimizer_pdf::extract::{load_bytes, OcrMode};
+use anonimizer_pdf::pdfium::{self, Doc, PdfiumLibraryBindingsAccessor};
+use anonimizer_pdf::redact::{redact_pdf, redact_pdfs_combined, render_rgb, OcrWord, OcrWords, Rgb, Settings, Source};
+use anonimizer_pdf::writer::synthetic_text_pdf;
+
+struct FailingOcr;
+
+impl OcrWords for FailingOcr {
+    fn dpi(&self) -> f64 {
+        72.0
+    }
+    fn recognize_words(&self, _: Rgb) -> Result<Vec<Vec<OcrWord>>, String> {
+        Err("ocr_failed".into())
+    }
+}
+
+fn pdfium_ok() -> bool {
+    match pdfium::lock() {
+        Ok(_) => true,
+        Err(e) if std::env::var_os("ANONIMIZE_REQUIRE_PDFIUM").is_some() => panic!("{e}"),
+        Err(_) => false,
+    }
+}
+
+/// Fracción de píxeles claros de cada página del PDF de salida.
+fn light_fraction(pdf: &[u8]) -> Vec<f64> {
+    let lib = pdfium::lock().unwrap();
+    let doc = Doc::open(lib.bindings(), pdf).unwrap();
+    (0..doc.page_count())
+        .map(|i| {
+            let img = render_rgb(&doc.page(i).unwrap(), 1.0).unwrap();
+            let light = img.data.chunks(3).filter(|p| p.iter().all(|&c| c > 100)).count();
+            light as f64 / (img.width * img.height) as f64
+        })
+        .collect()
+}
+
+/// Documento leído de su capa de texto pero marcado como OCR (así el censurado pide OCR).
+fn as_ocr(mut doc: Document) -> Document {
+    doc.pages.iter_mut().for_each(|p| p.ocr = true);
+    doc.ocr_engine = Some("falso".into());
+    doc
+}
+
+const NOTE: [&str; 2] = ["Nombre: Juana Zxqwerty Ficticia", "Hemoglobina 13.1 g/dL"];
+
+#[test]
+fn a_page_whose_ocr_fails_is_hidden_entirely() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = synthetic_text_pdf(&NOTE);
+    let doc = load_bytes("a.pdf", &data, OcrMode::Off, None, None).unwrap();
+    let opts = Options::default();
+    // Normal (capa de texto): se censura y la página se ve.
+    let (ok_pdf, ok_report, _) = redact_pdf(&data, &doc, &opts, &Settings::default(), None).unwrap();
+    assert!(ok_report["redactions"].as_u64().unwrap() >= 1);
+    assert_eq!(ok_report["pages_hidden"], 0);
+    assert!(light_fraction(&ok_pdf)[0] > 0.5, "la página normal debe verse");
+    // El OCR falla (y también si no hay motor): la página sale negra entera.
+    let ocr_doc = as_ocr(doc);
+    for ocr in [Some(&FailingOcr as &dyn OcrWords), None] {
+        let settings = Settings { ocr, ..Settings::default() };
+        let (pdf, report, _) = redact_pdf(&data, &ocr_doc, &opts, &settings, None).unwrap();
+        assert!(light_fraction(&pdf)[0] < 0.001, "la página con OCR fallido no debe mostrar su contenido");
+        assert_eq!(report["page_errors"], serde_json::json!([1]));
+        assert_eq!(report["pages_hidden"], 1);
+        assert_eq!(report["pages"], 1);
+    }
+}
+
+#[test]
+fn combined_export_hides_only_the_failing_page() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let (d1, d2) = (synthetic_text_pdf(&NOTE), synthetic_text_pdf(&["Control de Juana Zxqwerty Ficticia"]));
+    let doc1 = load_bytes("uno.pdf", &d1, OcrMode::Off, None, None).unwrap();
+    let doc2 = as_ocr(load_bytes("dos.pdf", &d2, OcrMode::Off, None, None).unwrap());
+    let sources = [Source { data: &d1, doc: &doc1 }, Source { data: &d2, doc: &doc2 }];
+    let settings = Settings { ocr: Some(&FailingOcr), ..Settings::default() };
+    let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc2], &Options::default(), &settings, None).unwrap();
+    let light = light_fraction(&pdf);
+    assert!(light[0] > 0.5 && light[1] < 0.001, "{light:?}");
+    assert_eq!(report["page_errors"], serde_json::json!([2]));
+    assert_eq!(report["pages_hidden"], 1);
+}

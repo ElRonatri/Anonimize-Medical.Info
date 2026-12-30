@@ -456,16 +456,26 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
             } else {
                 Ok(map_text_page(&read_page(&page)))
             };
-            match map {
+            // Si no se puede ubicar el texto de la página (falla el OCR o la capa de texto), no hay
+            // forma de saber qué censurar: la página sale tapada entera (nunca con sus datos).
+            let hidden = match map {
                 Ok(map) => {
                     let (reds, found) = find_redactions(&map, redactor, &originals);
                     located.extend(found);
                     redactions = reds;
+                    false
                 }
-                Err(_) => page_errors.push(number),
-            }
+                Err(_) => {
+                    page_errors.push(number);
+                    true
+                }
+            };
             let mut image = render_rgb(&page, scale)?;
-            draw(&mut image, &redactions, scale, frame, settings.labels);
+            if hidden {
+                image.data.fill(0);
+            } else {
+                draw(&mut image, &redactions, scale, frame, settings.labels);
+            }
             redaction_count += redactions.iter().map(|r| r.rects.len()).sum::<usize>();
             annotations += page.annotation_count();
             let (w_pt, h_pt) = page.display_size();
@@ -495,6 +505,7 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
         "dpi": dpi,
         "unlocated": unlocated,
         "page_errors": page_errors,
+        "pages_hidden": page_errors.len(),
     });
     Ok((write_pdf(&pages_out), report, trace))
 }

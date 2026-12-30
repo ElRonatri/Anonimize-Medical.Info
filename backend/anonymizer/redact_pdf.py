@@ -281,7 +281,8 @@ def _redact_sources(sources: list[tuple[bytes, Document]], result: dict[str, Any
     # Todo lo que se ocultó en el texto exportado: valor tal como apareció -> marcador.
     originals = {v: e["placeholder"] for e in result["entities"] for v in e["values"]}
     report: dict[str, Any] = {"pages": 0, "redactions": 0, "ocr_pages": 0, "annotations_removed": 0,
-                              "dpi": dpi, "unlocated": [], "page_errors": []}
+                              "dpi": dpi, "unlocated": [], "page_errors": [],
+                              "pages_hidden": 0}
     located: set[str] = set()
     output = pdfium.PdfDocument.new()
     try:
@@ -330,6 +331,7 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                 extracted = doc.pages[index] if index < len(doc.pages) else None
                 use_ocr = bool(extracted is not None and extracted.ocr and doc.ocr_engine)
                 redactions: list[Redaction] = []
+                hidden = False
                 try:
                     if use_ocr:
                         page_map = map_ocr_words(ocr.ocr_word_lines(plumber.pages[index], doc.ocr_engine))
@@ -338,9 +340,13 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                         page_map = map_text_page(plumber_flat.pages[index])
                     redactions, found = find_redactions(page_map, redactor, originals)
                     located |= found
-                except Exception as exc:  # la página se reproduce igual; el informe lo advierte
+                except Exception as exc:
+                    # Sin ubicar el texto no se sabe qué censurar: la página sale tapada entera
+                    # (nunca con sus datos visibles) y el informe lo advierte.
                     log_exception(log, "Error ubicando datos en la página %s", exc, first_page + index + 1)
                     report["page_errors"].append(first_page + index + 1)
+                    report["pages_hidden"] += 1
+                    hidden = True
 
                 if use_ocr or not rotation:
                     target, post_rotation = page, 0
@@ -348,7 +354,10 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                     target, post_rotation = flat[index], rotation
                 bitmap = target.render(scale=scale, may_draw_forms=False, draw_annots=False)
                 image = bitmap.to_pil()
-                _draw(image, redactions, scale, _frame_offset(target, target.get_rotation()), labels)
+                if hidden:
+                    image.paste((0, 0, 0) if image.mode == "RGB" else 0, (0, 0, *image.size))
+                else:
+                    _draw(image, redactions, scale, _frame_offset(target, target.get_rotation()), labels)
                 if post_rotation:  # /Rotate gira en sentido horario; PIL, antihorario
                     image = image.rotate(-post_rotation, expand=True)
                 report["redactions"] += sum(len(r.rects) for r in redactions)

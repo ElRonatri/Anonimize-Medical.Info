@@ -339,3 +339,15 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
   hacen onnxruntime y Tesseract, que no se compilan aquí.
 - No se usa `panic = "abort"` (también de ese repo): un pánico al procesar un archivo debe marcar
   sólo ese archivo y dejar seguir el lote.
+
+## Censura segura ante fallos (revisión de Codex sobre a3a0c79)
+
+- Antes: si fallaba el OCR por palabras de una página (o no había motor), la página se copiaba
+  al PDF censurado **sin tapar nada** y sólo se avisaba. Ahora sale negra entera, en Python y en
+  Rust (`page_errors` + `pages_hidden` en el informe). Se mantiene el número de páginas.
+- Pruebas: `pdf/tests/redact_fail_closed.rs` y `tests/test_redact_pdf.py` (OCR que falla a
+  propósito, individual y agrupado). Sin el arreglo, la página fallida quedaba visible en un
+  99,6–99,9 % de sus píxeles; con él, 0 %.
+- Las pruebas doradas suman `pages_hidden: 0` a los informes de Python guardados (único cambio).
+- Pendiente de decidir: los valores «sin ubicar» (`unlocated`) también pueden quedar visibles en
+  la página; hoy sólo se avisa (igual que Python). Ver el informe al usuario.

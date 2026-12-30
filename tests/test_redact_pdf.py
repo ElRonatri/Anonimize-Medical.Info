@@ -259,3 +259,47 @@ def test_only_custom_words_in_redacted_pdf():
     assert report["redactions"] == 2 and report["unlocated"] == []  # línea del paciente y evolución
     out_all, report_all = redact_pdf(data, doc, {"region": "CL"}, labels=False)
     assert report_all["redactions"] > report["redactions"]  # en modo normal también RUT, nombre completo...
+
+
+# --------------------------------------------------------------------------- fallos: censura segura
+
+def _light_fraction(data: bytes, index: int = 0) -> float:
+    img = pdfium.PdfDocument(data)[index].render(scale=1.0).to_pil().convert("L")
+    hist = img.histogram()
+    return sum(hist[101:]) / (img.width * img.height)
+
+
+def _failing_ocr(*_args, **_kwargs):
+    raise RuntimeError("ocr_failed (simulado)")
+
+
+def _as_ocr(doc):
+    for page in doc.pages:
+        page.ocr = True
+    doc.ocr_engine = "tesseract"
+    return doc
+
+
+def test_page_whose_ocr_fails_is_hidden_entirely(monkeypatch):
+    """Si no se pueden ubicar las palabras (falla el OCR), la página sale tapada entera."""
+    data = make_pdf()
+    out, report = redact(data)
+    assert report["redactions"] >= 1 and report["pages_hidden"] == 0
+    assert _light_fraction(out) > 0.5
+    monkeypatch.setattr(ocr, "ocr_word_lines", _failing_ocr)
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out) < 0.001, "la página con OCR fallido no debe mostrar su contenido"
+    assert report["page_errors"] == [1] and report["pages_hidden"] == 1 and report["pages"] == 1
+
+
+def test_combined_export_hides_only_the_failing_page(monkeypatch):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", _failing_ocr)
+    d1, d2 = make_pdf(), make_pdf(name="Qwmzk Ylbertso Prueba")
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    doc2 = _as_ocr(load_bytes("dos.pdf", d2, ocr_mode="off"))
+    out, report = redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
+    assert report["page_errors"] == [2] and report["pages_hidden"] == 1
