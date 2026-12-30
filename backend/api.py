@@ -117,28 +117,80 @@ def _hidden_values(meta: JSONDict | None) -> dict[str, str]:
             for v in e.get("values", []) or [] if isinstance(v, str)}
 
 
-_NAME_SEP_RE = re.compile(r"[_\-.]+")
+GENERIC_NAME = "documento"
+
+
+def _skeleton(text: str) -> tuple[str, list[int]]:
+    """Sólo letras y dígitos, sin tildes ni mayúsculas, con la posición de cada uno en `text`:
+    así "15.234.567-K_epicrisis" contiene "15.234.567-K" aunque cambien los separadores."""
+    chars: list[str] = []
+    where: list[int] = []
+    for i, c in enumerate(text):
+        for b in norm(c):
+            if b.isalnum():
+                chars.append(b)
+                where.append(i)
+    return "".join(chars), where
+
+
+def _name_terms(meta: JSONDict | None) -> list[tuple[str, str]]:
+    """(esqueleto, marcador) de cada valor ocultado y de cada palabra de un nombre ocultado (el
+    archivo suele llevar sólo el apellido), del más largo al más corto."""
+    terms: dict[str, str] = {}
+    for value, label in _hidden_values(meta).items():
+        words = value.split()
+        parts = [value] + (words if len(words) > 1 and all(w.isalpha() for w in words) else [])
+        for part in parts:
+            key = _skeleton(part)[0]
+            if len(key) >= 3:
+                terms.setdefault(key, label)
+    return sorted(terms.items(), key=lambda t: len(t[0]), reverse=True)
 
 
 def scrub_name(name: str | None, meta: JSONDict | None) -> str | None:
-    """Nombre de archivo sin los valores ocultados (los nombres suelen llevar el del paciente):
-    cada aparición se cambia por su marcador sin corchetes, p. ej. "PACIENTE_1_epicrisis.pdf".
-    También cada palabra de un nombre ocultado (el archivo suele llevar sólo el apellido)."""
-    originals = _hidden_values(meta)
-    for value, label in list(originals.items()):
-        words = value.split()
-        if len(words) > 1 and all(w.isalpha() for w in words):
-            originals.update({w: label for w in words if len(w) >= 3 and w not in originals})
-    pattern = compile_terms(originals)
-    if not name or pattern is None:
+    """Nombre de archivo sin los valores ocultados (los nombres suelen llevar el del paciente o su
+    RUT): cada aparición, con cualquier separador, se cambia por su marcador sin corchetes, p. ej.
+    "PACIENTE_1_epicrisis.pdf". Si aun así quedara alguno, el nombre pasa a ser genérico."""
+    terms = _name_terms(meta)
+    if not name or not terms:
         return name
     path = Path(name)
-    spaced = _NAME_SEP_RE.sub(" ", path.stem)
-    if not pattern.search(spaced):
+    stem = path.stem
+    skeleton, where = _skeleton(stem)
+    spans: list[tuple[int, int, str]] = []
+    taken = [False] * len(skeleton)
+    for key, label in terms:
+        start = skeleton.find(key)
+        while start >= 0:
+            end = start + len(key)
+            if not any(taken[start:end]):
+                taken[start:end] = [True] * len(key)
+                spans.append((where[start], where[end - 1] + 1, label.strip("[]") or "DATO"))
+            start = skeleton.find(key, start + 1)
+    if not spans:
         return name
-    keys = {norm(v): label for v, label in originals.items()}
-    stem = pattern.sub(lambda m: keys.get(norm(m.group(0)), "[DATO]").strip("[]"), spaced)
-    return "_".join(stem.split()) + path.suffix
+    out, last = [], 0
+    for a, b, label in sorted(spans):
+        out.append(stem[last:a])
+        out.append(f"_{label}_")
+        last = b
+    out.append(stem[last:])
+    clean = "_".join(p for p in re.split(r"[\s_\-]+", "".join(out)) if p)
+    if name_leaks(clean, meta):
+        clean = GENERIC_NAME  # sin margen de duda
+    return clean + path.suffix
+
+
+def name_leaks(name: str | None, meta: JSONDict | None) -> bool:
+    """¿El nombre aún contiene un valor ocultado (con cualquier separador)? Los marcadores no
+    cuentan."""
+    terms = _name_terms(meta)
+    if not name or not terms:
+        return False
+    for _, label in terms:
+        name = name.replace(label.strip("[]"), " ")
+    skeleton = _skeleton(name)[0]
+    return any(key in skeleton for key, _ in terms)
 
 
 def _export_text(fmt: str, data: bytes) -> str:
@@ -710,7 +762,7 @@ class Api:
         name = COMBINED_NAME if combined else document.get("name")
         result = self._window.create_file_dialog(
             _dialog_type("SAVE"),
-            save_filename=f"{safe_stem(name)}_anonimizado{ext}",
+            save_filename=f"{safe_stem(scrub_name(name, document.get('meta')))}_anonimizado{ext}",
             file_types=(f"{label} (*{ext})",),
         )
         if not result:
@@ -735,7 +787,7 @@ class Api:
         return self._write(target, fmt, text, meta, options)
 
     def export_batch(self, documents: list[JSONDict], fmt: str = "md", options: JSONDict | None = None,
-                     generic_names: bool = False) -> JSONDict:
+                     generic_names: bool = True) -> JSONDict:
         """Exporta varios resultados a una carpeta elegida por el usuario."""
         if fmt not in EXPORT_FORMATS:
             return _error("unsupported_format", fmt)
@@ -748,7 +800,7 @@ class Api:
         return self.export_to_folder(str(folder_path), documents, fmt, options, generic_names)
 
     def export_to_folder(self, folder: str, documents: list[JSONDict], fmt: str,
-                         options: JSONDict | None = None, generic_names: bool = False) -> JSONDict:
+                         options: JSONDict | None = None, generic_names: bool = True) -> JSONDict:
         if fmt not in EXPORT_FORMATS:
             return _error("unsupported_format", fmt)
         folder_path = Path(folder)
@@ -904,6 +956,8 @@ class Api:
                options: JSONDict | None = None) -> JSONDict:
         if meta and meta.get("name"):
             meta = {**meta, "name": scrub_name(meta["name"], meta)}
+            if name_leaks(meta["name"], meta):  # no debería ocurrir: nombre genérico
+                meta["name"] = GENERIC_NAME
         try:
             data = export_bytes(fmt, content, meta)
             # Control final: si queda un valor ocultado (p. ej. reescrito al editar), no se guarda.

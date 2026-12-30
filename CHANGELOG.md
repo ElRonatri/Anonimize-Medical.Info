@@ -26,6 +26,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   se optimiza por tamaño todo salvo el motor, la lectura de PDF, el OCR y las imágenes.
 
 ### Seguridad
+- Nombres de archivo (revisión de Codex cf6d115): un RUT en el nombre (p. ej.
+  `15.234.567-K_epicrisis.pdf`) llegaba entero al nombre de salida, al `source_file` del .json y a
+  la sugerencia del diálogo de guardar. Ahora la búsqueda compara sólo letras y dígitos (cualquier
+  separador), el diálogo también la usa y, si quedara algo, el nombre pasa a «documento». La
+  exportación a carpeta usa nombres genéricos por defecto (Python y Rust).
 - Exportaciones TXT, Markdown, JSON y DOCX (Python y Rust): el nombre del archivo original (que
   suele llevar el del paciente) llegaba al campo `source_file` del .json y al nombre del archivo
   exportado a carpeta; ahora cada valor ocultado, y cada palabra de un nombre ocultado, se cambia

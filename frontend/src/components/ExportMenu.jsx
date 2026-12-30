@@ -19,7 +19,7 @@ export default function ExportMenu({ onExport, onExportAll, doneCount, combined 
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [generic, setGeneric] = useState(() => loadPref('exportGeneric', false))
+  const [generic, setGeneric] = useState(() => loadPref('exportGeneric', true))
   const ref = useRef(null)
   const triggerRef = useRef(null)
   const menuRef = useRef(null)

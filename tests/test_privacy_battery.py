@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import shutil
 import subprocess
+from pathlib import Path
 
 import pypdfium2 as pdfium
 import pytest
@@ -306,27 +307,80 @@ def _exported_text(fmt: str, path) -> str:
     return _export_text(fmt, open(path, "rb").read())
 
 
+# Nombres de archivo con el apellido o el RUT sintéticos, con separadores variados (revisión de
+# Codex: "15.234.567-K_epicrisis.pdf" conservaba el RUT entero en la salida y en el .json).
+FILE_NAMES = {
+    "Vadremkuz_epicrisis.pdf": "PACIENTE_1_epicrisis",
+    "Fuentes-epicrisis.pdf": "PACIENTE_1_epicrisis",
+    "15.234.567-K_epicrisis.pdf": "RUN_CL_1_epicrisis",
+    "epicrisis 15234567K.pdf": "epicrisis_RUN_CL_1",
+    "15_234_567-k Vadremkuz.pdf": "RUN_CL_1_PACIENTE_1",
+}
+
+
+def _skeleton(text: str) -> str:
+    import unicodedata
+
+    return "".join(c for c in unicodedata.normalize("NFKD", text).lower() if c.isalnum())
+
+
+def _identifiers_in(text: str) -> list[str]:
+    """Apellidos y RUT sintéticos en `text`, con cualquier separador."""
+    flat = _skeleton(text)
+    return [s for s in ("vadremkuz", "fuentes", "zxqwerty", "15234567k", "15234567") if s in flat]
+
+
 @pytest.mark.parametrize("fmt", ["md", "txt", "json", "docx"])
-@pytest.mark.parametrize("name", ["Vadremkuz_epicrisis.pdf", "Fuentes-epicrisis.pdf"])
+@pytest.mark.parametrize("name", list(FILE_NAMES))
 def test_text_exports_hide_values_and_the_file_name(tmp_path, monkeypatch, fmt, name):
-    """El nombre del archivo suele traer el del paciente: antes llegaba al .json (`source_file`) y
-    al nombre del archivo exportado a carpeta."""
+    """El nombre del archivo suele traer el del paciente o su RUT: no debe llegar al nombre del
+    archivo exportado, al `source_file` del .json ni a la sugerencia del diálogo."""
     api, doc = _api_with(tmp_path, monkeypatch, name, make_pdf())
-    surname = name.split("_")[0].split("-")[0]
     try:
-        assert surname in doc["name"], "control: el nombre original lo trae"
+        assert _identifiers_in(doc["name"]), "control: el nombre original lo trae"
         res = api.export_document(tmp_path / f"x.{fmt}", doc, fmt, {"region": "CL"})
         assert res["ok"], res
         text = _exported_text(fmt, res["path"])
-        assert not [s for s in [*SECRETS, surname] if s in text] and CLINICAL in text
-        out = tmp_path / "carpeta"
-        out.mkdir()
-        res = api.export_to_folder(str(out), [doc], fmt, {"region": "CL"})
-        assert res["ok"] and surname not in res["written"][0], res["written"]
-        assert "PACIENTE_1_epicrisis_anonimizado" in res["written"][0]
-        assert not [s for s in SECRETS if s in _exported_text(fmt, res["written"][0])]
+        assert not _identifiers_in(text) and CLINICAL in text, _identifiers_in(text)
+        # Carpeta: genéricos por defecto; con los nombres originales, sin el dato.
+        for generic, expected in ((None, "documento_01_anonimizado"), (False, f"{FILE_NAMES[name]}_anonimizado")):
+            out = tmp_path / f"carpeta_{generic}"
+            out.mkdir()
+            kwargs = {} if generic is None else {"generic_names": generic}
+            res = api.export_to_folder(str(out), [doc], fmt, {"region": "CL"}, **kwargs)
+            written = res["written"][0]
+            assert res["ok"] and Path(written).stem == expected, written
+            assert not _identifiers_in(Path(written).name)
+            assert not _identifiers_in(_exported_text(fmt, written))
+        # Diálogo de guardar: la sugerencia tampoco lo lleva.
+        asked = {}
+
+        class Window:
+            def create_file_dialog(self, _kind, **kwargs):
+                asked.update(kwargs)
+                return [str(tmp_path / f"dialogo.{fmt}")]
+
+        import api as api_module
+
+        monkeypatch.setattr(api_module, "_dialog_type", lambda n: n)
+        api._set_window(Window())
+        assert api.export_file(doc, fmt, {"region": "CL"})["ok"]
+        assert asked["save_filename"] == f"{FILE_NAMES[name]}_anonimizado.{fmt}", asked
     finally:
         api.shutdown()
+
+
+def test_scrubbed_names_fall_back_to_a_generic_name():
+    from api import name_leaks, scrub_name
+
+    meta = {"entities": [{"placeholder": "[RUN_CL_1]", "values": [RUT]},
+                         {"placeholder": "[PACIENTE_1]", "values": [NAME]}]}
+    assert name_leaks("15.234.567-K.pdf", meta) and name_leaks("x15_234_567k.pdf", meta)
+    assert not name_leaks("RUN_CL_1_informe.pdf", meta) and not name_leaks("informe.pdf", meta)
+    for raw in ("VADREMKUZ15234567K.pdf", "a.15.234.567-K.b.pdf", "Zxqwerty.Vadremkuz.Fuentes.txt"):
+        out = scrub_name(raw, meta)
+        assert out and not _identifiers_in(out) and not name_leaks(out, meta), out
+    assert scrub_name("informe.pdf", meta) == "informe.pdf"
 
 
 @pytest.mark.parametrize("fmt", ["md", "txt", "json", "docx"])

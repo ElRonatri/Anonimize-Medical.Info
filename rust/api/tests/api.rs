@@ -26,7 +26,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 struct FakeWindow {
     save_to: Option<PathBuf>,
     folder: Option<PathBuf>,
-    saved_names: Mutex<Vec<String>>,
+    saved_names: std::sync::Arc<Mutex<Vec<String>>>,
 }
 
 impl Window for FakeWindow {
@@ -488,7 +488,8 @@ fn text_exports_hide_the_file_name_and_block_restored_values() {
         std::fs::create_dir_all(&folder).unwrap();
         let r = api.export_to_folder(&folder, std::slice::from_ref(&doc), fmt, &json!({}), false);
         let path = r["written"][0].as_str().unwrap().to_string();
-        assert!(path.contains("PACIENTE_1_epicrisis_anonimizado") && !path.contains("Ficticia"), "{path}");
+        assert!(path.ends_with(&format!("documento_01_anonimizado.{fmt}")) || path.contains("PACIENTE_1_epicrisis_anonimizado"), "{path}");
+        assert!(!path.contains("Ficticia"), "{path}");
         // Una edición que vuelve a escribir el dato no se guarda (salvo en la lista de excepciones).
         let text = format!("{}\nNota: control de Juana Prueba Ficticia.", result["text"].as_str().unwrap());
         let edited = json!({"id": doc["id"], "name": "a.pdf", "text": text, "edited": true, "meta": result});
@@ -499,6 +500,66 @@ fn text_exports_hide_the_file_name_and_block_restored_values() {
         let r = api.export_document(&target, &edited, fmt, &json!({"whitelist": ["Juana Prueba Ficticia"]}));
         assert_eq!(r["ok"], json!(true), "{r}");
     }
+    api.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Letras y dígitos en minúsculas: busca el dato con cualquier separador.
+fn flat(text: &str) -> String {
+    text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+#[test]
+fn file_names_with_a_rut_or_surname_never_reach_the_output() {
+    // Revisión de Codex: "15.234.567-K_epicrisis.pdf" conservaba el RUT entero en los nombres de
+    // salida, en `source_file` del .json y en la sugerencia del diálogo.
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let dir = temp_dir("names");
+    let names = std::sync::Arc::new(Mutex::new(vec![]));
+    let window = FakeWindow { save_to: Some(dir.join("dialogo")), saved_names: names.clone(), ..Default::default() };
+    let api = api_in(&dir, Some(window));
+    let pdf = anonimizer_pdf::writer::synthetic_text_pdf(&["Nombre: Juana Prueba Ficticia", "RUT: 15.234.567-K", "Hemoglobina 13.1 g/dL"]);
+    let cases = [
+        ("15.234.567-K_epicrisis.pdf", "RUN_CL_1_epicrisis"),
+        ("epicrisis 15234567K.pdf", "epicrisis_RUN_CL_1"),
+        ("15_234_567-k Ficticia.pdf", "RUN_CL_1_PACIENTE_1"),
+        ("Ficticia-epicrisis.pdf", "PACIENTE_1_epicrisis"),
+    ];
+    let leaks = |t: &str| ["15234567", "ficticia"].iter().any(|s| flat(t).contains(s));
+    for (n, (name, expected)) in cases.iter().enumerate() {
+        assert!(leaks(name), "control: el nombre original lo trae");
+        let job = api.start_batch(vec![json!({"name": name, "data": b64(&pdf)})], json!({"ocr_mode": "off", "region": "CL"}))["job_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let state = wait(&api, &job);
+        let id = state["items"][0]["id"].clone();
+        let result = state["results"][id.as_str().unwrap()].clone();
+        let doc = json!({"id": id, "name": name, "text": result["text"], "edited": false, "meta": result});
+        for fmt in ["md", "txt", "json", "docx"] {
+            let folder = dir.join(format!("c{n}_{fmt}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            let r = api.export_to_folder(&folder, std::slice::from_ref(&doc), fmt, &json!({"region": "CL"}), false);
+            let path = r["written"][0].as_str().unwrap_or("").to_string();
+            assert!(path.ends_with(&format!("{expected}_anonimizado.{fmt}")), "{path}");
+            assert!(!leaks(Path::new(&path).file_name().unwrap().to_str().unwrap()), "{path}");
+            assert!(!leaks(&String::from_utf8_lossy(&std::fs::read(&path).unwrap())), "{fmt} {name}");
+            let r = api.export_file(&doc, fmt, &json!({"region": "CL"}));
+            assert_eq!(r["ok"], json!(true), "{r}");
+            assert_eq!(names.lock().unwrap().last().unwrap(), &format!("{expected}_anonimizado.{fmt}"));
+        }
+    }
+    api.shutdown();
+    // Por omisión (sin indicarlo), la exportación por lotes usa nombres genéricos.
+    let out = dir.join("lote");
+    std::fs::create_dir_all(&out).unwrap();
+    let api = api_in(&dir, Some(FakeWindow { folder: Some(out.clone()), ..Default::default() }));
+    let res = api.process_text("Nombre: Juana Prueba Ficticia", json!({}));
+    let doc = json!({"id": res["result"]["id"], "name": "Ficticia.txt", "text": res["result"]["text"], "edited": false, "meta": res["result"]});
+    let r = api.call("export_batch", &[json!([doc]), json!("md"), json!({})]);
+    assert!(r["written"][0].as_str().unwrap().ends_with("documento_01_anonimizado.md"), "{r}");
     api.shutdown();
     let _ = std::fs::remove_dir_all(dir);
 }
