@@ -42,6 +42,9 @@ from .privacy import log_exception
 if TYPE_CHECKING:
     from pdfplumber.page import Page as PdfPage
 
+# Gris por debajo del cual un píxel cuenta como tinta (una página en blanco renderiza 255).
+INK_LEVEL = 200
+
 log = logging.getLogger(__name__)
 
 ALLOWED_DPI = (150, 200, 300)
@@ -221,6 +224,11 @@ def find_redactions(page_map: PageMap, redactor: Redactor,
 
 # --------------------------------------------------------------------------- render y salida
 
+def _has_ink(image: Any) -> bool:
+    """¿La página renderizada muestra algo más que fondo blanco?"""
+    return image.convert("L").getextrema()[0] < INK_LEVEL
+
+
 def _frame_offset(page: Any, rotation: int) -> tuple[float, float]:
     """Desplazamiento de la cropbox (lo que se renderiza) en el marco de coordenadas de pdfplumber.
 
@@ -370,7 +378,7 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                 extracted = doc.pages[index] if index < len(doc.pages) else None
                 use_ocr = bool(extracted is not None and extracted.ocr and doc.ocr_engine)
                 redactions: list[Redaction] = []
-                hidden = False
+                hidden = unread = False
                 try:
                     if use_ocr:
                         page_map = map_ocr_words(ocr.ocr_word_lines(plumber.pages[index], doc.ocr_engine))
@@ -381,6 +389,7 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                         # Se leyó texto en la página pero ahora no se ubica nada (p. ej. el OCR
                         # volvió vacío): no se puede saber dónde están los datos.
                         raise ValueError("página sin texto ubicable")
+                    unread = not page_map.text.strip()
                     redactions, found = find_redactions(page_map, redactor, originals)
                     if use_ocr and extracted is not None and missing_on_page(
                             "\n".join(b.flat_text() for b in extracted.blocks), page_map, redactor, originals):
@@ -402,6 +411,13 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                     target, post_rotation = flat[index], rotation
                 bitmap = target.render(scale=scale, may_draw_forms=False, draw_annots=False)
                 image = bitmap.to_pil()
+                if not hidden and unread and _has_ink(image):
+                    # No se ubicó ningún texto, pero la página muestra algo (p. ej. un escaneo cuyo
+                    # OCR no reconoció nada): no se puede verificar que no tenga datos.
+                    log.warning("Página %s con contenido visible y sin texto verificable", first_page + index + 1)
+                    report["page_errors"].append(first_page + index + 1)
+                    report["pages_hidden"] += 1
+                    hidden = True
                 if hidden:
                     image.paste((0, 0, 0) if image.mode == "RGB" else 0, (0, 0, *image.size))
                 else:

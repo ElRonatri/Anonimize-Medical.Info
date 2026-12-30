@@ -300,3 +300,57 @@ fn a_slightly_shifted_duplicate_does_not_cover_a_lost_occurrence() {
     assert!(light[0] > 0.5 && light[1] < 0.001, "{light:?}");
     assert_eq!(report["page_errors"], serde_json::json!([2]));
 }
+
+/// OCR de la primera lectura que no ve nada (o falla) en la página escaneada.
+struct BlindOcr {
+    fail: bool,
+}
+
+impl anonimizer_pdf::OcrEngine for BlindOcr {
+    fn name(&self) -> &str {
+        "falso"
+    }
+    fn dpi(&self) -> f64 {
+        72.0
+    }
+    fn recognize_lines(&self, _: Rgb) -> Result<Vec<String>, String> {
+        if self.fail { Err("motor caído (simulado)".into()) } else { Ok(vec![]) }
+    }
+}
+
+/// PDF sólo de imágenes: un escaneo con el paciente y una página realmente blanca.
+fn scan_and_blank() -> Vec<u8> {
+    let (a, b) = (synthetic_text_pdf(&NOTE), synthetic_text_pdf(&[]));
+    let da = load_bytes("a.pdf", &a, OcrMode::Off, None, None).unwrap();
+    let db = load_bytes("b.pdf", &b, OcrMode::Off, None, None).unwrap();
+    let nothing = Options { only_custom: true, ..Options::default() }; // no tapa nada
+    let settings = Settings { labels: false, ..Settings::default() };
+    let sources = [Source { data: &a, doc: &da }, Source { data: &b, doc: &db }];
+    redact_pdfs_combined(&sources, &[&da, &db], &nothing, &settings, None).unwrap().0
+}
+
+#[test]
+fn a_scanned_page_whose_first_ocr_saw_nothing_is_hidden() {
+    // Revisión de Codex: la primera lectura no reconoce nada en el escaneo (ocr=false, página
+    // vacía); al exportar no hay texto que ubicar, pero la página muestra al paciente.
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let scan = scan_and_blank();
+    let clinical = synthetic_text_pdf(&["Hemoglobina 13.1 g/dL", "Control en 3 meses"]);
+    let doc1 = load_bytes("uno.pdf", &clinical, OcrMode::Off, None, None).unwrap();
+    for fail in [false, true] {
+        let doc = load_bytes("escaneo.pdf", &scan, OcrMode::Auto, Some(&BlindOcr { fail }), None).unwrap();
+        assert!(doc.pages[0].empty() && !doc.pages[0].ocr, "la lectura no vio nada en el escaneo");
+        let (pdf, report, _) = redact_pdf(&scan, &doc, &Options::default(), &Settings::default(), None).unwrap();
+        let light = light_fraction(&pdf);
+        assert!(light[0] < 0.001 && light[1] > 0.99, "escaneo tapado, página blanca intacta: {light:?}");
+        assert_eq!(report["page_errors"], serde_json::json!([1]));
+        assert_eq!(report["pages_hidden"], 1);
+        let sources = [Source { data: &clinical, doc: &doc1 }, Source { data: &scan, doc: &doc }];
+        let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &Settings::default(), None).unwrap();
+        let light = light_fraction(&pdf);
+        assert!(light[0] > 0.5 && light[1] < 0.001 && light[2] > 0.99, "{light:?}");
+        assert_eq!(report["page_errors"], serde_json::json!([2]));
+    }
+}

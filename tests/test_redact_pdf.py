@@ -442,3 +442,62 @@ def test_two_real_occurrences_on_close_lines_are_two_zones(monkeypatch):
     out, report = redact_pdf(data, doc, {"region": "CL"})
     assert report["pages_hidden"] == 0 and not report["page_errors"], report
     assert _light_fraction(out) > 0.5
+
+
+def _mixed_pdf() -> bytes:
+    """Revisión de Codex: página 1 con capa de texto (sin datos del paciente), página 2 escaneada
+    (imagen sin texto) con el paciente, página 3 en blanco de verdad."""
+    from PIL import Image
+
+    buf = io.BytesIO()
+    c = canvas_mod.Canvas(buf)
+    c.setFont("Helvetica", 14)
+    c.drawString(80, 700, "Diagnostico: Neumonia adquirida en la comunidad.")
+    c.drawString(80, 680, "Evolucion favorable con tratamiento antibiotico.")
+    c.showPage()
+    c.save()
+    scan = pdfium.PdfDocument(make_pdf())[0].render(scale=2).to_pil().convert("RGB")
+    scan_pdf = io.BytesIO()
+    scan.save(scan_pdf, "PDF", resolution=144)
+    blank_pdf = io.BytesIO()
+    Image.new("RGB", scan.size, "white").save(blank_pdf, "PDF", resolution=144)
+    out = pdfium.PdfDocument.new()
+    for part in (buf.getvalue(), scan_pdf.getvalue(), blank_pdf.getvalue()):
+        out.import_pages(pdfium.PdfDocument(part))
+    data = io.BytesIO()
+    out.save(data)
+    return data.getvalue()
+
+
+def _first_read(monkeypatch, scan_result):
+    """La primera lectura usa un OCR falso: `scan_result` para la página escaneada."""
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+
+    def ocr_page(pdf_page, _engine=None):
+        if pdf_page.page_number == 2:
+            if isinstance(scan_result, Exception):
+                raise scan_result
+            return scan_result
+        return []
+
+    monkeypatch.setattr(ocr, "ocr_page", ocr_page)
+
+
+@pytest.mark.parametrize("scan_result", [[], RuntimeError("motor caído (simulado)")])
+def test_a_scanned_page_whose_first_ocr_saw_nothing_is_hidden(monkeypatch, scan_result):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _mixed_pdf()
+    _first_read(monkeypatch, scan_result)
+    doc = load_bytes("mixto.pdf", data, ocr_mode="auto")
+    assert doc.pages[1].empty and not doc.pages[1].ocr, "la lectura no vio nada en el escaneo"
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5, "la página con capa de texto se ve"
+    assert _light_fraction(out, 1) < 0.001, "el escaneo sin texto verificable no debe mostrarse"
+    assert _light_fraction(out, 2) > 0.99, "la página realmente blanca no se tapa"
+    assert report["page_errors"] == [2] and report["pages_hidden"] == 1
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 2) < 0.001 and _light_fraction(out, 3) > 0.99
+    assert report["page_errors"] == [3]

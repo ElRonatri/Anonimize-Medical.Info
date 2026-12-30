@@ -55,6 +55,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - PDF censurado: detecciones que se solapan (aunque estén corridas unas décimas de punto)
   cuentan como una sola zona; dos líneas reales cercanas siguen contando como dos. Revisión de
   Codex (69cb21e). Prueba de accesibilidad: axe mide sin transiciones (fallo intermitente).
+- PDF censurado (Python y Rust): una página donde no se ubica ningún texto pero que muestra
+  contenido (p. ej. un escaneo cuyo OCR no reconoció nada, o con el motor caído) sale tapada
+  entera. Una página realmente en blanco queda igual. Revisión de Codex (bacc81c).
 
 ## [1.5.0] - 2026-12-22
 

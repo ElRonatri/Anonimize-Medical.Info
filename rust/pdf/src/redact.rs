@@ -476,6 +476,17 @@ pub fn redact_pdfs_combined(sources: &[Source], docs: &[&Document], opts: &Optio
     redact_sources(sources, &result, &mut redactor, settings, progress)
 }
 
+/// Gris por debajo del cual un píxel cuenta como tinta (una página en blanco renderiza 255).
+const INK_LEVEL: f64 = 200.0;
+
+/// ¿La página renderizada muestra algo más que fondo blanco? (Gris como PIL `convert("L")`.)
+fn has_ink(image: &Rgb) -> bool {
+    image.data.chunks_exact(3).any(|p| {
+        let gray = (p[0] as f64 * 299.0 + p[1] as f64 * 587.0 + p[2] as f64 * 114.0) / 1000.0;
+        gray < INK_LEVEL
+    })
+}
+
 fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, settings: &Settings,
                   mut progress: Option<Progress>) -> Result<(Vec<u8>, Value, Trace), String> {
     let dpi = if ALLOWED_DPI.contains(&settings.dpi) { settings.dpi } else { DEFAULT_DPI };
@@ -518,8 +529,10 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
             });
             // Si no se puede ubicar el texto de la página (falla el OCR o la capa de texto), no hay
             // forma de saber qué censurar: la página sale tapada entera (nunca con sus datos).
-            let hidden = match map {
+            let mut unread = false;
+            let mut hidden = match map {
                 Ok(map) => {
+                    unread = map.text.trim().is_empty();
                     let (reds, found) = find_redactions(&map, redactor, &originals);
                     // El OCR de ahora perdió datos que el OCR de la lectura vio en esta página: no
                     // se sabe dónde están, así que no se puede mostrar la página.
@@ -538,6 +551,12 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
                 }
             };
             let mut image = render_rgb(&page, scale)?;
+            if !hidden && unread && has_ink(&image) {
+                // No se ubicó ningún texto, pero la página muestra algo (p. ej. un escaneo cuyo OCR
+                // no reconoció nada): no se puede verificar que no tenga datos.
+                page_errors.push(number);
+                hidden = true;
+            }
             if hidden {
                 image.data.fill(0);
             } else {
