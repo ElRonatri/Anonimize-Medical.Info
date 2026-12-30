@@ -199,13 +199,19 @@ pub fn missing_on_page(page_text: &str, map: &PageMap, redactor: &Redactor, orig
     for (s, e) in literal_hits(page_text, redactor, originals) {
         *seen.entry(norm(&page_text[s..e])).or_default() += 1;
     }
-    let mut placed: HashMap<String, usize> = HashMap::new();
+    // Cada aparición necesita su propia zona en la página: dos detecciones en el mismo lugar
+    // (p. ej. una línea repetida por el OCR) cubren una sola aparición.
+    let mut regions: HashMap<String, HashSet<[i64; 4]>> = HashMap::new();
     for (s, e) in literal_hits(&map.text, redactor, originals) {
-        if map.boxes[s..e].iter().any(Option::is_some) {
-            *placed.entry(norm(&map.text[s..e])).or_default() += 1;
+        let boxes: Vec<BoxF> = map.boxes[s..e].iter().flatten().copied().collect();
+        if boxes.is_empty() {
+            continue;
         }
+        let fold = |f: fn(&BoxF) -> f64, pick: fn(f64, f64) -> f64| boxes.iter().map(f).reduce(pick).unwrap_or(0.0);
+        let region = [fold(|b| b.x0, f64::min), fold(|b| b.top, f64::min), fold(|b| b.x1, f64::max), fold(|b| b.bottom, f64::max)];
+        regions.entry(norm(&map.text[s..e])).or_default().insert(region.map(|v| (v * 10.0).round() as i64));
     }
-    seen.into_iter().filter(|(k, n)| placed.get(k).copied().unwrap_or(0) < *n).map(|(k, _)| k).collect()
+    seen.into_iter().filter(|(k, n)| regions.get(k).map_or(0, HashSet::len) < *n).map(|(k, _)| k).collect()
 }
 
 pub fn find_redactions(map: &PageMap, redactor: &mut Redactor, originals: &Originals) -> (Vec<Redaction>, HashSet<String>) {

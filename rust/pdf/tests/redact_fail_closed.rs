@@ -219,3 +219,39 @@ fn losing_the_second_occurrence_of_the_patient_hides_the_page() {
     assert!(light[0] > 0.5 && light[1] < 0.001, "{light:?}");
     assert_eq!(report["page_errors"], serde_json::json!([2]));
 }
+
+/// Revisión de Codex: el OCR pierde la última línea y repite la primera en el mismo lugar.
+struct DuplicateFirstOcr;
+
+impl OcrWords for DuplicateFirstOcr {
+    fn dpi(&self) -> f64 {
+        72.0
+    }
+    fn recognize_words(&self, _: Rgb) -> Result<Vec<Vec<OcrWord>>, String> {
+        let mut lines: Vec<Vec<OcrWord>> =
+            REPEATED[..2].iter().enumerate().map(|(i, l)| words(l, 100.0 + 20.0 * i as f64)).collect();
+        lines.push(lines[0].clone());
+        Ok(lines)
+    }
+}
+
+#[test]
+fn two_detections_in_the_same_place_do_not_cover_two_occurrences() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = synthetic_text_pdf(&REPEATED);
+    let doc = as_ocr(load_bytes("a.pdf", &data, OcrMode::Off, None, None).unwrap());
+    let opts = Options::default();
+    let settings = Settings { ocr: Some(&DuplicateFirstOcr), ..Settings::default() };
+    let (pdf, report, _) = redact_pdf(&data, &doc, &opts, &settings, None).unwrap();
+    assert!(light_fraction(&pdf)[0] < 0.001, "la segunda aparición quedaría visible");
+    assert_eq!(report["page_errors"], serde_json::json!([1]));
+    let d1 = synthetic_text_pdf(&NOTE);
+    let doc1 = load_bytes("uno.pdf", &d1, OcrMode::Off, None, None).unwrap();
+    let sources = [Source { data: &d1, doc: &doc1 }, Source { data: &data, doc: &doc }];
+    let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &opts, &settings, None).unwrap();
+    let light = light_fraction(&pdf);
+    assert!(light[0] > 0.5 && light[1] < 0.001, "{light:?}");
+    assert_eq!(report["page_errors"], serde_json::json!([2]));
+}

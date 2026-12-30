@@ -388,3 +388,25 @@ def test_combined_export_losing_a_repeated_occurrence_hides_that_page(monkeypatc
     out, report = redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {"region": "CL"})
     assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
     assert report["page_errors"] == [2] and report["pages_hidden"] == 1
+
+
+def _repeat_first_instead_of_last(page, engine):
+    """Revisión de Codex: el OCR pierde la última línea y repite la primera en el mismo lugar."""
+    lines = _text_words(page, engine)
+    return lines[:-1] + [lines[0]]
+
+
+def test_two_detections_in_the_same_place_do_not_cover_two_occurrences(monkeypatch):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", _repeat_first_instead_of_last)
+    data = make_pdf(extra=REPEATED)
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out) < 0.001, "la segunda aparición quedaría visible"
+    assert report["page_errors"] == [1] and report["pages_hidden"] == 1
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
+    assert report["page_errors"] == [2]

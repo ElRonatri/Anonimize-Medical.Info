@@ -163,9 +163,16 @@ def missing_on_page(page_text: str, page_map: PageMap, redactor: Redactor, origi
     """Valores ocultados que la lectura del documento vio en esta página más veces de las que se
     ubicaron ahora con cajas (cada aparición cuenta: dos veces el mismo nombre son dos)."""
     seen = Counter(norm(m.group(0)) for m in _literal_hits(page_text, redactor, originals))
-    placed = Counter(norm(m.group(0)) for m in _literal_hits(page_map.text, redactor, originals)
-                     if any(b is not None for b in page_map.boxes[m.start():m.end()]))
-    return {value for value, n in seen.items() if placed[value] < n}
+    # Cada aparición necesita su propia zona en la página: dos detecciones en el mismo lugar
+    # (p. ej. una línea repetida por el OCR) cubren una sola aparición.
+    regions: dict[str, set[tuple[float, ...]]] = {}
+    for m in _literal_hits(page_map.text, redactor, originals):
+        boxes = [b for b in page_map.boxes[m.start():m.end()] if b is not None]
+        if boxes:
+            region = (min(b.x0 for b in boxes), min(b.top for b in boxes),
+                      max(b.x1 for b in boxes), max(b.bottom for b in boxes))
+            regions.setdefault(norm(m.group(0)), set()).add(tuple(round(v, 1) for v in region))
+    return {value for value, n in seen.items() if len(regions.get(value, ())) < n}
 
 
 def find_redactions(page_map: PageMap, redactor: Redactor,

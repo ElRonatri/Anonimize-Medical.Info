@@ -49,6 +49,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   veces el mismo nombre son dos). Si el OCR de la exportación pierde sólo una, la página sale
   tapada entera. Versión Rust: un pánico de RapidOCR ya no deja bloqueado al vigilante de la
   cancelación. Revisión de Codex (fd1c325).
+- PDF censurado (Python y Rust): cada aparición de un dato debe quedar en una zona distinta de
+  la página. Si el OCR repite una línea en el mismo lugar, no cubre otra aparición perdida y la
+  página sale tapada. Revisión de Codex (5d1d37d).
 
 ## [1.5.0] - 2026-12-22
 

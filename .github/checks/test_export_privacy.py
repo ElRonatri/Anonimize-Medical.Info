@@ -80,3 +80,20 @@ def test_losing_a_repeated_patient_blocks_export(monkeypatch):
     d1 = make_pdf()
     doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
     _blocked_or_hidden(lambda: redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {}, labels=False), 1, 2)
+
+
+def _repeat_first(page, engine):
+    """El OCR real sin su última línea y con la primera repetida en el mismo lugar."""
+    lines = _real_word_lines(page, engine)
+    return lines[:-1] + [lines[0]]
+
+
+def test_duplicated_detection_does_not_hide_a_lost_occurrence(monkeypatch):
+    from test_redact_pdf import NAME
+
+    data, doc = _scanned(extra=[("Paciente: " + NAME, 550)])
+    monkeypatch.setattr(ocr, "ocr_word_lines", _repeat_first)
+    _blocked_or_hidden(lambda: redact_pdf(data, doc, {}, labels=False), 0, 1)
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    _blocked_or_hidden(lambda: redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {}, labels=False), 1, 2)
