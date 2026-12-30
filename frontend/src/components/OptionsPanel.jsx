@@ -246,6 +246,19 @@ export default function OptionsPanel({ options, onChange, info, lowResources = f
 
         <SectionTitle icon={FileLock}>{t('sectionPdf')}</SectionTitle>
         <Segmented
+          label={t('pdfMode')}
+          value={options.pdf_mode ?? 'rebuilt'}
+          onChange={set('pdf_mode')}
+          options={[
+            { value: 'rebuilt', label: t('pdfModeRebuilt'), title: t('pdfModeRebuiltTitle') },
+            { value: 'original', label: t('pdfModeOriginal'), title: t('pdfModeOriginalTitle') },
+          ]}
+        />
+        {(options.pdf_mode ?? 'rebuilt') === 'original' && (
+          <p className="text-[11px] leading-snug text-amber-700 dark:text-amber-400">{t('pdfModeOriginalWarning')}</p>
+        )}
+        {(options.pdf_mode ?? 'rebuilt') === 'original' && (<>
+        <Segmented
           label={t('pdfQuality')}
           value={String(options.pdf_dpi ?? 200)}
           onChange={(v) => set('pdf_dpi')(Number(v))}
@@ -262,7 +275,10 @@ export default function OptionsPanel({ options, onChange, info, lowResources = f
           label={t('pdfLabels')}
           hint={t('pdfLabelsHint')}
         />
-        <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-400">{t('pdfHint')}</p>
+        </>)}
+        <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-400">
+          {t((options.pdf_mode ?? 'rebuilt') === 'original' ? 'pdfHint' : 'pdfRebuiltHint')}
+        </p>
 
         <SectionTitle icon={Cpu}>{t('sectionPerformance')}</SectionTitle>
         <Toggle

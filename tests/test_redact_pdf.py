@@ -231,8 +231,8 @@ def test_pdf_prefs_are_allowed(tmp_path, monkeypatch):
 
     monkeypatch.setenv(appdata.ENV_DATA_DIR, str(tmp_path))
     store = appdata.PrefStore()
-    store.set("options", {"pdf_dpi": 300, "pdf_labels": False})
-    assert store.load()["options"] == {"pdf_dpi": 300, "pdf_labels": False}
+    store.set("options", {"pdf_dpi": 300, "pdf_labels": False, "pdf_mode": "original"})
+    assert store.load()["options"] == {"pdf_dpi": 300, "pdf_labels": False, "pdf_mode": "original"}
     store.set("options", {"pdf_dpi": 123, "pdf_labels": "si"})
     assert store.load()["options"] == {}
 

@@ -97,6 +97,7 @@ fn option_ok(key: &str, v: &Value) -> bool {
                 })
         }),
         "pdf_dpi" => v.as_f64().is_some_and(|n| [150.0, 200.0, 300.0].contains(&n)),
+        "pdf_mode" => v.as_str().is_some_and(|m| m == "rebuilt" || m == "original"),
         _ => false,
     }
 }

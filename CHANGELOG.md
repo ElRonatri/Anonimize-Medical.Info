@@ -26,6 +26,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   se optimiza por tamaño todo salvo el motor, la lectura de PDF, el OCR y las imágenes.
 
 ### Seguridad
+- PDF censurado en modo de privacidad estricta (nuevo predeterminado, versión Python): se crea un
+  PDF nuevo con el texto ya anonimizado de cada página (títulos, párrafos, tablas alineadas), en
+  Courier estándar, sin imágenes, píxeles, anotaciones, formularios, adjuntos ni metadatos del
+  original. Las páginas sin texto verificable (sin texto, OCR fallido o vacío) llevan un aviso.
+  Antes de guardar, un control independiente busca cada valor ocultado en el texto escrito: si
+  queda alguno no se guarda nada (`privacy_check_failed`, sin valores en el mensaje). El modo
+  «Diseño original» (páginas como imagen) sigue disponible con advertencia y ahora también se
+  bloquea si un dato detectado no se pudo ubicar. Informe: páginas verificadas y no verificadas,
+  revisión manual. Batería sintética `tests/test_privacy_battery.py` con controles negativos
+  (el original sin censurar debe fallar cada auditoría: texto, objetos, metadatos y relectura con
+  Tesseract con más contraste, brillo, inversión y binarización).
 - PDF censurado (Python y Rust): si no se puede ubicar el texto de una página (falla el OCR o
   no hay motor), la página ya no se exporta con sus datos visibles: sale tapada entera en negro.
   El informe la lista en `page_errors` y cuenta `pages_hidden`; el aviso de la interfaz lo dice.

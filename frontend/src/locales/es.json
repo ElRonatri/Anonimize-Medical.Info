@@ -218,7 +218,8 @@
     "unsupported_format": "Formato de exportación no soportado.",
     "missing_dependency": "Falta un componente para exportar (python-docx).",
     "no_window": "La ventana de la aplicación no está disponible.",
-    "generic": "Ocurrió un error inesperado."
+    "generic": "Ocurrió un error inesperado.",
+    "privacy_check_failed": "Se bloqueó el PDF: el control de privacidad encontró un dato que no se pudo ocultar. No se guardó nada. Usa el PDF reconstruido o revisa el documento."
   },
   "showOriginal": "Ver original",
   "showOriginalHint": "Muestra en pantalla los valores originales en lugar de los marcadores, para revisar qué se ocultó. Copiar y exportar usan siempre el texto anonimizado.",
@@ -282,5 +283,15 @@
   "censorUndoHint": "Ctrl+Z para deshacer ({0} s)",
   "censorUndone": "Se quitó «{0}» de palabras a censurar.",
   "lowResources": "Ahorro de recursos",
-  "lowResourcesHint": "Para equipos con poca memoria: un solo proceso y el OCR se libera apenas termina. El OCR de lotes grandes tarda más."
+  "lowResourcesHint": "Para equipos con poca memoria: un solo proceso y el OCR se libera apenas termina. El OCR de lotes grandes tarda más.",
+  "pdfMode": "Tipo de PDF",
+  "pdfModeRebuilt": "Reconstruido (recomendado)",
+  "pdfModeRebuiltTitle": "PDF nuevo con el texto anonimizado: no copia imágenes ni píxeles del original.",
+  "pdfModeOriginal": "Diseño original",
+  "pdfModeOriginalTitle": "Cada página como imagen, con los datos tapados.",
+  "pdfModeOriginalWarning": "Diseño original: conserva imágenes del documento. Lo que el sistema no pudo verificar se tapa, pero puede quedar información visual (sellos, firmas, fotos). Revisa siempre el resultado.",
+  "pdfRebuiltHint": "Exportar → «PDF censurado» crea un PDF nuevo con el texto anonimizado, página por página (títulos, párrafos y tablas). No incluye imágenes, firmas, sellos ni metadatos del original. Antes de guardar se comprueba que no quede ningún dato ocultado.",
+  "pdfRebuiltSaved": "PDF reconstruido: {0} datos ocultados en {1} páginas; control de privacidad superado.",
+  "pdfUnverifiedPages": "{0} página(s) no se pudieron leer por completo (sin texto u OCR fallido): su contenido se omitió.",
+  "pdfManualReview": "Revisa el PDF antes de compartirlo: incluye páginas leídas con OCR, que puede omitir texto."
 }

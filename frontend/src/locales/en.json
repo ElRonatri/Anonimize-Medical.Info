@@ -218,7 +218,8 @@
     "unsupported_format": "Unsupported export format.",
     "missing_dependency": "A component required for export is missing (python-docx).",
     "no_window": "The application window is not available.",
-    "generic": "An unexpected error occurred."
+    "generic": "An unexpected error occurred.",
+    "privacy_check_failed": "The PDF was blocked: the privacy check found an item that could not be hidden. Nothing was saved. Use the rebuilt PDF or review the document."
   },
   "showOriginal": "Show original",
   "showOriginalHint": "Shows the original values instead of the placeholders, to review what was hidden. Copy and export always use the anonymized text.",
@@ -282,5 +283,15 @@
   "censorUndoHint": "Ctrl+Z to undo ({0} s)",
   "censorUndone": "“{0}” was removed from words to redact.",
   "lowResources": "Resource saver",
-  "lowResourcesHint": "For computers with little memory: a single process, and OCR memory is freed as soon as it finishes. OCR of large batches takes longer."
+  "lowResourcesHint": "For computers with little memory: a single process, and OCR memory is freed as soon as it finishes. OCR of large batches takes longer.",
+  "pdfMode": "PDF type",
+  "pdfModeRebuilt": "Rebuilt (recommended)",
+  "pdfModeRebuiltTitle": "New PDF with the anonymized text: no images or pixels are copied from the original.",
+  "pdfModeOriginal": "Original layout",
+  "pdfModeOriginalTitle": "Each page as an image, with the data covered.",
+  "pdfModeOriginalWarning": "Original layout: keeps the document images. Anything the system could not verify is covered, but visual information may remain (stamps, signatures, photos). Always review the result.",
+  "pdfRebuiltHint": "Export → “Redacted PDF” creates a new PDF with the anonymized text, page by page (headings, paragraphs and tables). It does not include images, signatures, stamps or metadata from the original. Before saving, it checks that no hidden value remains.",
+  "pdfRebuiltSaved": "Rebuilt PDF: {0} items hidden on {1} pages; privacy check passed.",
+  "pdfUnverifiedPages": "{0} page(s) could not be fully read (no text or OCR failed): their content was left out.",
+  "pdfManualReview": "Review the PDF before sharing it: it includes OCR-read pages, and OCR may miss text."
 }

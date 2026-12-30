@@ -55,7 +55,12 @@ export default async function ui({ browser, url, fixture, check, screenshots }) 
       await page.getByRole('button', { name: 'Exportar' }).click()
       check((await page.getByRole('menuitem', { name: /PDF censurado/ }).count()) === 0, 'sin «PDF censurado» para texto pegado')
       await page.keyboard.press('Escape')
-      check((await page.getByText('Calidad de imagen').count()) === 1, 'opciones del PDF censurado visibles')
+      check((await page.getByText('Tipo de PDF').count()) === 1, 'opciones del PDF censurado visibles')
+      check((await page.getByText('Calidad de imagen').count()) === 0, 'PDF reconstruido por defecto: sin opciones de imagen')
+      await page.getByRole('button', { name: 'Diseño original' }).click()
+      check((await page.getByText('Calidad de imagen').count()) === 1, 'diseño original: muestra la calidad de imagen')
+      check((await page.getByText(/conserva imágenes del documento/).count()) === 1, 'diseño original: advierte')
+      await page.getByRole('button', { name: 'Reconstruido (recomendado)' }).click()
 
       // Palabras a censurar: se envían al backend, no se guardan y avisan si no aparecen.
       await page.fill('[data-testid=censor-terms]', 'Clínica Los Andes\nNeumonía')

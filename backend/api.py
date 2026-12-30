@@ -25,8 +25,9 @@ import resources
 from anonymizer import ExtractionError, __version__, anonymize_document, identifiers, load_text, ner, ocr, parallel
 from anonymizer.document import Document
 from anonymizer.exporters import FORMATS, export_bytes
-from anonymizer.pipeline import anonymize_combined
+from anonymizer.pipeline import anonymize_combined, anonymize_with_redactor
 from anonymizer.privacy import log_exception
+from anonymizer.rebuild_pdf import PrivacyCheckError, rebuild_pdf
 from anonymizer.redact_pdf import ALLOWED_DPI, DEFAULT_DPI, redact_pdf, redact_pdfs_combined
 from appdata import PrefStore
 
@@ -39,6 +40,9 @@ MAX_FILE_BYTES = 80 * 1024 * 1024  # 80 MB por archivo
 
 # Formatos de exportación: los de texto (exporters.FORMATS) y el PDF censurado (página por página).
 PDF_FORMAT = "pdf"
+# PDF censurado: "rebuilt" (predeterminado, privacidad estricta) crea un PDF nuevo con el texto
+# anonimizado; "original" recrea cada página como imagen con los datos tapados.
+PDF_MODES = ("rebuilt", "original")
 EXPORT_FORMATS: dict[str, tuple[str, str]] = {**FORMATS, PDF_FORMAT: ("PDF censurado", ".pdf")}
 # Vista "todo junto": id del resultado combinado y nombre genérico de su archivo (nunca el de un
 # documento: suele incluir el nombre del paciente).
@@ -72,6 +76,11 @@ def _merge_pdf_reports(reports: list[JSONDict]) -> JSONDict:
         "unlocated": sorted({u for r in reports for u in r.get("unlocated", [])}),
         "page_errors": sum(len(r.get("page_errors", [])) for r in reports),
         "edited_ignored": any(r.get("edited_ignored") for r in reports),
+        "pages_unverified": sum(len(r.get("pages_without_text", [])) + len(r.get("pages_unverified", []))
+                                for r in reports),
+        "manual_review": any(r.get("manual_review") for r in reports),
+        "privacy_check": "passed" if reports and all(r.get("privacy_check") == "passed" for r in reports) else None,
+        "mode": reports[0].get("mode") if reports else None,
     }
 
 
@@ -744,6 +753,29 @@ class Api:
         return sources
 
     @staticmethod
+    def _pdf_mode(options: JSONDict | None) -> str:
+        mode = (options or {}).get("pdf_mode")
+        return mode if mode in PDF_MODES else "rebuilt"
+
+    @staticmethod
+    def _rebuilt(docs: list[Any], options: JSONDict) -> tuple[bytes, JSONDict]:
+        if len(docs) == 1:
+            result, redactor = anonymize_with_redactor(docs[0], options)
+        else:
+            result, redactor = anonymize_combined(docs, options)
+        return rebuild_pdf(docs, result, redactor)
+
+    @staticmethod
+    def _blocked(report: JSONDict) -> JSONDict | None:
+        """Control final del modo "original": un dato detectado que no se ubicó en las páginas podría
+        seguir visible, así que no se guarda (se sugiere el PDF reconstruido)."""
+        if report.get("unlocated"):
+            return {**_error("privacy_check_failed"), "report": {**report, "privacy_check": "failed"}}
+        report["privacy_check"] = "passed"
+        report["mode"] = "original"
+        return None
+
+    @staticmethod
     def _pdf_settings(options: JSONDict | None) -> tuple[JSONDict, int, bool]:
         opts = dict(options or {})
         try:
@@ -759,13 +791,23 @@ class Api:
         if not sources:
             return _error("not_pdf")
         opts, dpi, labels = self._pdf_settings(options)
+        rebuilt = self._pdf_mode(opts) == "rebuilt"
         try:
-            pdf, report = redact_pdfs_combined(sources, docs, opts, dpi=dpi, labels=labels)
+            if rebuilt:  # incluye también el texto pegado y los .txt del grupo
+                pdf, report = self._rebuilt(docs, opts)
+            else:
+                pdf, report = redact_pdfs_combined(sources, docs, opts, dpi=dpi, labels=labels)
+        except PrivacyCheckError:
+            log.warning("El control final de privacidad bloqueó un PDF agrupado")
+            return _error("privacy_check_failed")
         except Exception as exc:
             log_exception(log, "Error generando el PDF censurado agrupado", exc)
             return _error("process_error", str(exc))
+        if not rebuilt and (blocked := self._blocked(report)) is not None:
+            return blocked
         report["edited_ignored"] = bool(document.get("edited"))
-        report["skipped"] = len(ids) - len(sources)  # texto pegado o .txt: no hay páginas que recrear
+        # Modo original: el texto pegado o los .txt no tienen páginas que recrear.
+        report["skipped"] = 0 if rebuilt else len(ids) - len(sources)
         try:
             target.write_bytes(pdf)
         except OSError as exc:
@@ -779,11 +821,20 @@ class Api:
         item, data = source
         assert item.doc is not None
         opts, dpi, labels = self._pdf_settings(options)
+        rebuilt = self._pdf_mode(opts) == "rebuilt"
         try:
-            pdf, report = redact_pdf(data, item.doc, opts, dpi=dpi, labels=labels)
+            if rebuilt:
+                pdf, report = self._rebuilt([item.doc], opts)
+            else:
+                pdf, report = redact_pdf(data, item.doc, opts, dpi=dpi, labels=labels)
+        except PrivacyCheckError:
+            log.warning("El control final de privacidad bloqueó un PDF")
+            return _error("privacy_check_failed")
         except Exception as exc:
             log_exception(log, "Error generando el PDF censurado", exc)
             return _error("process_error", str(exc))
+        if not rebuilt and (blocked := self._blocked(report)) is not None:
+            return blocked
         # Las ediciones manuales del texto no se pueden trasladar al PDF: se avisa.
         report["edited_ignored"] = bool(document.get("edited"))
         try:
