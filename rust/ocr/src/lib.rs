@@ -14,6 +14,7 @@ pub mod pool;
 #[cfg(feature = "rapidocr")]
 pub mod rapid;
 pub mod tesseract;
+pub mod watch;
 
 use anonimizer_pdf::pdfium::Page;
 use anonimizer_pdf::redact::{render_rgb_flags, OcrWords, Rgb, OCR_RENDER_FLAGS};

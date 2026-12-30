@@ -172,3 +172,50 @@ fn same_name_on_two_pages_partial_ocr_hides_only_that_page() {
     assert_eq!(report["page_errors"], serde_json::json!([2]));
     assert_eq!(report["pages_hidden"], 1);
 }
+
+/// Revisión de Codex: el paciente aparece dos veces en la página y el OCR pierde sólo la
+/// segunda. Con `drop_last` el OCR falso devuelve todas las líneas menos la última.
+struct RepeatOcr {
+    lines: Vec<&'static str>,
+    drop_last: bool,
+}
+
+impl OcrWords for RepeatOcr {
+    fn dpi(&self) -> f64 {
+        72.0
+    }
+    fn recognize_words(&self, _: Rgb) -> Result<Vec<Vec<OcrWord>>, String> {
+        let keep = self.lines.len() - usize::from(self.drop_last);
+        Ok(self.lines[..keep].iter().enumerate().map(|(i, l)| words(l, 100.0 + 20.0 * i as f64)).collect())
+    }
+}
+
+const REPEATED: [&str; 3] = ["Nombre: Juana Zxqwerty Ficticia", "Hemoglobina 13.1 g/dL", "Control: Juana Zxqwerty Ficticia"];
+
+#[test]
+fn losing_the_second_occurrence_of_the_patient_hides_the_page() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = synthetic_text_pdf(&REPEATED);
+    let doc = as_ocr(load_bytes("a.pdf", &data, OcrMode::Off, None, None).unwrap());
+    let opts = Options::default();
+    let full = RepeatOcr { lines: REPEATED.to_vec(), drop_last: false };
+    let (_, control, _) = redact_pdf(&data, &doc, &opts, &Settings { ocr: Some(&full), ..Settings::default() }, None).unwrap();
+    assert_eq!(control["pages_hidden"], 0, "{control}");
+    let partial = RepeatOcr { lines: REPEATED.to_vec(), drop_last: true };
+    let (pdf, report, _) = redact_pdf(&data, &doc, &opts, &Settings { ocr: Some(&partial), ..Settings::default() }, None).unwrap();
+    assert!(light_fraction(&pdf)[0] < 0.001, "una aparición sin tapar no debe quedar visible");
+    assert_eq!(report["page_errors"], serde_json::json!([1]));
+    assert_eq!(report["pages_hidden"], 1);
+
+    // Agrupada: sólo se tapa la página que perdió la aparición.
+    let d1 = synthetic_text_pdf(&NOTE);
+    let doc1 = load_bytes("uno.pdf", &d1, OcrMode::Off, None, None).unwrap();
+    let sources = [Source { data: &d1, doc: &doc1 }, Source { data: &data, doc: &doc }];
+    let settings = Settings { ocr: Some(&partial), ..Settings::default() };
+    let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &opts, &settings, None).unwrap();
+    let light = light_fraction(&pdf);
+    assert!(light[0] > 0.5 && light[1] < 0.001, "{light:?}");
+    assert_eq!(report["page_errors"], serde_json::json!([2]));
+}

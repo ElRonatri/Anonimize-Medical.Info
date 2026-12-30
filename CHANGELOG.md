@@ -45,6 +45,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   página sale tapada entera. Se revisa página por página. Revisión de Codex (512fcd2).
 - Versión Rust: cancelar corta también la inferencia de RapidOCR en curso (ONNX Runtime
   `terminate`); antes la página seguía hasta el final. Revisión de Codex (512fcd2).
+- PDF censurado (Python y Rust): el control por página cuenta cada aparición de un dato (dos
+  veces el mismo nombre son dos). Si el OCR de la exportación pierde sólo una, la página sale
+  tapada entera. Versión Rust: un pánico de RapidOCR ya no deja bloqueado al vigilante de la
+  cancelación. Revisión de Codex (fd1c325).
 
 ## [1.5.0] - 2026-12-22
 

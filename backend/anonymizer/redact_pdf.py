@@ -27,6 +27,7 @@ from __future__ import annotations
 import io
 import logging
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -158,9 +159,13 @@ def _literal_hits(text: str, redactor: Redactor, originals: dict[str, str]) -> l
     return [m for m in pattern.finditer(text) if not any(a <= m.start() and m.end() <= b for a, b in allowed)]
 
 
-def missing_on_page(page_text: str, found: set[str], redactor: Redactor, originals: dict[str, str]) -> set[str]:
-    """Valores ocultados que la lectura del documento vio en esta página y no se ubicaron en ella."""
-    return {norm(m.group(0)) for m in _literal_hits(page_text, redactor, originals)} - found
+def missing_on_page(page_text: str, page_map: PageMap, redactor: Redactor, originals: dict[str, str]) -> set[str]:
+    """Valores ocultados que la lectura del documento vio en esta página más veces de las que se
+    ubicaron ahora con cajas (cada aparición cuenta: dos veces el mismo nombre son dos)."""
+    seen = Counter(norm(m.group(0)) for m in _literal_hits(page_text, redactor, originals))
+    placed = Counter(norm(m.group(0)) for m in _literal_hits(page_map.text, redactor, originals)
+                     if any(b is not None for b in page_map.boxes[m.start():m.end()]))
+    return {value for value, n in seen.items() if placed[value] < n}
 
 
 def find_redactions(page_map: PageMap, redactor: Redactor,
@@ -354,7 +359,7 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                         raise ValueError("página sin texto ubicable")
                     redactions, found = find_redactions(page_map, redactor, originals)
                     if use_ocr and extracted is not None and missing_on_page(
-                            "\n".join(b.flat_text() for b in extracted.blocks), found, redactor, originals):
+                            "\n".join(b.flat_text() for b in extracted.blocks), page_map, redactor, originals):
                         # El OCR de ahora perdió datos que el OCR de la lectura vio en esta página:
                         # no se sabe dónde están, así que no se puede mostrar la página.
                         raise ValueError("datos sin ubicar en la página")

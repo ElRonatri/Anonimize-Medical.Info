@@ -192,9 +192,20 @@ fn page_text(page: &anonimizer_core::document::Page) -> String {
     page.blocks.iter().map(|b| b.flat_text()).collect::<Vec<_>>().join("\n")
 }
 
-/// Valores ocultados que la lectura del documento vio en esta página y no se ubicaron en ella.
-pub fn missing_on_page(page_text: &str, found: &HashSet<String>, redactor: &Redactor, originals: &Originals) -> HashSet<String> {
-    literal_hits(page_text, redactor, originals).into_iter().map(|(s, e)| norm(&page_text[s..e])).filter(|k| !found.contains(k)).collect()
+/// Valores ocultados que la lectura del documento vio en esta página más veces de las que se
+/// ubicaron ahora con cajas (cada aparición cuenta: dos veces el mismo nombre son dos).
+pub fn missing_on_page(page_text: &str, map: &PageMap, redactor: &Redactor, originals: &Originals) -> HashSet<String> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for (s, e) in literal_hits(page_text, redactor, originals) {
+        *seen.entry(norm(&page_text[s..e])).or_default() += 1;
+    }
+    let mut placed: HashMap<String, usize> = HashMap::new();
+    for (s, e) in literal_hits(&map.text, redactor, originals) {
+        if map.boxes[s..e].iter().any(Option::is_some) {
+            *placed.entry(norm(&map.text[s..e])).or_default() += 1;
+        }
+    }
+    seen.into_iter().filter(|(k, n)| placed.get(k).copied().unwrap_or(0) < *n).map(|(k, _)| k).collect()
 }
 
 pub fn find_redactions(map: &PageMap, redactor: &mut Redactor, originals: &Originals) -> (Vec<Redaction>, HashSet<String>) {
@@ -485,7 +496,7 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
                     let (reds, found) = find_redactions(&map, redactor, &originals);
                     // El OCR de ahora perdió datos que el OCR de la lectura vio en esta página: no
                     // se sabe dónde están, así que no se puede mostrar la página.
-                    let lost = use_ocr && extracted.is_some_and(|p| !missing_on_page(&page_text(p), &found, redactor, &originals).is_empty());
+                    let lost = use_ocr && extracted.is_some_and(|p| !missing_on_page(&page_text(p), &map, redactor, &originals).is_empty());
                     if lost {
                         page_errors.push(number);
                     } else {

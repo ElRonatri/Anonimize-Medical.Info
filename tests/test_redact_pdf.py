@@ -355,3 +355,36 @@ def test_same_name_on_two_pages_partial_ocr_hides_only_that_page(monkeypatch):
     out, report = redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {"region": "CL"})
     assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
     assert report["page_errors"] == [2] and report["pages_hidden"] == 1
+
+
+def _drop_last_line(page, engine):
+    """Revisión de Codex: el OCR pierde sólo la última línea (la segunda aparición del paciente)."""
+    return _text_words(page, engine)[:-1]
+
+
+REPEATED = [("Paciente: " + NAME, 550)]
+
+
+def test_losing_the_second_occurrence_of_the_patient_hides_the_page(monkeypatch):
+    data = make_pdf(extra=REPEATED)
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    monkeypatch.setattr(ocr, "ocr_word_lines", _text_words)
+    _, control = redact_pdf(data, doc, {"region": "CL"})
+    assert control["pages_hidden"] == 0, control
+    monkeypatch.setattr(ocr, "ocr_word_lines", _drop_last_line)
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert report["redactions"] < control["redactions"], "el OCR falso debe perder una aparición"
+    assert _light_fraction(out) < 0.001, "una aparición sin tapar no debe quedar visible"
+    assert report["page_errors"] == [1] and report["pages_hidden"] == 1
+
+
+def test_combined_export_losing_a_repeated_occurrence_hides_that_page(monkeypatch):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", _drop_last_line)
+    d1, d2 = make_pdf(), make_pdf(extra=REPEATED)
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    doc2 = _as_ocr(load_bytes("dos.pdf", d2, ocr_mode="off"))
+    out, report = redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
+    assert report["page_errors"] == [2] and report["pages_hidden"] == 1

@@ -62,3 +62,21 @@ def test_ocr_failure_blocks_combined_export(monkeypatch, broken):
 
     monkeypatch.setattr(ocr, "ocr_word_lines", broken)
     _blocked_or_hidden(lambda: redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {}, labels=False), 1, 2)
+
+
+def _drop_last(page, engine):
+    """El OCR real, pero sin su última línea (la segunda aparición del paciente)."""
+    return _real_word_lines(page, engine)[:-1]
+
+
+def test_losing_a_repeated_patient_blocks_export(monkeypatch):
+    from test_redact_pdf import NAME
+
+    extra = [("Paciente: " + NAME, 550)]
+    data, doc = _scanned(extra=extra)
+    monkeypatch.setattr(ocr, "ocr_word_lines", _drop_last)
+    _blocked_or_hidden(lambda: redact_pdf(data, doc, {}, labels=False), 0, 1)
+
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    _blocked_or_hidden(lambda: redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {}, labels=False), 1, 2)

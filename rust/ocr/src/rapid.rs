@@ -154,24 +154,7 @@ impl Rapid {
     /// `RunOptions::terminate`) y vuelve `cancelled` enseguida.
     pub fn run_until(&self, image: &Image, cancel: Option<&AtomicBool>) -> Result<Vec<Detection>, String> {
         let run = Run { options: RunOptions::new().map_err(err)?, cancel };
-        let done = AtomicBool::new(false);
-        std::thread::scope(|s| {
-            if let Some(flag) = cancel {
-                let (run, done) = (&run, &done);
-                s.spawn(move || {
-                    while !done.load(Ordering::Relaxed) {
-                        if flag.load(Ordering::Relaxed) {
-                            let _ = run.options.terminate();
-                            return;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                });
-            }
-            let out = self.run_inner(image, &run);
-            done.store(true, Ordering::Relaxed);
-            out
-        })
+        crate::watch::with_cancel(cancel, || drop(run.options.terminate()), || self.run_inner(image, &run))
     }
 
     fn run_inner(&self, image: &Image, run: &Run) -> Result<Vec<Detection>, String> {
