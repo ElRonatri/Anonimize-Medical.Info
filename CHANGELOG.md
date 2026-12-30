@@ -22,6 +22,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   inesperadamente…»). Todo por tuberías, sin disco.
 - Versión Rust: una sola copia abierta a la vez. Abrir la app de nuevo trae al frente la ventana
   existente (antes la segunda copia borraba el perfil de la vista web de la primera).
+- Versión Rust: ejecutable un 20 % más chico (12,5 → 10,0 MB en Linux) con la misma velocidad:
+  se optimiza por tamaño todo salvo el motor, la lectura de PDF, el OCR y las imágenes.
 
 ## [1.5.0] - 2026-12-22
 

@@ -321,3 +321,21 @@ Rama `claude/tauri-rust`. Plan: `docs/plan-rust.md`. Una entrada por parte.
   sesión arranca normal. La autoprueba y el proceso de extracción no pasan por el plugin.
 - Probado en Linux (Xvfb + D-Bus: la segunda copia sale en 0,05 s y el perfil de la primera
   sigue) y en el CI de Windows (paso «Una sola copia abierta», variante rust-ocr).
+
+## Ejecutable optimizado por tamaño
+
+- Idea tomada de `Universal-Urg-Esp` (`opt-level = "s"`). Medido en Linux (4 núcleos; corpus
+  dorado de 106 casos, autoprueba con RapidOCR):
+
+  | Perfil | Ejecutable (con RapidOCR) | Motor (corpus) | Autoprueba |
+  |---|---|---|---|
+  | todo en 3 (antes) | 12,5 MB | 3,2 s | 2,3 s |
+  | todo en "s" | 9,5 MB | 4,4 s | 2,4 s |
+  | todo en "z" | 8,5 MB | 6,8 s | 3,1 s |
+  | **"s" + 3 en lo pesado (ahora)** | **10,0 MB** | **3,3 s** | **2,2 s** |
+
+- «Lo pesado» queda en nivel 3: el motor y sus regex, la lectura de PDF, el OCR y la compresión
+  de imágenes (lista en `rust/Cargo.toml`). El OCR casi no cambia en ningún caso: el trabajo lo
+  hacen onnxruntime y Tesseract, que no se compilan aquí.
+- No se usa `panic = "abort"` (también de ese repo): un pánico al procesar un archivo debe marcar
+  sólo ese archivo y dejar seguir el lote.
