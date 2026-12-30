@@ -179,20 +179,20 @@ impl Ocr {
     }
 
     #[cfg(feature = "rapidocr")]
-    fn rapid_detect(&self, image: &Image) -> Result<Vec<rapid::Detection>, String> {
+    fn rapid_detect(&self, image: &Image, cancel: Option<&AtomicBool>) -> Result<Vec<rapid::Detection>, String> {
         let session = self.rapid.get(|threads| {
             let (models, runtime) = Self::rapid_paths().ok_or("rapidocr_models_missing")?;
             rapid::Rapid::load(&models, &runtime, threads)
         })?;
-        session.run(image)
+        session.run_until(image, cancel)
     }
 
     /// Cajas alineadas (x0, top, x1, bottom) en píxeles y su texto.
-    fn rapid_boxes(&self, image: &Image) -> Result<Vec<TextBox>, String> {
+    fn rapid_boxes(&self, image: &Image, cancel: Option<&AtomicBool>) -> Result<Vec<TextBox>, String> {
         #[cfg(feature = "rapidocr")]
         {
             Ok(self
-                .rapid_detect(image)?
+                .rapid_detect(image, cancel)?
                 .into_iter()
                 .map(|(quad, text)| {
                     let xs = quad.map(|p| p[0]);
@@ -205,7 +205,7 @@ impl Ocr {
         }
         #[cfg(not(feature = "rapidocr"))]
         {
-            let _ = image;
+            let _ = (image, cancel);
             Err("no_ocr_engine".into())
         }
     }
@@ -306,13 +306,13 @@ impl Engine<'_> {
         self.recognize_until(image, None)
     }
 
-    /// Como `recognize`; con Tesseract, si `cancel` pasa a true se cierra su proceso enseguida
-    /// (`cancelled`). RapidOCR corre en este proceso y termina la página.
+    /// Como `recognize`; si `cancel` pasa a true vuelve `cancelled` enseguida: Tesseract cierra
+    /// su proceso y RapidOCR corta la inferencia en curso.
     pub fn recognize_until(&self, image: &Image, cancel: Option<&AtomicBool>) -> Result<Vec<String>, String> {
         if self.name == TESSERACT {
             self.tesseract()?.lines_until(image, cancel)
         } else {
-            Ok(rapid_lines(&self.ocr.rapid_boxes(image)?))
+            Ok(rapid_lines(&self.ocr.rapid_boxes(image, cancel)?))
         }
     }
 
@@ -329,7 +329,7 @@ impl Engine<'_> {
         if self.name == TESSERACT {
             self.tesseract()?.word_lines(image, tesseract::TEXT_DPI)
         } else {
-            Ok(rapid_words(&self.ocr.rapid_boxes(image)?, RAPID_DPI))
+            Ok(rapid_words(&self.ocr.rapid_boxes(image, None)?, RAPID_DPI))
         }
     }
 }

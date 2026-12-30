@@ -6,7 +6,8 @@ use crate::geom::{self, Pt};
 use crate::image::{perspective, Image};
 use ort::session::builder::GraphOptimizationLevel;
 use ort::execution_providers::CPUExecutionProvider;
-use ort::session::Session;
+use ort::session::{RunOptions, Session};
+use std::sync::atomic::{AtomicBool, Ordering};
 use ort::value::Tensor;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -95,6 +96,21 @@ fn err<E>(_: E) -> String {
     "rapidocr_failed".into() // sin detalles: podrían incluir datos de la imagen
 }
 
+/// Una pasada de OCR: sus opciones de ONNX Runtime (para cortarla) y la bandera de cancelar.
+struct Run<'a> {
+    options: RunOptions,
+    cancel: Option<&'a AtomicBool>,
+}
+
+impl Run<'_> {
+    fn check(&self) -> Result<(), String> {
+        match self.cancel {
+            Some(c) if c.load(Ordering::Relaxed) => Err("cancelled".into()),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl Rapid {
     pub fn load(models: &Models, runtime: &Path, threads: Option<usize>) -> Result<Self, String> {
         init_runtime(runtime)?;
@@ -120,16 +136,45 @@ impl Rapid {
         Ok(Rapid { det: Mutex::new(open(&models.det)?), cls: Mutex::new(open(&models.cls)?), rec: Mutex::new(rec), chars })
     }
 
-    fn infer(session: &Mutex<Session>, shape: [usize; 4], data: Vec<f32>) -> Result<(Vec<usize>, Vec<f32>), String> {
+    fn infer(session: &Mutex<Session>, run: &Run, shape: [usize; 4], data: Vec<f32>) -> Result<(Vec<usize>, Vec<f32>), String> {
+        run.check()?;
         let tensor = Tensor::from_array((shape.map(|d| d as i64).to_vec(), data)).map_err(err)?;
         let mut s = session.lock().map_err(err)?;
-        let outputs = s.run(ort::inputs![tensor]).map_err(err)?;
+        let outputs = s.run_with_options(ort::inputs![tensor], &run.options).map_err(|e| run.check().err().unwrap_or_else(|| err(e)))?;
         let (dims, values) = outputs[0].try_extract_tensor::<f32>().map_err(err)?;
         Ok((dims.iter().map(|&d| d as usize).collect(), values.to_vec()))
     }
 
     /// Reconoce la imagen RGB y devuelve las líneas en el mismo orden que RapidOCR.
     pub fn run(&self, image: &Image) -> Result<Vec<Detection>, String> {
+        self.run_until(image, None)
+    }
+
+    /// Como `run`; si `cancel` pasa a true, la inferencia en curso se corta (ONNX Runtime
+    /// `RunOptions::terminate`) y vuelve `cancelled` enseguida.
+    pub fn run_until(&self, image: &Image, cancel: Option<&AtomicBool>) -> Result<Vec<Detection>, String> {
+        let run = Run { options: RunOptions::new().map_err(err)?, cancel };
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            if let Some(flag) = cancel {
+                let (run, done) = (&run, &done);
+                s.spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        if flag.load(Ordering::Relaxed) {
+                            let _ = run.options.terminate();
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                });
+            }
+            let out = self.run_inner(image, &run);
+            done.store(true, Ordering::Relaxed);
+            out
+        })
+    }
+
+    fn run_inner(&self, image: &Image, run: &Run) -> Result<Vec<Detection>, String> {
         let (ori_w, ori_h) = (image.width, image.height);
         // resize_image_within_bounds
         let mut img = image.clone();
@@ -151,13 +196,13 @@ impl Rapid {
             pad = new_h.abs_diff(h) / 2;
             img = img.pad_vertical(pad);
         }
-        let boxes = self.detect(&img)?;
+        let boxes = self.detect(&img, run)?;
         if boxes.is_empty() {
             return Ok(vec![]);
         }
         let crops: Vec<Image> = boxes.iter().map(|b| crop(&img, b)).collect();
-        let crops = self.classify(crops)?;
-        let texts = self.recognize(&crops)?;
+        let crops = self.classify(crops, run)?;
+        let texts = self.recognize(&crops, run)?;
         let mut out = vec![];
         for (b, (text, score)) in boxes.iter().zip(texts) {
             if text.trim().is_empty() || score < TEXT_SCORE {
@@ -173,7 +218,7 @@ impl Rapid {
         Ok(out)
     }
 
-    fn detect(&self, img: &Image) -> Result<Vec<[Pt; 4]>, String> {
+    fn detect(&self, img: &Image, run: &Run) -> Result<Vec<[Pt; 4]>, String> {
         let (h, w) = (img.height, img.width);
         let ratio = if h.min(w) < DET_LIMIT { DET_LIMIT as f64 / h.min(w) as f64 } else { 1.0 };
         let rh = round32((h as f64 * ratio) as usize);
@@ -182,7 +227,7 @@ impl Rapid {
             return Ok(vec![]);
         }
         let resized = img.resize_linear(rw, rh);
-        let (dims, pred) = Self::infer(&self.det, [1, 3, rh, rw], normalize_chw(&resized, rw))?;
+        let (dims, pred) = Self::infer(&self.det, run, [1, 3, rh, rw], normalize_chw(&resized, rw))?;
         let (ph, pw) = (dims[2], dims[3]);
         let pred = &pred[..ph * pw];
         // Máscara binaria dilatada con un núcleo 2x2 (cada píxel toma el máximo de su vecindad
@@ -232,7 +277,7 @@ impl Rapid {
         Ok(keyed.into_iter().map(|(_, b)| b).collect())
     }
 
-    fn classify(&self, mut crops: Vec<Image>) -> Result<Vec<Image>, String> {
+    fn classify(&self, mut crops: Vec<Image>, run: &Run) -> Result<Vec<Image>, String> {
         let (ch, cw) = CLS_SHAPE;
         let order = by_ratio(&crops);
         for batch in order.chunks(CLS_BATCH) {
@@ -245,7 +290,7 @@ impl Rapid {
                 }
                 data.extend(resize_norm(&img, ch, cw));
             }
-            let (dims, probs) = Self::infer(&self.cls, [batch.len(), 3, ch, cw], data)?;
+            let (dims, probs) = Self::infer(&self.cls, run, [batch.len(), 3, ch, cw], data)?;
             let n = dims.get(1).copied().unwrap_or(2);
             for (row, &i) in batch.iter().enumerate() {
                 let p = &probs[row * n..(row + 1) * n];
@@ -258,7 +303,7 @@ impl Rapid {
         Ok(crops)
     }
 
-    fn recognize(&self, crops: &[Image]) -> Result<Vec<(String, f64)>, String> {
+    fn recognize(&self, crops: &[Image], run: &Run) -> Result<Vec<(String, f64)>, String> {
         let (rh, rw) = REC_SHAPE;
         let order = by_ratio(crops);
         let mut out = vec![(String::new(), 0.0); crops.len()];
@@ -269,7 +314,7 @@ impl Rapid {
             for &i in batch {
                 data.extend(resize_norm(&crops[i], rh, width));
             }
-            let (dims, logits) = Self::infer(&self.rec, [batch.len(), 3, rh, width], data)?;
+            let (dims, logits) = Self::infer(&self.rec, run, [batch.len(), 3, rh, width], data)?;
             let (steps, vocab) = (dims[1], dims[2]);
             for (row, &i) in batch.iter().enumerate() {
                 let mut text = String::new();

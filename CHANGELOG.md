@@ -40,6 +40,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   esperar hasta 180 s). Si el OCR entra en pánico, el pedido ya no queda bloqueado. Si la app no
   puede saber la ruta de su ejecutable, los archivos fallan con `worker_unavailable` en vez de
   leerse sin aislamiento. Revisión de Codex.
+- PDF censurado (Python y Rust): en páginas con OCR, si el OCR de la exportación pierde algún
+  dato que el OCR de la lectura vio en esa página (por ejemplo, el nombre del paciente), la
+  página sale tapada entera. Se revisa página por página. Revisión de Codex (512fcd2).
+- Versión Rust: cancelar corta también la inferencia de RapidOCR en curso (ONNX Runtime
+  `terminate`); antes la página seguía hasta el final. Revisión de Codex (512fcd2).
 
 ## [1.5.0] - 2026-12-22
 

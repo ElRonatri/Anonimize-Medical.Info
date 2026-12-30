@@ -105,3 +105,70 @@ fn combined_export_hides_only_the_failing_page() {
         assert_eq!(report["pages_hidden"], 1);
     }
 }
+
+/// OCR falso que devuelve las líneas de `NOTE` (con cajas inventadas). Las primeras `full`
+/// llamadas devuelven todo; después sólo la línea clínica (se pierde al paciente).
+struct PartialOcr {
+    full: usize,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+fn words(line: &str, top: f64) -> Vec<OcrWord> {
+    let mut x = 50.0;
+    line.split(' ')
+        .map(|w| {
+            let x0 = x;
+            x += 8.0 * w.chars().count() as f64 + 4.0;
+            (w.to_string(), x0, top, x - 4.0, top + 12.0)
+        })
+        .collect()
+}
+
+impl OcrWords for PartialOcr {
+    fn dpi(&self) -> f64 {
+        72.0
+    }
+    fn recognize_words(&self, _: Rgb) -> Result<Vec<Vec<OcrWord>>, String> {
+        let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let clinical = words(NOTE[1], 120.0);
+        Ok(if n < self.full { vec![words(NOTE[0], 100.0), clinical] } else { vec![clinical] })
+    }
+}
+
+#[test]
+fn a_page_whose_ocr_loses_the_patient_is_hidden() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = synthetic_text_pdf(&NOTE);
+    let doc = as_ocr(load_bytes("a.pdf", &data, OcrMode::Off, None, None).unwrap());
+    let opts = Options::default();
+    let full = PartialOcr { full: usize::MAX, calls: Default::default() };
+    let (pdf, report, _) = redact_pdf(&data, &doc, &opts, &Settings { ocr: Some(&full), ..Settings::default() }, None).unwrap();
+    assert_eq!(report["pages_hidden"], 0, "{report}");
+    assert!(report["redactions"].as_u64().unwrap() >= 1);
+    assert!(light_fraction(&pdf)[0] > 0.5);
+    let partial = PartialOcr { full: 0, calls: Default::default() };
+    let (pdf, report, _) = redact_pdf(&data, &doc, &opts, &Settings { ocr: Some(&partial), ..Settings::default() }, None).unwrap();
+    assert!(light_fraction(&pdf)[0] < 0.001, "la página con datos sin ubicar no debe mostrarse");
+    assert_eq!(report["page_errors"], serde_json::json!([1]));
+    assert_eq!(report["pages_hidden"], 1);
+}
+
+#[test]
+fn same_name_on_two_pages_partial_ocr_hides_only_that_page() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let (d1, d2) = (synthetic_text_pdf(&NOTE), synthetic_text_pdf(&NOTE));
+    let doc1 = as_ocr(load_bytes("uno.pdf", &d1, OcrMode::Off, None, None).unwrap());
+    let doc2 = as_ocr(load_bytes("dos.pdf", &d2, OcrMode::Off, None, None).unwrap());
+    let sources = [Source { data: &d1, doc: &doc1 }, Source { data: &d2, doc: &doc2 }];
+    let ocr = PartialOcr { full: 1, calls: Default::default() };
+    let settings = Settings { ocr: Some(&ocr), ..Settings::default() };
+    let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc2], &Options::default(), &settings, None).unwrap();
+    let light = light_fraction(&pdf);
+    assert!(light[0] > 0.5 && light[1] < 0.001, "{light:?}");
+    assert_eq!(report["page_errors"], serde_json::json!([2]));
+    assert_eq!(report["pages_hidden"], 1);
+}

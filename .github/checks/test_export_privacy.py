@@ -1,8 +1,8 @@
 """Control independiente con el PDF sintético de la suite.
 
-Si el OCR falla o vuelve vacío en una página escaneada, la exportación es segura si se bloquea
-(excepción) o si la página sale tapada entera (píxeles oscuros e informe que lo dice). Nunca
-puede salir la página con sus datos visibles.
+Si el OCR falla, vuelve vacío o pierde los datos del paciente en una página escaneada, la
+exportación es segura si se bloquea (excepción) o si la página sale tapada entera (píxeles
+oscuros e informe que lo dice). Nunca puede salir la página con sus datos visibles.
 """
 import pytest
 
@@ -17,6 +17,14 @@ def _unavailable(*args, **kwargs):
 
 def _empty(*args, **kwargs):
     return []
+
+
+_real_word_lines = ocr.ocr_word_lines
+
+
+def _partial(page, engine):
+    """El OCR real, pero sólo con la tercera línea (sin datos del paciente)."""
+    return _real_word_lines(page, engine)[2:3]
 
 
 def _scanned(filename="scan.pdf", **kwargs):
@@ -36,7 +44,7 @@ def _blocked_or_hidden(export, page_index, page_number):
     assert page_number in report["page_errors"] and report["pages_hidden"] >= 1
 
 
-@pytest.mark.parametrize("broken", [_unavailable, _empty])
+@pytest.mark.parametrize("broken", [_unavailable, _empty, _partial])
 def test_ocr_failure_blocks_export(monkeypatch, broken):
     data, doc = _scanned()
     _, control = redact_pdf(data, doc, {}, labels=False)
@@ -46,7 +54,7 @@ def test_ocr_failure_blocks_export(monkeypatch, broken):
     _blocked_or_hidden(lambda: redact_pdf(data, doc, {}, labels=False), 0, 1)
 
 
-@pytest.mark.parametrize("broken", [_unavailable, _empty])
+@pytest.mark.parametrize("broken", [_unavailable, _empty, _partial])
 def test_ocr_failure_blocks_combined_export(monkeypatch, broken):
     d1, d2 = make_pdf(), make_pdf(name="Qwmzk Ylbertso Prueba")
     doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")

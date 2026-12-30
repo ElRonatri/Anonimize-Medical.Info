@@ -173,25 +173,41 @@ fn originals_of(result: &Value) -> Originals {
 }
 
 /// Tramos a tapar en una página y qué valores (normalizados) quedaron cubiertos en ella.
+/// Apariciones literales (inicio, fin) de los valores ocultados, fuera de la lista de excepciones.
+fn literal_hits(text: &str, redactor: &Redactor, originals: &Originals) -> Vec<(usize, usize)> {
+    let values: Vec<String> = originals.iter().map(|(v, _)| v.clone()).collect();
+    let Some(pattern) = compile_terms(&values) else {
+        return vec![];
+    };
+    let allowed: Vec<(usize, usize)> =
+        redactor.whitelist_re().map(|re| find_all(re, text).map(|m| (m.start(), m.end())).collect()).unwrap_or_default();
+    find_all(&pattern, text)
+        .map(|m| (m.start(), m.end()))
+        .filter(|(s, e)| !allowed.iter().any(|(a, b)| a <= s && e <= b))
+        .collect()
+}
+
+/// Texto de una página tal como se leyó (como `"\n".join(b.flat_text() ...)` en Python).
+fn page_text(page: &anonimizer_core::document::Page) -> String {
+    page.blocks.iter().map(|b| b.flat_text()).collect::<Vec<_>>().join("\n")
+}
+
+/// Valores ocultados que la lectura del documento vio en esta página y no se ubicaron en ella.
+pub fn missing_on_page(page_text: &str, found: &HashSet<String>, redactor: &Redactor, originals: &Originals) -> HashSet<String> {
+    literal_hits(page_text, redactor, originals).into_iter().map(|(s, e)| norm(&page_text[s..e])).filter(|k| !found.contains(k)).collect()
+}
+
 pub fn find_redactions(map: &PageMap, redactor: &mut Redactor, originals: &Originals) -> (Vec<Redaction>, HashSet<String>) {
     let text = &map.text;
     let mut spans = redactor.locate(text);
     let by_norm: HashMap<String, String> = originals.iter().map(|(v, l)| (norm(v), l.clone())).collect();
     let mut covered: HashSet<String> = HashSet::new();
-    let values: Vec<String> = originals.iter().map(|(v, _)| v.clone()).collect();
-    if let Some(pattern) = compile_terms(&values) {
-        let allowed: Vec<(usize, usize)> =
-            redactor.whitelist_re().map(|re| find_all(re, text).map(|m| (m.start(), m.end())).collect()).unwrap_or_default();
-        for m in find_all(&pattern, text) {
-            if allowed.iter().any(|(a, b)| *a <= m.start() && m.end() <= *b) {
-                continue;
-            }
-            let key = norm(m.as_str());
-            if !spans.iter().any(|(s, e, _)| *s < m.end() && m.start() < *e) {
-                spans.push((m.start(), m.end(), by_norm.get(&key).cloned().unwrap_or_default()));
-            }
-            covered.insert(key);
+    for (start, end) in literal_hits(text, redactor, originals) {
+        let key = norm(&text[start..end]);
+        if !spans.iter().any(|(s, e, _)| *s < end && start < *e) {
+            spans.push((start, end, by_norm.get(&key).cloned().unwrap_or_default()));
         }
+        covered.insert(key);
     }
     spans.sort();
     let mut out = vec![];
@@ -467,9 +483,16 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
             let hidden = match map {
                 Ok(map) => {
                     let (reds, found) = find_redactions(&map, redactor, &originals);
-                    located.extend(found);
-                    redactions = reds;
-                    false
+                    // El OCR de ahora perdió datos que el OCR de la lectura vio en esta página: no
+                    // se sabe dónde están, así que no se puede mostrar la página.
+                    let lost = use_ocr && extracted.is_some_and(|p| !missing_on_page(&page_text(p), &found, redactor, &originals).is_empty());
+                    if lost {
+                        page_errors.push(number);
+                    } else {
+                        located.extend(found);
+                        redactions = reds;
+                    }
+                    lost
                 }
                 Err(_) => {
                     page_errors.push(number);

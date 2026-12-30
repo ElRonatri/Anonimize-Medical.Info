@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -146,6 +147,22 @@ def _rects(boxes: list[Box]) -> list[Box]:
     return [Box(r.x0 - PAD, r.top - PAD, r.x1 + PAD, r.bottom + PAD) for r in rects]
 
 
+def _literal_hits(text: str, redactor: Redactor, originals: dict[str, str]) -> list[re.Match[str]]:
+    """Apariciones literales de los valores ocultados, fuera de la lista de excepciones."""
+    pattern = compile_terms(list(originals))
+    if pattern is None:
+        return []
+    allowed: list[tuple[int, int]] = []
+    if redactor.knowledge.whitelist_re is not None:
+        allowed = [(m.start(), m.end()) for m in redactor.knowledge.whitelist_re.finditer(text)]
+    return [m for m in pattern.finditer(text) if not any(a <= m.start() and m.end() <= b for a, b in allowed)]
+
+
+def missing_on_page(page_text: str, found: set[str], redactor: Redactor, originals: dict[str, str]) -> set[str]:
+    """Valores ocultados que la lectura del documento vio en esta página y no se ubicaron en ella."""
+    return {norm(m.group(0)) for m in _literal_hits(page_text, redactor, originals)} - found
+
+
 def find_redactions(page_map: PageMap, redactor: Redactor,
                     originals: dict[str, str]) -> tuple[list[Redaction], set[str]]:
     """Tramos a tapar en una página y qué valores (normalizados) quedaron cubiertos en ella.
@@ -159,17 +176,10 @@ def find_redactions(page_map: PageMap, redactor: Redactor,
     # Red de seguridad: cada valor ya ocultado se busca también literalmente (sin tildes ni
     # mayúsculas, espacios flexibles), salvo dentro de un término de la lista de excepciones.
     covered: set[str] = set()
-    pattern = compile_terms(list(originals))
-    if pattern is not None:
-        allowed: list[tuple[int, int]] = []
-        if redactor.knowledge.whitelist_re is not None:
-            allowed = [(m.start(), m.end()) for m in redactor.knowledge.whitelist_re.finditer(text)]
-        for m in pattern.finditer(text):
-            if any(a <= m.start() and m.end() <= b for a, b in allowed):
-                continue
-            covered.add(norm(m.group(0)))
-            if not any(s < m.end() and m.start() < e for s, e, _ in spans):
-                spans.append((m.start(), m.end(), by_norm.get(norm(m.group(0)), "")))
+    for m in _literal_hits(text, redactor, originals):
+        covered.add(norm(m.group(0)))
+        if not any(s < m.end() and m.start() < e for s, e, _ in spans):
+            spans.append((m.start(), m.end(), by_norm.get(norm(m.group(0)), "")))
 
     redactions: list[Redaction] = []
     for start, end, label in sorted(spans):
@@ -343,6 +353,11 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                         # volvió vacío): no se puede saber dónde están los datos.
                         raise ValueError("página sin texto ubicable")
                     redactions, found = find_redactions(page_map, redactor, originals)
+                    if use_ocr and extracted is not None and missing_on_page(
+                            "\n".join(b.flat_text() for b in extracted.blocks), found, redactor, originals):
+                        # El OCR de ahora perdió datos que el OCR de la lectura vio en esta página:
+                        # no se sabe dónde están, así que no se puede mostrar la página.
+                        raise ValueError("datos sin ubicar en la página")
                     located |= found
                 except Exception as exc:
                     # Sin ubicar el texto no se sabe qué censurar: la página sale tapada entera

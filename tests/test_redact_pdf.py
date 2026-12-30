@@ -310,3 +310,48 @@ def test_combined_export_hides_only_the_failing_page(monkeypatch, broken_ocr):
     out, report = redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {"region": "CL"})
     assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
     assert report["page_errors"] == [2] and report["pages_hidden"] == 1
+
+
+def _text_words(page, _engine):
+    """OCR falso: las palabras de la capa de texto, agrupadas por línea (como ocr_word_lines)."""
+    lines: dict[int, list] = {}
+    for w in page.extract_words():
+        lines.setdefault(round(w["top"]), []).append((w["text"], w["x0"], w["top"], w["x1"], w["bottom"]))
+    return [lines[k] for k in sorted(lines)]
+
+
+def _partial_ocr(page, engine):
+    """Revisión de Codex: el OCR sólo devuelve la línea del diagnóstico (sin datos del paciente)."""
+    return _text_words(page, engine)[2:3]
+
+
+def test_page_whose_ocr_loses_the_patient_is_hidden(monkeypatch):
+    data = make_pdf()
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    monkeypatch.setattr(ocr, "ocr_word_lines", _text_words)
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert report["redactions"] >= 2 and report["pages_hidden"] == 0, report
+    assert _light_fraction(out) > 0.5
+    monkeypatch.setattr(ocr, "ocr_word_lines", _partial_ocr)
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out) < 0.001, "la página con datos sin ubicar no debe mostrarse"
+    assert report["page_errors"] == [1] and report["pages_hidden"] == 1
+
+
+def test_same_name_on_two_pages_partial_ocr_hides_only_that_page(monkeypatch):
+    """El nombre ubicado en la página 1 no cubre la página 2: se revisa página por página."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    calls = []
+
+    def first_full_then_partial(page, engine):
+        calls.append(1)
+        return _text_words(page, engine) if len(calls) == 1 else _partial_ocr(page, engine)
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", first_full_then_partial)
+    d1, d2 = make_pdf(), make_pdf()
+    doc1 = _as_ocr(load_bytes("uno.pdf", d1, ocr_mode="off"))
+    doc2 = _as_ocr(load_bytes("dos.pdf", d2, ocr_mode="off"))
+    out, report = redact_pdfs_combined([(d1, doc1), (d2, doc2)], [doc1, doc2], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
+    assert report["page_errors"] == [2] and report["pages_hidden"] == 1
