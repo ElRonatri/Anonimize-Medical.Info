@@ -716,3 +716,46 @@ def test_an_ocr_word_inside_the_scan_keeps_it_visible(monkeypatch):
     doc = load_bytes("franja.pdf", data, ocr_mode="force")
     out, report = redact_pdf(data, doc, {"region": "CL"})
     assert "images_covered" not in report and 2 not in report["page_errors"]
+
+
+def _ink_left(original: bytes, index_in: int, out: bytes, index_out: int, band: tuple[int, int]) -> int:
+    """Píxeles con tinta en la franja `band` (top, bottom en puntos) del original que siguen claros
+    en la salida (es decir, que no quedaron tapados)."""
+    src = pdfium.PdfDocument(original)[index_in].render(scale=1.0).to_pil().convert("L")
+    dst = pdfium.PdfDocument(out)[index_out].render(scale=1.0).to_pil().convert("L")
+    left = 0
+    for y in range(*band):
+        for x in range(src.width):
+            if src.getpixel((x, y)) < 128 and dst.getpixel((x, y)) > 128:
+                left += 1
+    return left
+
+
+@pytest.mark.parametrize("strip", [False, True])
+def test_lines_the_ocr_did_not_read_inside_a_scan_are_covered(monkeypatch, strip):
+    """Revisión de Codex: el OCR sólo lee el diagnóstico y el pie; las líneas del paciente y del
+    RUT, dentro de la imagen, quedaron sin leer y no deben verse (individual y agrupada)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _hybrid_pdf(LONG_FOOTER, strip=strip)
+    misread = LONG_FOOTER.replace("Pagina", "Paglna")
+    _first_read(monkeypatch, ["Diagnostico: Neumonia adquirida en la comunidad.", misread])
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(make_pdf())) as note:
+        scan_lines = _text_words(note.pages[0], None)
+
+    def diagnosis_and_footer(page, engine):
+        return [scan_lines[2], *[line for line in _text_words(page, engine) if line[0][2] > 700]]
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", diagnosis_and_footer)
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="force")
+    assert doc.pages[1].ocr
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    patient = (125, 166)  # líneas «Paciente:» y «RUT:» del escaneo
+    assert _ink_left(data, 1, out, 1, patient) == 0, "las líneas sin leer no deben verse"
+    assert _ink_left(data, 1, out, 1, (168, 186)) > 0, "la línea leída sigue visible"
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _ink_left(data, 1, out, 2, patient) == 0

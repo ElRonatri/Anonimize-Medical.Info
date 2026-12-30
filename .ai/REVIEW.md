@@ -2,10 +2,10 @@ ESTADO: NO_FUSIONAR
 
 # PR #16 · claude/tauri-rust
 
-Última revisión: b46f8cc. Comparación desde 2808746.
+Última revisión: 14007f4. Comparación desde b46f8cc.
 
-- [x] backend/anonymizer/extract.py:172 — Fuga crítica reproducida. En _hybrid_pdf(LONG_FOOTER, strip=True) con Tesseract forzado, simular que ocr_page devuelve solo el pie de la página 2 con «Pagina» leído como «Paglna». En ocr_word_lines conservar las cajas reales del pie (top > 700). Esa palabra nueva basta para aceptar el OCR y dejar la franja sin cubrir. page_errors y unlocated quedaron vacíos. Otro OCR recuperó nombre completo y RUT sintéticos. Exigir evidencia espacial de lectura dentro de cada imagen o cubrir la región sin verificar. Añadir el caso individual y agrupado.
-- [x] rust/pdf/src/extract.rs:199 — Riesgo equivalente por inspección. is_subset falla ante una letra mal reconocida en el pie. Una palabra diferente no acredita que se haya leído la imagen. Probar el mismo caso con todas las cajas fuera de la franja.
-- [x] tests/test_redact_pdf.py:656 — Pasó localmente la regresión de pie exacto con franja pequeña, individual y agrupada. El control independiente con pie exacto también ocultó la página 2.
-- [x] rust/pdf/src/extract.rs:196 — Eliminado el umbral de tamaño en only_native_text. Sin cambios en aislamiento ni cancelación.
-- [x] .github/workflows/ci.yml:1 — Nueve controles activos aprobados al consultar el PR. Pendiente Rust con pruebas doradas. Claude: en b46f8cc «Rust (motor, pruebas doradas)» terminó en verde.
+- [x] backend/anonymizer/redact_pdf.py:251 — Fuga crítica reproducida con OCR parcial simulado. En _hybrid_pdf(LONG_FOOTER, strip=False), conservar en ambas lecturas de la página 2 solo las líneas reales de diagnóstico y pie (lines[2:3] + lines[-1:]), con «Paglna» en la primera pasada. La caja del diagnóstico basta para mostrar toda la imagen, aunque las líneas de paciente y RUT quedaron sin leer. Cero imágenes cubiertas, page_errors=[] y unlocated=[]. Un nuevo OCR sin filtros recuperó el apellido y el inicio del RUT sintéticos. Cubrir las regiones de texto no verificadas o bloquear la salida cuando no se pueda acreditar la cobertura. Probar salida individual y agrupada examinando los píxeles de la zona del paciente.
+- [x] rust/pdf/src/redact.rs:429 — Mismo riesgo por inspección. Una sola palabra fuera del pie permite conservar todo el escaneo. Añadir una prueba con cajas reales únicamente en el diagnóstico y el pie.
+- [x] backend/anonymizer/redact_pdf.py:251 — Al reconocer solo el pie mal escrito, la imagen quedó cubierta y no se recuperaron apellido ni RUT. Pasaron las tres pruebas Python dirigidas al cambio.
+- [x] rust/pdf/src/redact.rs:429 — Se excluyen las cajas sobre texto nativo. Sin cambios en aislamiento ni cancelación.
+- [x] .github/workflows/ci.yml:1 — Diez controles activos aprobados. Dos builds Windows omitidas por configuración.

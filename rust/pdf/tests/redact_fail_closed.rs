@@ -666,3 +666,51 @@ fn a_misread_footer_is_not_evidence_that_the_scan_was_read() {
     assert!(report.get("images_covered").is_none());
     assert_eq!(report["page_errors"], serde_json::json!([]));
 }
+
+/// Píxeles con tinta en las filas `rows` (puntos) del original que siguen claros en la salida.
+fn ink_left(original: &[u8], out: &[u8], index_out: usize, rows: std::ops::Range<usize>) -> usize {
+    let lib = pdfium::lock().unwrap();
+    let src = Doc::open(lib.bindings(), original).unwrap();
+    let src = render_rgb(&src.page(0).unwrap(), 1.0).unwrap();
+    let dst = Doc::open(lib.bindings(), out).unwrap();
+    let dst = render_rgb(&dst.page(index_out).unwrap(), 1.0).unwrap();
+    let gray = |img: &Rgb, x: usize, y: usize| {
+        let i = (y * img.width + x) * 3;
+        img.data[i..i + 3].iter().map(|&c| c as u32).sum::<u32>() / 3
+    };
+    rows.flat_map(|y| (0..src.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| gray(&src, x, y) < 128 && gray(&dst, x, y) > 128)
+        .count()
+}
+
+#[test]
+fn lines_the_ocr_did_not_read_inside_a_scan_are_covered() {
+    // Revisión de Codex: el OCR sólo lee la línea clínica y el pie; la línea del paciente, dentro
+    // de la imagen, quedó sin leer y no debe verse (individual y agrupada).
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let misread = LONG_FOOTER.replace("Pagina", "Paglna");
+    let first = LinesOcr(vec![NOTE[1], Box::leak(misread.clone().into_boxed_str())]);
+    // Cajas reales de «Hemoglobina 13.1 g/dL» (Helvetica 14 en x=80, línea base y=678).
+    let clinical_line = vec![
+        ("Hemoglobina".to_string(), 80.0, 150.0, 162.0, 167.0),
+        ("13.1".to_string(), 166.0, 150.0, 193.0, 167.0),
+        ("g/dL".to_string(), 197.0, 150.0, 228.0, 167.0),
+    ];
+    let ocr = FixedWords([vec![clinical_line], footer_words(&misread)].concat());
+    let settings = Settings { ocr: Some(&ocr), ..Default::default() };
+    let other = synthetic_text_pdf(&["Control en 3 meses"]);
+    let doc1 = load_bytes("uno.pdf", &other, OcrMode::Off, None, None).unwrap();
+    for strip in [false, true] {
+        let data = hybrid_page_with(Some(LONG_FOOTER), strip);
+        let doc = load_bytes("hibrido.pdf", &data, OcrMode::Force, Some(&first), None).unwrap();
+        assert!(doc.pages[0].ocr);
+        let (pdf, _, _) = redact_pdf(&data, &doc, &Options::default(), &settings, None).unwrap();
+        assert_eq!(ink_left(&data, &pdf, 0, 125..149), 0, "la línea sin leer no debe verse (franja: {strip})");
+        assert!(ink_left(&data, &pdf, 0, 150..168) > 0, "la línea leída sigue visible");
+        let sources = [Source { data: &other, doc: &doc1 }, Source { data: &data, doc: &doc }];
+        let (pdf, _, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &settings, None).unwrap();
+        assert_eq!(ink_left(&data, &pdf, 1, 125..149), 0);
+    }
+}

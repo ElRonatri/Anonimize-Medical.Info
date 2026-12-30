@@ -21,6 +21,12 @@ pub const ALLOWED_DPI: [u32; 3] = [150, 200, 300];
 pub const DEFAULT_DPI: u32 = 200;
 pub const JPEG_QUALITY: u8 = 88;
 pub const PAD: f64 = 1.2;
+/// En páginas con OCR, cada imagen se revisa en celdas de este lado (puntos): una celda con tinta
+/// (algún canal bajo `CELL_INK`) donde no cae ninguna palabra leída no se verificó y se tapa.
+const CELL_PT: f64 = 6.0;
+const CELL_INK: u8 = 224;
+/// Margen (puntos) de cada palabra leída al decidir qué celdas cubre.
+const WORD_PAD: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoxF {
@@ -407,6 +413,74 @@ fn image_covers(layout: &Layout) -> Vec<Redaction> {
         .collect()
 }
 
+/// Tapa (en negro) lo que tiene tinta dentro de las imágenes de la página y no cae bajo ninguna
+/// línea leída por el OCR: lo que muestra no se verificó. Se marca por celdas de `CELL_PT`, más
+/// una celda alrededor (bordes suaves de las letras); en esas celdas se tapa todo píxel que no sea
+/// blanco puro, sin tocar las líneas leídas. Igual que `_unread_ink` en Python.
+fn cover_unread_ink(image: &mut Rgb, scale: f64, layout: &Layout, frame: Frame, lines: &[Vec<OcrWord>]) {
+    let images: Vec<BoxF> = image_covers(layout).iter().map(|c| frame.to_display(&c.rects[0])).collect();
+    let (w, h) = (image.width, image.height);
+    if images.is_empty() || w == 0 || h == 0 {
+        return;
+    }
+    // Rectángulo en píxeles (con margen en puntos), recortado a la imagen.
+    let rect = |b: &BoxF, pad: f64| {
+        let c = |v: f64, max: usize| (v.max(0.0) as usize).min(max);
+        (c((b.x0 - pad) * scale, w), c((b.top - pad) * scale, h), c((b.x1 + pad) * scale + 1.0, w), c((b.bottom + pad) * scale + 1.0, h))
+    };
+    let mut read = vec![false; w * h];
+    for line in lines.iter().filter(|l| !l.is_empty()) {
+        // La línea entera, de la primera a la última palabra (sin huecos entre palabras).
+        let span = BoxF {
+            x0: line.iter().map(|w| w.1).fold(f64::MAX, f64::min),
+            top: line.iter().map(|w| w.2).fold(f64::MAX, f64::min),
+            x1: line.iter().map(|w| w.3).fold(f64::MIN, f64::max),
+            bottom: line.iter().map(|w| w.4).fold(f64::MIN, f64::max),
+        };
+        let (xa, ya, xb, yb) = rect(&span, WORD_PAD);
+        for y in ya..yb {
+            read[y * w + xa..y * w + xb].fill(true);
+        }
+    }
+    let n = ((CELL_PT * scale).round() as usize).max(1);
+    let (cw, ch) = (w.div_ceil(n), h.div_ceil(n));
+    let mut ink = vec![false; cw * ch];
+    for (k, px) in image.data.chunks(3).enumerate() {
+        if !read[k] && px.iter().any(|&c| c < CELL_INK) {
+            ink[(k / w / n) * cw + (k % w) / n] = true;
+        }
+    }
+    let mut area = vec![false; cw * ch];
+    for im in &images {
+        let (xa, ya, xb, yb) = rect(im, 0.0);
+        if xb > xa && yb > ya {
+            for j in ya / n..=(yb - 1) / n {
+                area[j * cw + xa / n..=j * cw + (xb - 1) / n].fill(true);
+            }
+        }
+    }
+    for j in 0..ch {
+        for i in 0..cw {
+            if !area[j * cw + i] {
+                continue;
+            }
+            let near = (j.saturating_sub(1)..=(j + 1).min(ch - 1))
+                .any(|dj| (i.saturating_sub(1)..=(i + 1).min(cw - 1)).any(|di| ink[dj * cw + di]));
+            if !near {
+                continue;
+            }
+            for y in j * n..((j + 1) * n).min(h) {
+                for x in i * n..((i + 1) * n).min(w) {
+                    let px = &mut image.data[(y * w + x) * 3..(y * w + x) * 3 + 3];
+                    if !read[y * w + x] && px.iter().any(|&c| c < INK_LEVEL) {
+                        px.fill(0);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn overlaps(a: &BoxF, b: &BoxF) -> bool {
     a.x0 < b.x1 && b.x0 < a.x1 && a.top < b.bottom && b.top < a.bottom
 }
@@ -612,7 +686,11 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
                 // Con OCR, se tapa cada imagen sin ninguna palabra leída dentro (fuera del texto
                 // nativo, p. ej. un pie): el OCR no la leyó.
                 let page_frame = Frame::Page { rotation: page.rotation(), crop: page.cropbox(), mb_top: page.mediabox().top };
-                covers = unread_images(&read_page(&page), page_frame, &ocr_lines);
+                let layout = read_page(&page);
+                covers = unread_images(&layout, page_frame, &ocr_lines);
+                // Dentro de las imágenes leídas, lo que tiene tinta y no quedó bajo ninguna palabra
+                // del OCR (p. ej. líneas que el OCR no reconoció) también se tapa.
+                cover_unread_ink(&mut image, scale, &layout, page_frame, &ocr_lines);
             }
             if hidden {
                 image.data.fill(0);

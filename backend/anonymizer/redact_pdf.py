@@ -52,6 +52,11 @@ ALLOWED_DPI = (150, 200, 300)
 DEFAULT_DPI = 200
 JPEG_QUALITY = 88
 PAD = 1.2  # puntos de margen alrededor de cada dato
+# En páginas con OCR, cada imagen se revisa en celdas de este lado (puntos): una celda con tinta
+# (algún canal bajo CELL_INK) donde no cae ninguna palabra leída no se verificó y se tapa.
+CELL_PT = 6.0
+CELL_INK = 224
+WORD_PAD = 2.0  # margen (puntos) de cada palabra leída al decidir qué celdas cubre
 
 Progress = Callable[[int, int], None]
 
@@ -253,6 +258,60 @@ def _unread_images(pdf_page: Any, lines: list[list[ocr.OcrWord]]) -> list[Redact
         if not read:
             unread.append(cover)
     return unread
+
+
+def _unread_ink(image: Any, scale: float, offset: tuple[float, float], pdf_page: Any,
+                lines: list[list[ocr.OcrWord]]) -> tuple[Any, int] | None:
+    """Máscara (blanco = tapar) de lo que tiene tinta dentro de las imágenes de la página y no cae
+    bajo ninguna línea leída por el OCR: lo que muestra no se verificó. Se marca por celdas de
+    CELL_PT, más una celda alrededor (bordes suaves de las letras); en esas celdas se tapa todo píxel
+    que no sea blanco puro, sin tocar las líneas leídas. Devuelve la máscara y cuántas celdas marca,
+    o None si no hay nada que tapar. Marco del OCR."""
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+    images = _image_covers(pdf_page)
+    if not images:
+        return None
+    ox, oy = offset
+
+    def px(b: Box, pad: float = 0.0) -> tuple[float, float, float, float]:
+        return ((b.x0 - pad - ox) * scale, (b.top - pad - oy) * scale,
+                (b.x1 + pad - ox) * scale, (b.bottom + pad - oy) * scale)
+
+    n = max(1, round(CELL_PT * scale))
+    r, g, b = image.convert("RGB").split()
+    darkest = ImageChops.darker(r, ImageChops.darker(g, b))
+    ink = darkest.point(lambda v: 255 if v < CELL_INK else 0)
+    read = Image.new("L", image.size, 0)
+    draw_read = ImageDraw.Draw(read)
+    for line in lines:
+        if line:  # la línea entera, de la primera a la última palabra (sin huecos entre palabras)
+            span = Box(min(w[1] for w in line), min(w[2] for w in line),
+                       max(w[3] for w in line), max(w[4] for w in line))
+            draw_read.rectangle(px(span, WORD_PAD), fill=255)
+    area = Image.new("L", image.size, 0)
+    draw_area = ImageDraw.Draw(area)
+    for cover in images:
+        draw_area.rectangle(px(cover.rects[0]), fill=255)
+    on = lambda v: 255 if v else 0  # noqa: E731
+    cells = ImageChops.subtract(ink, read).reduce(n).point(on).filter(ImageFilter.MaxFilter(3))
+    cells = ImageChops.multiply(cells, area.reduce(n).point(on))
+    box = cells.getbbox()
+    if box is None:
+        return None
+    mask = Image.new("L", image.size, 0)
+    draw_mask = ImageDraw.Draw(mask)
+    data = cells.load()
+    if data is None:
+        return None
+    count = 0
+    for j in range(box[1], box[3]):
+        for i in range(box[0], box[2]):
+            if data[i, j]:
+                count += 1
+                draw_mask.rectangle((i * n, j * n, (i + 1) * n - 1, (j + 1) * n - 1), fill=255)
+    visible = darkest.point(lambda v: 255 if v < INK_LEVEL else 0)
+    return ImageChops.subtract(ImageChops.multiply(mask, visible), read), count
 
 
 def _has_ink(image: Any) -> bool:
@@ -463,6 +522,14 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                     # nativo, p. ej. un pie): el OCR no la leyó.
                     covers = (_unread_images(plumber.pages[index], ocr_lines) if use_ocr
                               else _image_covers(plumber_flat.pages[index]))
+                    if use_ocr:
+                        # Dentro de las imágenes leídas, lo que tiene tinta y no quedó bajo ninguna
+                        # palabra del OCR (p. ej. líneas que el OCR no reconoció) también se tapa.
+                        unread_ink = _unread_ink(image, scale, _frame_offset(target, target.get_rotation()),
+                                                 plumber.pages[index], ocr_lines)
+                        if unread_ink is not None:
+                            mask, _count = unread_ink
+                            image.paste((0, 0, 0) if image.mode == "RGB" else 0, (0, 0, *image.size), mask)
                     if covers:
                         _draw(image, covers, scale, _frame_offset(target, target.get_rotation()), False)
                         report["images_covered"] = report.get("images_covered", 0) + len(covers)
