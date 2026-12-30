@@ -255,3 +255,48 @@ fn two_detections_in_the_same_place_do_not_cover_two_occurrences() {
     assert!(light[0] > 0.5 && light[1] < 0.001, "{light:?}");
     assert_eq!(report["page_errors"], serde_json::json!([2]));
 }
+
+/// Revisión de Codex: como `DuplicateFirstOcr`, con la copia corrida 0,25 pt. Con `real` devuelve
+/// las tres líneas reales (control: dos apariciones en líneas próximas, sin solaparse).
+struct ShiftedOcr {
+    real: bool,
+}
+
+impl OcrWords for ShiftedOcr {
+    fn dpi(&self) -> f64 {
+        72.0
+    }
+    fn recognize_words(&self, _: Rgb) -> Result<Vec<Vec<OcrWord>>, String> {
+        let line = |i: usize| words(REPEATED[i], 100.0 + 14.0 * i as f64);
+        if self.real {
+            return Ok(vec![line(0), line(1), line(2)]);
+        }
+        let copy = line(0).into_iter().map(|(t, x0, top, x1, bottom)| (t, x0 + 0.25, top, x1 + 0.25, bottom)).collect();
+        Ok(vec![line(0), line(1), copy])
+    }
+}
+
+#[test]
+fn a_slightly_shifted_duplicate_does_not_cover_a_lost_occurrence() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = synthetic_text_pdf(&REPEATED);
+    let doc = as_ocr(load_bytes("a.pdf", &data, OcrMode::Off, None, None).unwrap());
+    let opts = Options::default();
+    let real = Settings { ocr: Some(&ShiftedOcr { real: true }), ..Settings::default() };
+    let (pdf, report, _) = redact_pdf(&data, &doc, &opts, &real, None).unwrap();
+    assert_eq!(report["pages_hidden"], 0, "control: líneas próximas sin solaparse son dos zonas: {report}");
+    assert!(light_fraction(&pdf)[0] > 0.5);
+    let shifted = Settings { ocr: Some(&ShiftedOcr { real: false }), ..Settings::default() };
+    let (pdf, report, _) = redact_pdf(&data, &doc, &opts, &shifted, None).unwrap();
+    assert!(light_fraction(&pdf)[0] < 0.001, "la segunda aparición quedaría visible");
+    assert_eq!(report["page_errors"], serde_json::json!([1]));
+    let d1 = synthetic_text_pdf(&NOTE);
+    let doc1 = load_bytes("uno.pdf", &d1, OcrMode::Off, None, None).unwrap();
+    let sources = [Source { data: &d1, doc: &doc1 }, Source { data: &data, doc: &doc }];
+    let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &opts, &shifted, None).unwrap();
+    let light = light_fraction(&pdf);
+    assert!(light[0] > 0.5 && light[1] < 0.001, "{light:?}");
+    assert_eq!(report["page_errors"], serde_json::json!([2]));
+}

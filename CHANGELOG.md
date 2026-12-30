@@ -52,6 +52,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - PDF censurado (Python y Rust): cada aparición de un dato debe quedar en una zona distinta de
   la página. Si el OCR repite una línea en el mismo lugar, no cubre otra aparición perdida y la
   página sale tapada. Revisión de Codex (5d1d37d).
+- PDF censurado: detecciones que se solapan (aunque estén corridas unas décimas de punto)
+  cuentan como una sola zona; dos líneas reales cercanas siguen contando como dos. Revisión de
+  Codex (69cb21e). Prueba de accesibilidad: axe mide sin transiciones (fallo intermitente).
 
 ## [1.5.0] - 2026-12-22
 

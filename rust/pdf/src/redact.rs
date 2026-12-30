@@ -199,19 +199,40 @@ pub fn missing_on_page(page_text: &str, map: &PageMap, redactor: &Redactor, orig
     for (s, e) in literal_hits(page_text, redactor, originals) {
         *seen.entry(norm(&page_text[s..e])).or_default() += 1;
     }
-    // Cada aparición necesita su propia zona en la página: dos detecciones en el mismo lugar
-    // (p. ej. una línea repetida por el OCR) cubren una sola aparición.
-    let mut regions: HashMap<String, HashSet<[i64; 4]>> = HashMap::new();
+    // Cada aparición necesita su propia zona en la página: detecciones que se solapan (p. ej. una
+    // línea repetida por el OCR, aunque corrida un poco) cubren una sola aparición.
+    let mut regions: HashMap<String, Vec<BoxF>> = HashMap::new();
     for (s, e) in literal_hits(&map.text, redactor, originals) {
         let boxes: Vec<BoxF> = map.boxes[s..e].iter().flatten().copied().collect();
         if boxes.is_empty() {
             continue;
         }
         let fold = |f: fn(&BoxF) -> f64, pick: fn(f64, f64) -> f64| boxes.iter().map(f).reduce(pick).unwrap_or(0.0);
-        let region = [fold(|b| b.x0, f64::min), fold(|b| b.top, f64::min), fold(|b| b.x1, f64::max), fold(|b| b.bottom, f64::max)];
-        regions.entry(norm(&map.text[s..e])).or_default().insert(region.map(|v| (v * 10.0).round() as i64));
+        let region = BoxF { x0: fold(|b| b.x0, f64::min), top: fold(|b| b.top, f64::min), x1: fold(|b| b.x1, f64::max), bottom: fold(|b| b.bottom, f64::max) };
+        regions.entry(norm(&map.text[s..e])).or_default().push(region);
     }
-    seen.into_iter().filter(|(k, n)| regions.get(k).map_or(0, HashSet::len) < *n).map(|(k, _)| k).collect()
+    seen.into_iter().filter(|(k, n)| regions.get(k).map_or(0, |r| separate_zones(r)) < *n).map(|(k, _)| k).collect()
+}
+
+/// Cuántas zonas físicas distintas forman las cajas (las que se solapan son una sola).
+fn separate_zones(boxes: &[BoxF]) -> usize {
+    let mut parent: Vec<usize> = (0..boxes.len()).collect();
+    fn root(parent: &[usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            i = parent[i];
+        }
+        i
+    }
+    for i in 0..boxes.len() {
+        for j in 0..i {
+            let (a, b) = (&boxes[i], &boxes[j]);
+            if a.x0 < b.x1 && b.x0 < a.x1 && a.top < b.bottom && b.top < a.bottom {
+                let (ri, rj) = (root(&parent, i), root(&parent, j));
+                parent[ri] = rj;
+            }
+        }
+    }
+    (0..boxes.len()).map(|i| root(&parent, i)).collect::<HashSet<_>>().len()
 }
 
 pub fn find_redactions(map: &PageMap, redactor: &mut Redactor, originals: &Originals) -> (Vec<Redaction>, HashSet<String>) {

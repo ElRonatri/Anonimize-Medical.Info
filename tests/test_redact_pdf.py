@@ -410,3 +410,35 @@ def test_two_detections_in_the_same_place_do_not_cover_two_occurrences(monkeypat
     out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
     assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
     assert report["page_errors"] == [2]
+
+
+def _repeat_first_shifted(page, engine):
+    """Revisión de Codex: la copia de la primera línea, corrida 0,25 pt, en vez de la última."""
+    lines = _text_words(page, engine)
+    shifted = [(t, x0 + 0.25, top, x1 + 0.25, bottom) for t, x0, top, x1, bottom in lines[0]]
+    return lines[:-1] + [shifted]
+
+
+def test_a_slightly_shifted_duplicate_does_not_cover_a_lost_occurrence(monkeypatch):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    monkeypatch.setattr(ocr, "ocr_word_lines", _repeat_first_shifted)
+    data = make_pdf(extra=REPEATED)
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out) < 0.001 and report["page_errors"] == [1]
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) < 0.001
+    assert report["page_errors"] == [2]
+
+
+def test_two_real_occurrences_on_close_lines_are_two_zones(monkeypatch):
+    """Control: dos líneas reales cercanas (sin solaparse) son dos apariciones bien tapadas."""
+    monkeypatch.setattr(ocr, "ocr_word_lines", _text_words)
+    data = make_pdf(extra=[("Paciente: " + NAME, 550), ("Paciente: " + NAME, 535)])
+    doc = _as_ocr(load_bytes("x.pdf", data, ocr_mode="off"))
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert report["pages_hidden"] == 0 and not report["page_errors"], report
+    assert _light_fraction(out) > 0.5

@@ -88,11 +88,19 @@ def _repeat_first(page, engine):
     return lines[:-1] + [lines[0]]
 
 
-def test_duplicated_detection_does_not_hide_a_lost_occurrence(monkeypatch):
+def _repeat_first_shifted(page, engine):
+    """Como `_repeat_first`, con la copia corrida 0,25 pt a la derecha."""
+    lines = _real_word_lines(page, engine)
+    shifted = [(t, x0 + 0.25, top, x1 + 0.25, bottom) for t, x0, top, x1, bottom in lines[0]]
+    return lines[:-1] + [shifted]
+
+
+@pytest.mark.parametrize("broken", [_repeat_first, _repeat_first_shifted])
+def test_duplicated_detection_does_not_hide_a_lost_occurrence(monkeypatch, broken):
     from test_redact_pdf import NAME
 
     data, doc = _scanned(extra=[("Paciente: " + NAME, 550)])
-    monkeypatch.setattr(ocr, "ocr_word_lines", _repeat_first)
+    monkeypatch.setattr(ocr, "ocr_word_lines", broken)
     _blocked_or_hidden(lambda: redact_pdf(data, doc, {}, labels=False), 0, 1)
     d1 = make_pdf()
     doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")

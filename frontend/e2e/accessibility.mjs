@@ -7,6 +7,9 @@ const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.mi
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice']
 
 async function audit(page, label, check) {
+  // Se mide el estado final: sin transiciones ni animaciones a medio camino (en CI, axe a veces
+  // medía el color intermedio de un botón y fallaba el contraste de forma intermitente).
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' })
   await page.addScriptTag({ content: AXE })
   const violations = await page.evaluate(async (tags) => {
     const res = await window.axe.run(document, { runOnly: tags })
