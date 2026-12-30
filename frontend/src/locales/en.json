@@ -103,8 +103,6 @@
   "exportLabel": "Export",
   "exportCurrent": "This document",
   "exportAll": "All documents ({0})",
-  "exportGeneric": "Generic file names",
-  "exportGenericHint": "document_01, document_02… Recommended when original names contain patient data.",
   "exportFormats": {
     "md": "Markdown (.md)",
     "txt": "Plain text (.txt)",

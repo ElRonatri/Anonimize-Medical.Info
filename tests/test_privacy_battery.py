@@ -307,15 +307,19 @@ def _exported_text(fmt: str, path) -> str:
     return _export_text(fmt, open(path, "rb").read())
 
 
-# Nombres de archivo con el apellido o el RUT sintéticos, con separadores variados (revisión de
-# Codex: "15.234.567-K_epicrisis.pdf" conservaba el RUT entero en la salida y en el .json).
-FILE_NAMES = {
-    "Vadremkuz_epicrisis.pdf": "PACIENTE_1_epicrisis",
-    "Fuentes-epicrisis.pdf": "PACIENTE_1_epicrisis",
-    "15.234.567-K_epicrisis.pdf": "RUN_CL_1_epicrisis",
-    "epicrisis 15234567K.pdf": "epicrisis_RUN_CL_1",
-    "15_234_567-k Vadremkuz.pdf": "RUN_CL_1_PACIENTE_1",
-}
+# Nombres de archivo con datos sintéticos (revisión de Codex cf6d115 y bf0feb3): el apellido, el
+# RUT del texto con separadores variados o sin dígito verificador, otro RUT y otro apellido que
+# sólo están en el nombre. Lo que sólo está en el nombre no se puede detectar: el nombre original
+# no se usa nunca.
+FILE_NAMES = [
+    "Vadremkuz_epicrisis.pdf",
+    "15.234.567-K_epicrisis.pdf",
+    "epicrisis 15234567K.pdf",
+    "15234567_epicrisis.pdf",
+    "12.345.678-5_epicrisis.pdf",
+    "Qorbandel Wixtrum epicrisis.pdf",
+]
+NAME_SECRETS = ("vadremkuz", "15234567", "12345678", "qorbandel", "wixtrum")
 
 
 def _skeleton(text: str) -> str:
@@ -327,60 +331,49 @@ def _skeleton(text: str) -> str:
 def _identifiers_in(text: str) -> list[str]:
     """Apellidos y RUT sintéticos en `text`, con cualquier separador."""
     flat = _skeleton(text)
-    return [s for s in ("vadremkuz", "fuentes", "zxqwerty", "15234567k", "15234567") if s in flat]
+    return [s for s in NAME_SECRETS if s in flat]
 
 
-@pytest.mark.parametrize("fmt", ["md", "txt", "json", "docx"])
-@pytest.mark.parametrize("name", list(FILE_NAMES))
-def test_text_exports_hide_values_and_the_file_name(tmp_path, monkeypatch, fmt, name):
-    """El nombre del archivo suele traer el del paciente o su RUT: no debe llegar al nombre del
-    archivo exportado, al `source_file` del .json ni a la sugerencia del diálogo."""
+@pytest.mark.parametrize("fmt", ["md", "txt", "json", "docx", "pdf"])
+@pytest.mark.parametrize("name", FILE_NAMES)
+def test_original_file_names_never_reach_the_output(tmp_path, monkeypatch, fmt, name):
+    """Ni el nombre del archivo exportado (carpeta, con o sin «nombres genéricos»), ni la
+    sugerencia del diálogo, ni el contenido del archivo final (p. ej. `source_file` del .json)."""
     api, doc = _api_with(tmp_path, monkeypatch, name, make_pdf())
     try:
         assert _identifiers_in(doc["name"]), "control: el nombre original lo trae"
-        res = api.export_document(tmp_path / f"x.{fmt}", doc, fmt, {"region": "CL"})
-        assert res["ok"], res
-        text = _exported_text(fmt, res["path"])
-        assert not _identifiers_in(text) and CLINICAL in text, _identifiers_in(text)
-        # Carpeta: genéricos por defecto; con los nombres originales, sin el dato.
-        for generic, expected in ((None, "documento_01_anonimizado"), (False, f"{FILE_NAMES[name]}_anonimizado")):
+        for generic in (True, False):
             out = tmp_path / f"carpeta_{generic}"
             out.mkdir()
-            kwargs = {} if generic is None else {"generic_names": generic}
-            res = api.export_to_folder(str(out), [doc], fmt, {"region": "CL"}, **kwargs)
-            written = res["written"][0]
-            assert res["ok"] and Path(written).stem == expected, written
-            assert not _identifiers_in(Path(written).name)
-            assert not _identifiers_in(_exported_text(fmt, written))
-        # Diálogo de guardar: la sugerencia tampoco lo lleva.
+            res = api.export_to_folder(str(out), [doc], fmt, {"region": "CL"}, generic_names=generic)
+            written = Path(res["written"][0])
+            assert res["ok"] and written.name == f"documento_01_anonimizado.{fmt}", res
+            assert not _identifiers_in(_final_text(fmt, written)), (generic, _identifiers_in(_final_text(fmt, written)))
         asked = {}
 
         class Window:
             def create_file_dialog(self, _kind, **kwargs):
                 asked.update(kwargs)
-                return [str(tmp_path / f"dialogo.{fmt}")]
+                return [str(tmp_path / f"saved.{fmt}")]
 
         import api as api_module
 
         monkeypatch.setattr(api_module, "_dialog_type", lambda n: n)
         api._set_window(Window())
-        assert api.export_file(doc, fmt, {"region": "CL"})["ok"]
-        assert asked["save_filename"] == f"{FILE_NAMES[name]}_anonimizado.{fmt}", asked
+        res = api.export_file(doc, fmt, {"region": "CL"})
+        assert res["ok"] and asked["save_filename"] == f"documento_anonimizado.{fmt}", (res, asked)
+        text = _final_text(fmt, Path(res["path"]))
+        assert not _identifiers_in(text), _identifiers_in(text)
+        if fmt != "pdf":
+            assert CLINICAL in text
     finally:
         api.shutdown()
 
 
-def test_scrubbed_names_fall_back_to_a_generic_name():
-    from api import name_leaks, scrub_name
-
-    meta = {"entities": [{"placeholder": "[RUN_CL_1]", "values": [RUT]},
-                         {"placeholder": "[PACIENTE_1]", "values": [NAME]}]}
-    assert name_leaks("15.234.567-K.pdf", meta) and name_leaks("x15_234_567k.pdf", meta)
-    assert not name_leaks("RUN_CL_1_informe.pdf", meta) and not name_leaks("informe.pdf", meta)
-    for raw in ("VADREMKUZ15234567K.pdf", "a.15.234.567-K.b.pdf", "Zxqwerty.Vadremkuz.Fuentes.txt"):
-        out = scrub_name(raw, meta)
-        assert out and not _identifiers_in(out) and not name_leaks(out, meta), out
-    assert scrub_name("informe.pdf", meta) == "informe.pdf"
+def _final_text(fmt: str, path: Path) -> str:
+    if fmt == "pdf":
+        return _text(path.read_bytes())
+    return _exported_text(fmt, path)
 
 
 @pytest.mark.parametrize("fmt", ["md", "txt", "json", "docx"])

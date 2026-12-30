@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, ChevronDown, Download, FileCode2, FileJson, FileLock, FileText, FileType2, Loader2 } from 'lucide-react'
+import { ChevronDown, Download, FileCode2, FileJson, FileLock, FileText, FileType2, Loader2 } from 'lucide-react'
 import { useI18n } from '../i18n.jsx'
-import { loadPref, savePref } from '../storage.js'
 import { Button, cx } from './ui.jsx'
 
 const FORMATS = [
@@ -19,7 +18,6 @@ export default function ExportMenu({ onExport, onExportAll, doneCount, combined 
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [generic, setGeneric] = useState(() => loadPref('exportGeneric', true))
   const ref = useRef(null)
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
@@ -54,7 +52,6 @@ export default function ExportMenu({ onExport, onExportAll, doneCount, combined 
     } else if (e.key === 'Tab') setOpen(false)
   }
 
-  useEffect(() => savePref('exportGeneric', generic), [generic])
 
   useEffect(() => {
     if (!open) return
@@ -140,34 +137,8 @@ export default function ExportMenu({ onExport, onExportAll, doneCount, combined 
               <div className="px-2.5 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
                 {t('exportAll', doneCount)}
               </div>
-              {FORMATS.map((fmt) => item(fmt, () => onExportAll(fmt.id, generic)))}
-              {pdfCount > 0 && item(PDF_FORMAT, () => onExportAll(PDF_FORMAT.id, generic))}
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={generic}
-                tabIndex={-1}
-                onClick={() => setGeneric((v) => !v)}
-                className="mt-1 flex w-full cursor-pointer items-start gap-2 rounded-md px-2.5 py-1.5 text-left outline-none hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:ring-2 focus-visible:ring-teal-600 dark:hover:bg-slate-800/60 dark:focus-visible:bg-slate-800"
-              >
-                <span
-                  aria-hidden
-                  className={cx(
-                    'mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border',
-                    generic ? 'border-teal-700 bg-teal-700 text-white dark:border-teal-400 dark:bg-teal-400 dark:text-slate-950' : 'border-slate-400 dark:border-slate-500',
-                  )}
-                >
-                  {generic && <Check className="h-3 w-3" />}
-                </span>
-                <span>
-                  <span className="block text-xs font-medium text-slate-700 dark:text-slate-200">
-                    {t('exportGeneric')}
-                  </span>
-                  <span className="block text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    {t('exportGenericHint')}
-                  </span>
-                </span>
-              </button>
+              {FORMATS.map((fmt) => item(fmt, () => onExportAll(fmt.id, true)))}
+              {pdfCount > 0 && item(PDF_FORMAT, () => onExportAll(PDF_FORMAT.id, true))}
             </>
           )}
         </div>

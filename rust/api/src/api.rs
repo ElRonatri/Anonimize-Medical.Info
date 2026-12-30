@@ -1003,9 +1003,8 @@ impl Api {
         {
             return error("not_pdf", "");
         }
-        let meta = document.get("meta").unwrap_or(&Value::Null);
-        let name = if combined { Some(COMBINED_NAME.to_string()) } else { document.get("name").and_then(Value::as_str).map(|n| scrub_name(n, meta)) };
-        let Some(mut target) = window.save_file(&format!("{}_anonimizado{ext}", safe_stem(name.as_deref(), "documento")), label, ext) else {
+        let name = if combined { COMBINED_NAME } else { GENERIC_NAME };
+        let Some(mut target) = window.save_file(&format!("{name}_anonimizado{ext}"), label, ext) else {
             return json!({"ok": false, "cancelled": true});
         };
         let has_ext = target.extension().and_then(|e| e.to_str()).is_some_and(|e| format!(".{}", e.to_lowercase()) == ext);
@@ -1028,12 +1027,8 @@ impl Api {
             };
         }
         let (text, mut meta) = self.content(document, fmt, options);
-        if combined {
-            meta.insert("name".into(), json!(COMBINED_NAME)); // sin nombres de archivo
-        }
-        if !meta.contains_key("name") {
-            meta.insert("name".into(), document.get("name").cloned().unwrap_or(Value::Null));
-        }
+        // Nunca el nombre original.
+        meta.insert("name".into(), json!(if combined { COMBINED_NAME } else { GENERIC_NAME }));
         write(target, fmt, &text, &Value::Object(meta), options)
     }
 
@@ -1059,12 +1054,9 @@ impl Api {
                 continue;
             }
             // Los nombres originales suelen incluir el nombre del paciente: opción genérica.
-            let stem = if generic_names {
-                format!("documento_{:02}", index + 1)
-            } else {
-                let name = document.get("name").and_then(Value::as_str).map(|n| scrub_name(n, document.get("meta").unwrap_or(&Value::Null)));
-                safe_stem(name.as_deref(), "documento")
-            };
+            // `generic_names` se mantiene por compatibilidad: el nombre original no se usa nunca.
+            let _ = generic_names;
+            let stem = format!("{GENERIC_NAME}_{:02}", index + 1);
             let stem = format!("{stem}_anonimizado");
             let (mut candidate, mut n) = (stem.clone(), 2);
             while used.contains(&candidate.to_lowercase()) || folder.join(format!("{candidate}{ext}")).exists() {
@@ -1081,8 +1073,7 @@ impl Api {
                 res
             } else {
                 let (text, mut meta) = self.content(document, fmt, options);
-                let name = if generic_names { json!(format!("{candidate}{ext}")) } else { document.get("name").cloned().unwrap_or(Value::Null) };
-                meta.insert("name".into(), name);
+                meta.insert("name".into(), json!(format!("{candidate}{ext}")));
                 write(&target, fmt, &text, &Value::Object(meta), options)
             };
             if res["ok"] != json!(true) {
@@ -1270,99 +1261,10 @@ fn hidden_values(meta: &Value) -> Vec<(String, String)> {
     out
 }
 
+/// Los nombres de archivo originales no se reutilizan nunca (salida, diálogo ni `source_file` del
+/// .json): suelen llevar el nombre o el RUT del paciente, y lo que sólo está en el nombre no se puede
+/// detectar en el texto. Siempre un nombre genérico.
 const GENERIC_NAME: &str = "documento";
-
-/// Sólo letras y dígitos, sin tildes ni mayúsculas, con la posición (en bytes) de cada uno en
-/// `text`: así "15.234.567-K_epicrisis" contiene "15.234.567-K" aunque cambien los separadores.
-fn skeleton(text: &str) -> (Vec<char>, Vec<(usize, usize)>) {
-    let (mut chars, mut place) = (vec![], vec![]);
-    for (i, c) in text.char_indices() {
-        for b in anonimizer_core::normalize::norm(&c.to_string()).chars().filter(|b| b.is_alphanumeric()) {
-            chars.push(b);
-            place.push((i, i + c.len_utf8()));
-        }
-    }
-    (chars, place)
-}
-
-/// (esqueleto, marcador) de cada valor ocultado y de cada palabra de un nombre ocultado (el
-/// archivo suele llevar sólo el apellido), del más largo al más corto.
-fn name_terms(meta: &Value) -> Vec<(Vec<char>, String)> {
-    let mut terms: Vec<(Vec<char>, String)> = vec![];
-    for (value, label) in hidden_values(meta) {
-        let words: Vec<&str> = value.split_whitespace().collect();
-        let mut parts = vec![value.as_str()];
-        if words.len() > 1 && words.iter().all(|w| w.chars().all(char::is_alphabetic)) {
-            parts.extend(words);
-        }
-        for part in parts {
-            let key = skeleton(part).0;
-            if key.len() >= 3 && !terms.iter().any(|(k, _)| *k == key) {
-                terms.push((key, label.clone()));
-            }
-        }
-    }
-    terms.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
-    terms
-}
-
-fn find(hay: &[char], needle: &[char], from: usize) -> Option<usize> {
-    (from..=hay.len().checked_sub(needle.len())?).find(|&i| hay[i..i + needle.len()] == *needle)
-}
-
-/// ¿El nombre aún contiene un valor ocultado (con cualquier separador)? Los marcadores no cuentan.
-pub fn name_leaks(name: &str, meta: &Value) -> bool {
-    let terms = name_terms(meta);
-    let mut rest = name.to_string();
-    for (_, label) in &terms {
-        rest = rest.replace(label.trim_matches(|c| c == '[' || c == ']'), " ");
-    }
-    let hay = skeleton(&rest).0;
-    terms.iter().any(|(k, _)| find(&hay, k, 0).is_some())
-}
-
-/// Nombre de archivo sin los valores ocultados (los nombres suelen llevar el del paciente o su
-/// RUT): cada aparición, con cualquier separador, se cambia por su marcador sin corchetes, p. ej.
-/// "PACIENTE_1_epicrisis.pdf". Si aun así quedara alguno, el nombre pasa a ser genérico.
-pub fn scrub_name(name: &str, meta: &Value) -> String {
-    let terms = name_terms(meta);
-    if terms.is_empty() {
-        return name.to_string();
-    }
-    let path = Path::new(name);
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let suffix = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    let (hay, place) = skeleton(&stem);
-    let mut taken = vec![false; hay.len()];
-    let mut spans: Vec<(usize, usize, String)> = vec![];
-    for (key, label) in &terms {
-        let mut from = 0;
-        while let Some(start) = find(&hay, key, from) {
-            let end = start + key.len();
-            if !taken[start..end].iter().any(|t| *t) {
-                taken[start..end].iter_mut().for_each(|t| *t = true);
-                let label = label.trim_matches(|c| c == '[' || c == ']');
-                spans.push((place[start].0, place[end - 1].1, if label.is_empty() { "DATO".into() } else { label.to_string() }));
-            }
-            from = start + 1;
-        }
-    }
-    if spans.is_empty() {
-        return name.to_string();
-    }
-    spans.sort();
-    let (mut out, mut last) = (String::new(), 0);
-    for (a, b, label) in spans {
-        out.push_str(&stem[last..a]);
-        out.push_str(&format!("_{label}_"));
-        last = b;
-    }
-    out.push_str(&stem[last..]);
-    let clean: Vec<&str> = out.split(|c: char| c.is_whitespace() || c == '_' || c == '-').filter(|p| !p.is_empty()).collect();
-    let clean = clean.join("_");
-    let clean = if name_leaks(&clean, meta) { GENERIC_NAME.to_string() } else { clean };
-    format!("{clean}{suffix}")
-}
 
 /// Texto que de verdad queda en el archivo exportado (el .docx va sin comprimir: su XML sin
 /// etiquetas).
@@ -1397,9 +1299,10 @@ pub fn leaked_values(text: &str, meta: &Value, whitelist: &[String]) -> usize {
 
 fn write(target: &Path, fmt: &str, text: &str, meta: &Value, options: &Value) -> Value {
     let mut meta = meta.clone();
-    if let Some(name) = meta.get("name").and_then(Value::as_str).map(String::from) {
-        let scrubbed = scrub_name(&name, &meta);
-        meta["name"] = json!(if name_leaks(&scrubbed, &meta) { GENERIC_NAME.to_string() } else { scrubbed });
+    // Sólo nombres genéricos llegan al archivo.
+    let name = meta.get("name").and_then(Value::as_str).unwrap_or("");
+    if !meta.is_null() && !(name == COMBINED_NAME || name.starts_with(GENERIC_NAME)) {
+        meta["name"] = json!(GENERIC_NAME);
     }
     let data = export_bytes(fmt, text, &meta);
     let whitelist: Vec<String> = options

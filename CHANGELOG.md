@@ -26,6 +26,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   se optimiza por tamaño todo salvo el motor, la lectura de PDF, el OCR y las imágenes.
 
 ### Seguridad
+- Nombres de archivo (revisión de Codex bf0feb3): limpiar el nombre original no es fiable (un RUT
+  sin dígito verificador, u otro RUT o apellido que sólo está en el nombre, no se detectan). Ahora
+  el nombre original no se reutiliza nunca: salida a carpeta `documento_NN_anonimizado`, diálogo
+  `documento_anonimizado` y `source_file` del .json genérico (Python y Rust). Se quita la opción
+  «Nombres de archivo genéricos» del menú (ya no hace falta).
 - Nombres de archivo (revisión de Codex cf6d115): un RUT en el nombre (p. ej.
   `15.234.567-K_epicrisis.pdf`) llegaba entero al nombre de salida, al `source_file` del .json y a
   la sugerencia del diálogo de guardar. Ahora la búsqueda compara sólo letras y dígitos (cualquier

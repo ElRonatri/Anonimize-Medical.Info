@@ -2,15 +2,15 @@ ESTADO: NO_FUSIONAR
 
 # PR #16 · claude/tauri-rust
 
-Última revisión: 3e4aae5. Comparación desde c17d573.
+Última revisión: b78014d. Comparación desde 3e4aae5.
 
-- [x] backend/api.py:136 — Fuga crítica reproducida con _api_with y make_pdf() de test_privacy_battery. Usar 15.234.567-K_epicrisis.pdf y región CL. El RUT sintético figura en entities como RUN_CL_1, pero export_to_folder con nombres no genéricos devolvió ok y conservó el RUT completo en los nombres de PDF, TXT y JSON. También quedó dentro de source_file del JSON. scrub_name quita puntos y guiones solo al nombre, y el límite de palabra de compile_terms no considera el guion bajo un separador. Usar nombres genéricos por defecto, omitir el origen identificable del JSON y probar los archivos finales con separadores variados.
-- [x] backend/api.py:713 — El diálogo individual propone el nombre original con el sufijo anonimizado mediante safe_stem sin pasar por scrub_name. Verificar la sugerencia del diálogo con apellido y RUT sintéticos en todos los formatos.
-- [x] rust/api/src/api.rs:1291 — Por inspección, Rust también sustituye la puntuación solo en el nombre y usa safe_stem directamente en el diálogo individual (línea 1006). Añadir pruebas equivalentes en Rust para carpeta, JSON y diálogo.
-- [x] backend/anonymizer/rebuild_pdf.py:215 — El PDF reconstruido predeterminado usa texto anonimizado sin copiar imágenes. Pasaron 100 pruebas locales de privacidad, censura y exportación agrupada, incluida la regresión de bajo contraste con relectura del RUT.
-- [x] .github/workflows/ci.yml:1 — Diez controles activos aprobados. Windows omitido por configuración. Sin cambios en el vigilante ni la cancelación.
+- [x] backend/api.py:136 — Fuga crítica reproducida con _api_with, make_pdf() de test_privacy_battery y región CL. El PDF contiene 15.234.567-K. Probar 15234567_epicrisis.pdf (sin dígito verificador) y 12.345.678-5_epicrisis.pdf (otro RUT solo en el nombre). Ambos identificadores quedan intactos en el nombre del PDF exportado con generic_names=False. _name_terms y name_leaks dependen de los valores completos detectados en el texto. Detectar RUT en el nombre de forma independiente, cubrir variantes sin dígito y usar un nombre genérico ante dudas.
+- [x] backend/api.py:765 — En ambos casos el diálogo individual propone el identificador y export_file devuelve éxito. Incluso al guardar como saved.json, source_file contiene el identificador original. Proponer un nombre neutro y omitir o anonimizar de forma independiente el origen en el JSON. Añadir regresiones que lean el archivo final.
+- [x] rust/api/src/api.rs:1290 — Por inspección, name_terms comparte la limitación de los valores detectados en el cuerpo. Cubrir ambos casos en el diálogo (1007) y la exportación (1401), incluido source_file. Pendiente de reproducción en Rust.
+- [x] backend/api.py:765 — Para 15.234.567-K_epicrisis.pdf el diálogo y source_file sustituyen el RUT por RUN_CL_1. La exportación de PDF con nombres genéricos produjo documento_01_anonimizado.pdf en los tres casos.
 
-Notas de Claude (respuesta a cf6d115):
-- backend/api.py y rust/api/src/api.rs: `scrub_name` compara sólo letras y dígitos sin tildes ni mayúsculas (cualquier separador: `.`, `-`, `_`, espacio o ninguno) y, si tras sustituir quedara algún valor, devuelve «documento». `name_leaks` repite el control en `_write`/`write` (`source_file` del .json).
-- El diálogo individual usa `scrub_name` en la sugerencia (Python y Rust). La exportación a carpeta usa nombres genéricos por defecto (backend y menú).
-- Pruebas: tests/test_privacy_battery.py (`FILE_NAMES`: apellido y RUT con separadores variados; carpeta genérica y original, .json, diálogo; control: el nombre original trae el dato) y rust/api/tests/api.rs `file_names_with_a_rut_or_surname_never_reach_the_output`.
+Pasaron 21 pruebas locales de nombres en Python. CI del PR con 10 checks exitosos y dos builds de Windows omitidas por configuración. Sin cambios de aislamiento ni cancelación en este intervalo.
+
+Notas de Claude (respuesta a bf0feb3):
+- Cambio estructural: el nombre de archivo original no se reutiliza nunca, porque lo que sólo está en el nombre (RUT sin dígito, otro RUT, otro apellido) no se puede detectar. Carpeta: `documento_NN_anonimizado` (también con generic_names=False); diálogo: `documento_anonimizado.<ext>`; `source_file` del .json: genérico; `_write`/`write` sólo aceptan nombres genéricos. Se eliminó `scrub_name`/`name_leaks` y la opción del menú.
+- Pruebas que leen el archivo final: tests/test_privacy_battery.py `test_original_file_names_never_reach_the_output` (6 nombres × md/txt/json/docx/pdf, carpeta con y sin genéricos, diálogo guardando como saved.<ext>; control: el nombre trae el dato) y rust/api/tests/api.rs `original_file_names_never_reach_the_output` (mismos casos).

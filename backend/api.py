@@ -23,7 +23,7 @@ from typing import Any
 
 import resources
 from anonymizer import ExtractionError, __version__, anonymize_document, identifiers, load_text, ner, ocr, parallel
-from anonymizer.detector import compile_terms, norm
+from anonymizer.detector import compile_terms
 from anonymizer.document import Document
 from anonymizer.exporters import FORMATS, export_bytes
 from anonymizer.pipeline import anonymize_combined, anonymize_with_redactor
@@ -117,80 +117,10 @@ def _hidden_values(meta: JSONDict | None) -> dict[str, str]:
             for v in e.get("values", []) or [] if isinstance(v, str)}
 
 
+# Los nombres de archivo originales no se reutilizan nunca (salida, diálogo ni `source_file` del
+# .json): suelen llevar el nombre o el RUT del paciente, y lo que sólo está en el nombre no se puede
+# detectar en el texto. Siempre un nombre genérico.
 GENERIC_NAME = "documento"
-
-
-def _skeleton(text: str) -> tuple[str, list[int]]:
-    """Sólo letras y dígitos, sin tildes ni mayúsculas, con la posición de cada uno en `text`:
-    así "15.234.567-K_epicrisis" contiene "15.234.567-K" aunque cambien los separadores."""
-    chars: list[str] = []
-    where: list[int] = []
-    for i, c in enumerate(text):
-        for b in norm(c):
-            if b.isalnum():
-                chars.append(b)
-                where.append(i)
-    return "".join(chars), where
-
-
-def _name_terms(meta: JSONDict | None) -> list[tuple[str, str]]:
-    """(esqueleto, marcador) de cada valor ocultado y de cada palabra de un nombre ocultado (el
-    archivo suele llevar sólo el apellido), del más largo al más corto."""
-    terms: dict[str, str] = {}
-    for value, label in _hidden_values(meta).items():
-        words = value.split()
-        parts = [value] + (words if len(words) > 1 and all(w.isalpha() for w in words) else [])
-        for part in parts:
-            key = _skeleton(part)[0]
-            if len(key) >= 3:
-                terms.setdefault(key, label)
-    return sorted(terms.items(), key=lambda t: len(t[0]), reverse=True)
-
-
-def scrub_name(name: str | None, meta: JSONDict | None) -> str | None:
-    """Nombre de archivo sin los valores ocultados (los nombres suelen llevar el del paciente o su
-    RUT): cada aparición, con cualquier separador, se cambia por su marcador sin corchetes, p. ej.
-    "PACIENTE_1_epicrisis.pdf". Si aun así quedara alguno, el nombre pasa a ser genérico."""
-    terms = _name_terms(meta)
-    if not name or not terms:
-        return name
-    path = Path(name)
-    stem = path.stem
-    skeleton, where = _skeleton(stem)
-    spans: list[tuple[int, int, str]] = []
-    taken = [False] * len(skeleton)
-    for key, label in terms:
-        start = skeleton.find(key)
-        while start >= 0:
-            end = start + len(key)
-            if not any(taken[start:end]):
-                taken[start:end] = [True] * len(key)
-                spans.append((where[start], where[end - 1] + 1, label.strip("[]") or "DATO"))
-            start = skeleton.find(key, start + 1)
-    if not spans:
-        return name
-    out, last = [], 0
-    for a, b, label in sorted(spans):
-        out.append(stem[last:a])
-        out.append(f"_{label}_")
-        last = b
-    out.append(stem[last:])
-    clean = "_".join(p for p in re.split(r"[\s_\-]+", "".join(out)) if p)
-    if name_leaks(clean, meta):
-        clean = GENERIC_NAME  # sin margen de duda
-    return clean + path.suffix
-
-
-def name_leaks(name: str | None, meta: JSONDict | None) -> bool:
-    """¿El nombre aún contiene un valor ocultado (con cualquier separador)? Los marcadores no
-    cuentan."""
-    terms = _name_terms(meta)
-    if not name or not terms:
-        return False
-    for _, label in terms:
-        name = name.replace(label.strip("[]"), " ")
-    skeleton = _skeleton(name)[0]
-    return any(key in skeleton for key, _ in terms)
 
 
 def _export_text(fmt: str, data: bytes) -> str:
@@ -759,10 +689,10 @@ class Api:
                                       else self._pdf_source(document)):
             return _error("not_pdf")
         label, ext = EXPORT_FORMATS[fmt]
-        name = COMBINED_NAME if combined else document.get("name")
+        name = COMBINED_NAME if combined else GENERIC_NAME
         result = self._window.create_file_dialog(
             _dialog_type("SAVE"),
-            save_filename=f"{safe_stem(scrub_name(name, document.get('meta')))}_anonimizado{ext}",
+            save_filename=f"{name}_anonimizado{ext}",
             file_types=(f"{label} (*{ext})",),
         )
         if not result:
@@ -781,9 +711,7 @@ class Api:
                 return self._write_combined_pdf(target, document, options)
             return self._write_redacted_pdf(target, document, options)
         text, meta = self._content(document, fmt, options)
-        if combined:
-            meta["name"] = COMBINED_NAME  # sin nombres de archivo (suelen llevar el del paciente)
-        meta.setdefault("name", document.get("name"))
+        meta["name"] = COMBINED_NAME if combined else GENERIC_NAME  # nunca el nombre original
         return self._write(target, fmt, text, meta, options)
 
     def export_batch(self, documents: list[JSONDict], fmt: str = "md", options: JSONDict | None = None,
@@ -814,8 +742,8 @@ class Api:
                 skipped += 1  # texto pegado o .txt: no hay PDF que recrear
                 continue
             # Los nombres originales suelen incluir el nombre del paciente: opción genérica.
-            stem = (f"documento_{index:02d}" if generic_names
-                    else safe_stem(scrub_name(document.get("name"), document.get("meta"))))
+            # `generic_names` se mantiene por compatibilidad: el nombre original no se usa nunca.
+            stem = f"{GENERIC_NAME}_{index:02d}"
             stem = f"{stem}_anonimizado"
             candidate, n = stem, 2
             while candidate.lower() in used or (folder_path / f"{candidate}{ext}").exists():
@@ -827,7 +755,7 @@ class Api:
                     reports.append(res["report"])
             else:
                 text, meta = self._content(document, fmt, options)
-                meta["name"] = f"{candidate}{ext}" if generic_names else document.get("name")
+                meta["name"] = f"{candidate}{ext}"
                 res = self._write(folder_path / f"{candidate}{ext}", fmt, text, meta, options)
             if not res.get("ok"):
                 return {**res, "written": written}
@@ -954,10 +882,9 @@ class Api:
     @staticmethod
     def _write(target: Path, fmt: str, content: str, meta: JSONDict | None,
                options: JSONDict | None = None) -> JSONDict:
-        if meta and meta.get("name"):
-            meta = {**meta, "name": scrub_name(meta["name"], meta)}
-            if name_leaks(meta["name"], meta):  # no debería ocurrir: nombre genérico
-                meta["name"] = GENERIC_NAME
+        name = str((meta or {}).get("name") or "")
+        if meta is not None and not (name == COMBINED_NAME or name.startswith(GENERIC_NAME)):
+            meta = {**meta, "name": GENERIC_NAME}  # sólo nombres genéricos llegan al archivo
         try:
             data = export_bytes(fmt, content, meta)
             # Control final: si queda un valor ocultado (p. ej. reescrito al editar), no se guarda.

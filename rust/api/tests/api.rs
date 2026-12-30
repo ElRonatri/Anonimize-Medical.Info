@@ -147,12 +147,14 @@ fn process_text_and_export_to_folder() {
         let r = api.export_to_folder(&out, &[doc.clone(), doc.clone()], fmt, &json!({}), false);
         assert_eq!(r["count"], json!(2), "{fmt}");
         let written: Vec<String> = serde_json::from_value(r["written"].clone()).unwrap();
-        // El nombre del archivo llevaba el del paciente: sale con su marcador.
-        assert!(written[0].ends_with(&format!("PACIENTE_1_anonimizado.{fmt}")), "{written:?}");
-        assert!(written[1].ends_with(&format!("PACIENTE_1_anonimizado_2.{fmt}")));
+        // El nombre del archivo llevaba el del paciente: nunca se reutiliza.
+        assert!(written[0].ends_with(&format!("documento_01_anonimizado.{fmt}")), "{written:?}");
+        assert!(written[1].ends_with(&format!("documento_02_anonimizado.{fmt}")));
         assert!(!written.iter().any(|w| w.contains("Juana")));
     }
     // Nombres genéricos: sin el nombre del archivo original (suele llevar el del paciente).
+    let out = dir.join("genericos");
+    std::fs::create_dir_all(&out).unwrap();
     let r = api.export_to_folder(&out, std::slice::from_ref(&doc), "json", &json!({}), true);
     let path = r["written"][0].as_str().unwrap();
     assert!(path.ends_with("documento_01_anonimizado.json"));
@@ -488,7 +490,7 @@ fn text_exports_hide_the_file_name_and_block_restored_values() {
         std::fs::create_dir_all(&folder).unwrap();
         let r = api.export_to_folder(&folder, std::slice::from_ref(&doc), fmt, &json!({}), false);
         let path = r["written"][0].as_str().unwrap().to_string();
-        assert!(path.ends_with(&format!("documento_01_anonimizado.{fmt}")) || path.contains("PACIENTE_1_epicrisis_anonimizado"), "{path}");
+        assert!(path.ends_with(&format!("documento_01_anonimizado.{fmt}")), "{path}");
         assert!(!path.contains("Ficticia"), "{path}");
         // Una edición que vuelve a escribir el dato no se guarda (salvo en la lista de excepciones).
         let text = format!("{}\nNota: control de Juana Prueba Ficticia.", result["text"].as_str().unwrap());
@@ -510,25 +512,28 @@ fn flat(text: &str) -> String {
 }
 
 #[test]
-fn file_names_with_a_rut_or_surname_never_reach_the_output() {
-    // Revisión de Codex: "15.234.567-K_epicrisis.pdf" conservaba el RUT entero en los nombres de
-    // salida, en `source_file` del .json y en la sugerencia del diálogo.
+fn original_file_names_never_reach_the_output() {
+    // Revisión de Codex (cf6d115, bf0feb3): RUT con separadores variados, sin dígito verificador,
+    // otro RUT y otro apellido que sólo están en el nombre. Lo que sólo está en el nombre no se puede
+    // detectar: el nombre original no se usa nunca (carpeta, diálogo ni contenido del archivo).
     if !pdfium_ok() {
         return eprintln!("pdfium no disponible: prueba omitida");
     }
     let dir = temp_dir("names");
     let names = std::sync::Arc::new(Mutex::new(vec![]));
-    let window = FakeWindow { save_to: Some(dir.join("dialogo")), saved_names: names.clone(), ..Default::default() };
+    let window = FakeWindow { save_to: Some(dir.join("saved")), saved_names: names.clone(), ..Default::default() };
     let api = api_in(&dir, Some(window));
     let pdf = anonimizer_pdf::writer::synthetic_text_pdf(&["Nombre: Juana Prueba Ficticia", "RUT: 15.234.567-K", "Hemoglobina 13.1 g/dL"]);
     let cases = [
-        ("15.234.567-K_epicrisis.pdf", "RUN_CL_1_epicrisis"),
-        ("epicrisis 15234567K.pdf", "epicrisis_RUN_CL_1"),
-        ("15_234_567-k Ficticia.pdf", "RUN_CL_1_PACIENTE_1"),
-        ("Ficticia-epicrisis.pdf", "PACIENTE_1_epicrisis"),
+        "15.234.567-K_epicrisis.pdf",
+        "epicrisis 15234567K.pdf",
+        "15234567_epicrisis.pdf",
+        "12.345.678-5_epicrisis.pdf",
+        "Ficticia-epicrisis.pdf",
+        "Qorbandel Wixtrum epicrisis.pdf",
     ];
-    let leaks = |t: &str| ["15234567", "ficticia"].iter().any(|s| flat(t).contains(s));
-    for (n, (name, expected)) in cases.iter().enumerate() {
+    let leaks = |t: &str| ["15234567", "12345678", "ficticia", "qorbandel", "wixtrum"].iter().any(|s| flat(t).contains(s));
+    for (n, name) in cases.iter().enumerate() {
         assert!(leaks(name), "control: el nombre original lo trae");
         let job = api.start_batch(vec![json!({"name": name, "data": b64(&pdf)})], json!({"ocr_mode": "off", "region": "CL"}))["job_id"]
             .as_str()
@@ -538,17 +543,20 @@ fn file_names_with_a_rut_or_surname_never_reach_the_output() {
         let id = state["items"][0]["id"].clone();
         let result = state["results"][id.as_str().unwrap()].clone();
         let doc = json!({"id": id, "name": name, "text": result["text"], "edited": false, "meta": result});
-        for fmt in ["md", "txt", "json", "docx"] {
-            let folder = dir.join(format!("c{n}_{fmt}"));
-            std::fs::create_dir_all(&folder).unwrap();
-            let r = api.export_to_folder(&folder, std::slice::from_ref(&doc), fmt, &json!({"region": "CL"}), false);
-            let path = r["written"][0].as_str().unwrap_or("").to_string();
-            assert!(path.ends_with(&format!("{expected}_anonimizado.{fmt}")), "{path}");
-            assert!(!leaks(Path::new(&path).file_name().unwrap().to_str().unwrap()), "{path}");
-            assert!(!leaks(&String::from_utf8_lossy(&std::fs::read(&path).unwrap())), "{fmt} {name}");
+        for fmt in ["md", "txt", "json", "docx", "pdf"] {
+            for generic in [true, false] {
+                let folder = dir.join(format!("c{n}_{fmt}_{generic}"));
+                std::fs::create_dir_all(&folder).unwrap();
+                let r = api.export_to_folder(&folder, std::slice::from_ref(&doc), fmt, &json!({"region": "CL"}), generic);
+                let path = r["written"][0].as_str().unwrap_or("").to_string();
+                assert!(path.ends_with(&format!("documento_01_anonimizado.{fmt}")), "{r}");
+                assert!(!leaks(&String::from_utf8_lossy(&std::fs::read(&path).unwrap())), "{fmt} {name}");
+            }
             let r = api.export_file(&doc, fmt, &json!({"region": "CL"}));
             assert_eq!(r["ok"], json!(true), "{r}");
-            assert_eq!(names.lock().unwrap().last().unwrap(), &format!("{expected}_anonimizado.{fmt}"));
+            assert_eq!(names.lock().unwrap().last().unwrap(), &format!("documento_anonimizado.{fmt}"));
+            let saved = std::fs::read(r["path"].as_str().unwrap()).unwrap();
+            assert!(!leaks(&String::from_utf8_lossy(&saved)), "diálogo {fmt} {name}");
         }
     }
     api.shutdown();
