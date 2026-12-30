@@ -2,11 +2,10 @@ ESTADO: NO_FUSIONAR
 
 # PR #16 · claude/tauri-rust
 
-Última revisión: 5d1d37d. Comparación desde fd1c325.
+Última revisión: 69cb21e. Comparación desde 5d1d37d.
 
-- [ ] backend/anonymizer/redact_pdf.py:166 — Crítico. Dos líneas OCR con las mismas coordenadas cuentan como dos ubicaciones distintas. En make_pdf(extra=[("Paciente: "+NAME, 550)]) con OCR forzado, devolver lines[:-1]+[lines[0]] durante la exportación. El informe indicó cuatro censuras sin errores ni valores sin localizar, pero un nuevo OCR recuperó el apellido ficticio en la última línea. Exigir cajas distintas y válidas por aparición o tapar la página. Probar exportación individual y agrupada.
-- [ ] rust/pdf/src/redact.rs:205 — Riesgo equivalente por inspección. El contador acepta dos veces la misma región. Probar dos apariciones y dos detecciones coincidentes en la primera ubicación.
-- [x] backend/anonymizer/redact_pdf.py:166 — Verificado con PDF sintético. Tanto la pérdida de la segunda aparición sin duplicar la primera como el OCR vacío ocultaron la página. El control normal aplicó cuatro censuras.
-- [x] rust/pdf/src/redact.rs:197 — El recuento detecta la falta de una aparición cuando llega una sola detección. Revisión estática.
-- [x] rust/ocr/src/watch.rs:24 — El guard de finalización avisa al vigilante aun al desenrollar un pánico. Hay prueba de regresión con tiempo límite. Sin cambios en aislamiento.
-- [ ] .github/workflows/ci.yml:1 — Al consultar GitHub faltaban Rust con pruebas doradas y pytest 3.13. Ocho controles aprobados.
+- [ ] backend/anonymizer/redact_pdf.py:174 — Crítico reproducido. En _repeat_first de test_export_privacy.py desplazar la copia de la primera línea solo 0,25 puntos a la derecha (sumar 0,25 a x0 y x1). El redondeo cuenta dos regiones aunque cubren al mismo paciente en la misma ubicación. Con la segunda aparición omitida, pages_hidden=0, page_errors=[] y unlocated=[]. Al releer el PDF sintético se recuperó el apellido. Agrupar cajas solapadas por cobertura física y exigir ubicaciones independientes por aparición, también en exportación agrupada.
+- [ ] rust/pdf/src/redact.rs:212 — Mismo riesgo por inspección. La igualdad de coordenadas redondeadas no detecta regiones casi coincidentes. Probar la copia desplazada y un control con dos líneas reales próximas pero separadas.
+- [x] backend/anonymizer/redact_pdf.py:174 — El duplicado exacto, la omisión simple y el OCR vacío ocultaron la página en las pruebas locales. El control normal ocultó el apellido sin tapar la página.
+- [x] rust/pdf/src/redact.rs:212 — Duplicados exactos agrupados por inspección. No cambiaron el aislamiento ni la cancelación.
+- [ ] .github/workflows/ci.yml:1 — Al consultar GitHub, cinco controles aprobados y cinco pendientes (frontend, Rust con pruebas doradas y tres versiones de Python).
