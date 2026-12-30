@@ -1,12 +1,12 @@
-ESTADO: NO_FUSIONAR
+ESTADO: APROBADO_PARA_FUSION
 
 # PR #16 · claude/tauri-rust
 
-Última revisión: b78014d. Comparación desde 3e4aae5.
+Última revisión: 3a75676. Comparación desde b78014d.
 
-- [ ] backend/api.py:136 — Fuga crítica reproducida con _api_with, make_pdf() de test_privacy_battery y región CL. El PDF contiene 15.234.567-K. Probar 15234567_epicrisis.pdf (sin dígito verificador) y 12.345.678-5_epicrisis.pdf (otro RUT solo en el nombre). Ambos identificadores quedan intactos en el nombre del PDF exportado con generic_names=False. _name_terms y name_leaks dependen de los valores completos detectados en el texto. Detectar RUT en el nombre de forma independiente, cubrir variantes sin dígito y usar un nombre genérico ante dudas.
-- [ ] backend/api.py:765 — En ambos casos el diálogo individual propone el identificador y export_file devuelve éxito. Incluso al guardar como saved.json, source_file contiene el identificador original. Proponer un nombre neutro y omitir o anonimizar de forma independiente el origen en el JSON. Añadir regresiones que lean el archivo final.
-- [ ] rust/api/src/api.rs:1290 — Por inspección, name_terms comparte la limitación de los valores detectados en el cuerpo. Cubrir ambos casos en el diálogo (1007) y la exportación (1401), incluido source_file. Pendiente de reproducción en Rust.
-- [x] backend/api.py:765 — Para 15.234.567-K_epicrisis.pdf el diálogo y source_file sustituyen el RUT por RUN_CL_1. La exportación de PDF con nombres genéricos produjo documento_01_anonimizado.pdf en los tres casos.
+- [x] backend/api.py:746 — La exportación por carpeta genera nombres numerados incluso con generic_names=False. Verificados el RUT sin dígito verificador y el RUT presente solo en el nombre.
+- [x] backend/api.py:692 — El diálogo individual propone un nombre genérico. La línea 714 sustituye el origen antes de escribir el JSON. Ninguno de los dos identificadores pasó a source_file.
+- [x] rust/api/src/api.rs:1006 — El diálogo, los metadatos individuales (1031) y la carpeta (1059) usan nombres genéricos. Regresiones de rust/api/tests/api.rs:552 cubiertas por el CI de Rust.
+- [x] tests/test_privacy_battery.py:339 — Pasaron localmente los 30 casos con seis nombres sintéticos y cinco formatos. Se comprobaron el diálogo, los nombres de salida y el contenido final.
 
-Pasaron 21 pruebas locales de nombres en Python. CI del PR con 10 checks exitosos y dos builds de Windows omitidas por configuración. Sin cambios de aislamiento ni cancelación en este intervalo.
+Sin cambios en OCR, aislamiento de procesos ni cancelación en este intervalo. Diez checks exitosos y dos builds de Windows omitidas por configuración. Aprobación limitada al commit revisado.
