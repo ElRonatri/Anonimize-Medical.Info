@@ -779,3 +779,65 @@ def test_lines_the_ocr_did_not_read_inside_a_scan_are_covered(monkeypatch, strip
         text = _tesseract_text(pdf, index)
         if text is not None:
             assert "Vadremkuz" not in text and "15.234" not in text, text
+
+
+GAP_LINE = ["Ingreso", "     ", "RUT: 15.234.567-K", "     ", "Estable"]
+
+
+def _gap_scan() -> tuple[bytes, dict[str, tuple[float, float, float, float]]]:
+    """Revisión de Codex: escaneo blanco 1240×1754 a 150 ppp con «Ingreso  RUT: …  Estable» en
+    negro. Devuelve el PDF y la caja (puntos) de cada tramo de texto."""
+    from PIL import Image, ImageDraw, ImageFont
+    from reportlab.lib.utils import ImageReader
+
+    img = Image.new("RGB", (1240, 1754), "white")
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.load_default(size=50)
+    boxes, x = {}, 65.0
+    for part in GAP_LINE:
+        if part.strip():
+            left, top, right, bottom = draw.textbbox((x, 160), part, font=font)
+            boxes[part] = tuple(v * 72 / 150 for v in (left, top, right, bottom))
+            draw.text((x, 160), part, fill="black", font=font)
+        x += draw.textlength(part + " ", font=font)
+    buf = io.BytesIO()
+    c = canvas_mod.Canvas(buf, pagesize=(595.2, 841.92))
+    c.drawImage(ImageReader(img), 0, 0, width=595.2, height=841.92)
+    c.showPage()
+    c.save()
+    return buf.getvalue(), boxes
+
+
+def _light_in(data: bytes, index: int, box: tuple[float, float, float, float]) -> int:
+    """Píxeles claros dentro de `box` (puntos) en la página `index`."""
+    img = pdfium.PdfDocument(data)[index].render(scale=1.0).to_pil().convert("L")
+    x0, y0, x1, y1 = (int(v) for v in box)
+    return sum(img.getpixel((x, y)) > 128 for y in range(y0, y1 + 1) for x in range(x0, x1 + 1))
+
+
+def test_an_unread_value_between_two_read_words_is_covered(monkeypatch):
+    """Revisión de Codex: el OCR lee «Ingreso» y «Estable» pero no el RUT que hay entre ambos. Sólo
+    las palabras leídas quedan visibles; el RUT se tapa entero (individual y agrupada)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data, boxes = _gap_scan()
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+    monkeypatch.setattr(ocr, "ocr_page", lambda *_a, **_k: ["Ingreso Estable"])
+    read = [[("Ingreso", *boxes["Ingreso"]), ("Estable", *boxes["Estable"])]]
+    monkeypatch.setattr(ocr, "ocr_word_lines", lambda *_a, **_k: read)
+    doc = load_bytes("hueco.pdf", data, ocr_mode="force")
+    assert doc.pages[0].ocr
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    rut = boxes["RUT: 15.234.567-K"]
+    assert _light_in(data, 0, rut) > 0, "control: en el original se ve el RUT"
+    assert _light_in(out, 0, rut) == 0, "el RUT sin leer debe quedar tapado entero"
+    assert _light_in(out, 0, boxes["Ingreso"]) > 0 and _light_in(out, 0, boxes["Estable"]) > 0
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    combined, _ = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_in(combined, 1, rut) == 0
+    assert "15.234" in (_tesseract_text(data, 0) or "15.234"), "control: Tesseract lee el original"
+    for pdf, index in ((out, 0), (combined, 1)):
+        text = _tesseract_text(pdf, index)
+        if text is not None:
+            assert "15.234" not in text and "567" not in text, text

@@ -85,6 +85,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   tapa en negro, celda entera con su fondo (una superficie uniforme que no conserva la forma de
   los trazos); sólo las líneas leídas quedan visibles. Una línea leída ya no basta para mostrar el
   resto del escaneo sin leer. Revisión de Codex (14007f4 y be0ea9b).
+- PDF censurado (Python y Rust): dentro de los escaneos sólo se protegen las cajas de las palabras
+  leídas; dos palabras seguidas se protegen juntas sólo si el hueco no supera su altura (un
+  espacio normal). Un dato sin leer entre dos palabras leídas ya no queda visible. Revisión de
+  Codex (4a2b183).
 
 ## [1.5.0] - 2026-12-22
 

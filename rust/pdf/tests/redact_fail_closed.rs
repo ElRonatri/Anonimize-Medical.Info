@@ -416,8 +416,13 @@ const LONG_FOOTER: &str = "Informe clinico confidencial - Pagina 2";
 
 /// `strip`: en lugar del escaneo de página completa, sólo una franja arriba (21 % de la página).
 fn hybrid_page_with(footer: Option<&str>, strip: bool) -> Vec<u8> {
+    scan_of(&NOTE, footer, strip)
+}
+
+/// PDF de imagen: `lines` renderizadas (sin capa de texto), con `footer` nativo opcional.
+fn scan_of(lines: &[&str], footer: Option<&str>, strip: bool) -> Vec<u8> {
     use jpeg_encoder::{ColorType, Encoder};
-    let note = synthetic_text_pdf(&NOTE);
+    let note = synthetic_text_pdf(lines);
     let lib = pdfium::lock().unwrap();
     let doc = Doc::open(lib.bindings(), &note).unwrap();
     let scan = render_rgb(&doc.page(0).unwrap(), 1.0).unwrap();
@@ -719,4 +724,62 @@ fn lines_the_ocr_did_not_read_inside_a_scan_are_covered() {
         let (pdf, _, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &settings, None).unwrap();
         assert_eq!(light_in_ink_box(&data, &pdf, 1, 125..149), 0);
     }
+}
+
+/// Tramos con tinta (columnas, en puntos) en las filas `rows` de la página 0 de `pdf`: cada
+/// palabra es un tramo; un hueco de más de 5 pt separa tramos.
+fn ink_runs(pdf: &[u8], rows: std::ops::Range<usize>) -> Vec<(usize, usize)> {
+    let lib = pdfium::lock().unwrap();
+    let doc = Doc::open(lib.bindings(), pdf).unwrap();
+    let img = render_rgb(&doc.page(0).unwrap(), 1.0).unwrap();
+    let ink = |x: usize| rows.clone().any(|y| img.data[(y * img.width + x) * 3..][..3].iter().any(|&c| c < 128));
+    let mut runs: Vec<(usize, usize)> = vec![];
+    for x in (0..img.width).filter(|&x| ink(x)) {
+        match runs.last_mut() {
+            Some(r) if x <= r.1 + 5 => r.1 = x,
+            _ => runs.push((x, x)),
+        }
+    }
+    runs
+}
+
+/// Píxeles claros de la página `index` dentro del rectángulo (x0, y0, x1, y1) en puntos.
+fn light_in(pdf: &[u8], index: usize, (x0, y0, x1, y1): (usize, usize, usize, usize)) -> usize {
+    let lib = pdfium::lock().unwrap();
+    let doc = Doc::open(lib.bindings(), pdf).unwrap();
+    let img = render_rgb(&doc.page(index).unwrap(), 1.0).unwrap();
+    (y0..=y1)
+        .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| img.data[(y * img.width + x) * 3..][..3].iter().map(|&c| c as u32).sum::<u32>() / 3 > 128)
+        .count()
+}
+
+#[test]
+fn an_unread_value_between_two_read_words_is_covered() {
+    // Revisión de Codex: el OCR lee «Ingreso» y «Estable» pero no el RUT que hay entre ambos. Sólo
+    // las palabras leídas quedan visibles; el RUT se tapa entero (individual y agrupada).
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = scan_of(&["Ingreso          RUT: 15.234.567-K          Estable"], None, false);
+    let rows = 128..148; // línea base en y=700 (Helvetica 14)
+    let runs = ink_runs(&data, rows.clone());
+    assert_eq!(runs.len(), 4, "Ingreso, RUT:, 15.234.567-K, Estable: {runs:?}");
+    let word = |r: (usize, usize), t: &str| (t.to_string(), r.0 as f64, 131.0, r.1 as f64 + 1.0, 146.0);
+    let ocr = FixedWords(vec![vec![word(runs[0], "Ingreso"), word(runs[3], "Estable")]]);
+    let settings = Settings { ocr: Some(&ocr), ..Default::default() };
+    let first = LinesOcr(vec!["Ingreso Estable"]);
+    let doc = load_bytes("hueco.pdf", &data, OcrMode::Force, Some(&first), None).unwrap();
+    assert!(doc.pages[0].ocr);
+    let rut = (runs[1].0, 131, runs[2].1, 146);
+    assert!(light_in(&data, 0, rut) > 0, "control: en el original se ve el RUT");
+    let (pdf, _, _) = redact_pdf(&data, &doc, &Options::default(), &settings, None).unwrap();
+    assert_eq!(light_in(&pdf, 0, rut), 0, "el RUT sin leer debe quedar tapado entero");
+    assert!(light_in(&pdf, 0, (runs[0].0, 131, runs[0].1, 146)) > 0, "«Ingreso» sigue visible");
+    assert!(light_in(&pdf, 0, (runs[3].0, 131, runs[3].1, 146)) > 0, "«Estable» sigue visible");
+    let other = synthetic_text_pdf(&["Control en 3 meses"]);
+    let doc1 = load_bytes("uno.pdf", &other, OcrMode::Off, None, None).unwrap();
+    let sources = [Source { data: &other, doc: &doc1 }, Source { data: &data, doc: &doc }];
+    let (pdf, _, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &settings, None).unwrap();
+    assert_eq!(light_in(&pdf, 1, rut), 0);
 }

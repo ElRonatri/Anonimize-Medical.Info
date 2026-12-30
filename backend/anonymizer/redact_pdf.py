@@ -57,6 +57,9 @@ PAD = 1.2  # puntos de margen alrededor de cada dato
 CELL_PT = 6.0
 CELL_INK = 224
 WORD_PAD = 2.0  # margen (puntos) de cada palabra leída al decidir qué celdas cubre
+# Dos palabras leídas seguidas se protegen juntas (con el espacio entre ellas) sólo si el hueco no
+# supera esta fracción de su altura: un espacio normal. Un hueco mayor puede esconder un dato sin leer.
+WORD_GAP = 1.0
 
 Progress = Callable[[int, int], None]
 
@@ -260,10 +263,31 @@ def _unread_images(pdf_page: Any, lines: list[list[ocr.OcrWord]]) -> list[Redact
     return unread
 
 
+def _read_spans(lines: list[list[ocr.OcrWord]]) -> list[Box]:
+    """Cajas de las palabras leídas; dos palabras seguidas de una línea se unen (con el espacio entre
+    ellas) sólo si el hueco no supera WORD_GAP veces su altura."""
+    spans: list[Box] = []
+    for line in lines:
+        current: Box | None = None
+        for _t, x0, top, x1, bottom in sorted(line, key=lambda w: w[1]):
+            word = Box(x0, top, x1, bottom)
+            height = max(current.bottom - current.top if current else 0.0, bottom - top)
+            if current is not None and x0 - current.x1 <= WORD_GAP * height:
+                current = Box(current.x0, min(current.top, top), max(current.x1, x1),
+                              max(current.bottom, bottom))
+            else:
+                if current is not None:
+                    spans.append(current)
+                current = word
+        if current is not None:
+            spans.append(current)
+    return spans
+
+
 def _unread_ink(image: Any, scale: float, offset: tuple[float, float], pdf_page: Any,
                 lines: list[list[ocr.OcrWord]]) -> tuple[Any, int] | None:
     """Máscara (blanco = tapar) de lo que tiene tinta dentro de las imágenes de la página y no cae
-    bajo ninguna línea leída por el OCR: lo que muestra no se verificó. Se marca por celdas de
+    bajo ninguna palabra leída por el OCR: lo que muestra no se verificó. Se marca por celdas de
     CELL_PT, más una celda alrededor (bordes suaves de las letras); cada celda se tapa entera, fondo
     incluido (una superficie uniforme que no conserva la forma de los trazos), salvo las líneas
     leídas. Devuelve la máscara y cuántas celdas marca,
@@ -285,11 +309,8 @@ def _unread_ink(image: Any, scale: float, offset: tuple[float, float], pdf_page:
     ink = darkest.point(lambda v: 255 if v < CELL_INK else 0)
     read = Image.new("L", image.size, 0)
     draw_read = ImageDraw.Draw(read)
-    for line in lines:
-        if line:  # la línea entera, de la primera a la última palabra (sin huecos entre palabras)
-            span = Box(min(w[1] for w in line), min(w[2] for w in line),
-                       max(w[3] for w in line), max(w[4] for w in line))
-            draw_read.rectangle(px(span, WORD_PAD), fill=255)
+    for span in _read_spans(lines):
+        draw_read.rectangle(px(span, WORD_PAD), fill=255)
     area = Image.new("L", image.size, 0)
     draw_area = ImageDraw.Draw(area)
     for cover in images:

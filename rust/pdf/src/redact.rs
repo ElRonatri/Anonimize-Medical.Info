@@ -27,6 +27,34 @@ const CELL_PT: f64 = 6.0;
 const CELL_INK: u8 = 224;
 /// Margen (puntos) de cada palabra leída al decidir qué celdas cubre.
 const WORD_PAD: f64 = 2.0;
+/// Dos palabras leídas seguidas se protegen juntas (con el espacio entre ellas) sólo si el hueco no
+/// supera esta fracción de su altura: un espacio normal. Un hueco mayor puede esconder un dato.
+const WORD_GAP: f64 = 1.0;
+
+/// Cajas de las palabras leídas; dos palabras seguidas de una línea se unen (con el espacio entre
+/// ellas) sólo si el hueco no supera `WORD_GAP` veces su altura. Igual que `_read_spans` en Python.
+fn read_spans(lines: &[Vec<OcrWord>]) -> Vec<BoxF> {
+    let mut spans = vec![];
+    for line in lines {
+        let mut words: Vec<BoxF> = line.iter().map(|&(_, x0, top, x1, bottom)| BoxF { x0, top, x1, bottom }).collect();
+        words.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+        let mut current: Option<BoxF> = None;
+        for w in words {
+            current = match current {
+                Some(c) if w.x0 - c.x1 <= WORD_GAP * (c.bottom - c.top).max(w.bottom - w.top) => {
+                    Some(BoxF { x0: c.x0, top: c.top.min(w.top), x1: c.x1.max(w.x1), bottom: c.bottom.max(w.bottom) })
+                }
+                Some(c) => {
+                    spans.push(c);
+                    Some(w)
+                }
+                None => Some(w),
+            };
+        }
+        spans.extend(current);
+    }
+    spans
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoxF {
@@ -414,7 +442,7 @@ fn image_covers(layout: &Layout) -> Vec<Redaction> {
 }
 
 /// Tapa (en negro) lo que tiene tinta dentro de las imágenes de la página y no cae bajo ninguna
-/// línea leída por el OCR: lo que muestra no se verificó. Se marca por celdas de `CELL_PT`, más
+/// palabra leída por el OCR: lo que muestra no se verificó. Se marca por celdas de `CELL_PT`, más
 /// una celda alrededor (bordes suaves de las letras); cada celda se tapa entera, fondo incluido
 /// (una superficie uniforme que no conserva la forma de los trazos), salvo las líneas leídas. Igual que `_unread_ink` en Python.
 fn cover_unread_ink(image: &mut Rgb, scale: f64, layout: &Layout, frame: Frame, lines: &[Vec<OcrWord>]) {
@@ -429,14 +457,7 @@ fn cover_unread_ink(image: &mut Rgb, scale: f64, layout: &Layout, frame: Frame, 
         (c((b.x0 - pad) * scale, w), c((b.top - pad) * scale, h), c((b.x1 + pad) * scale + 1.0, w), c((b.bottom + pad) * scale + 1.0, h))
     };
     let mut read = vec![false; w * h];
-    for line in lines.iter().filter(|l| !l.is_empty()) {
-        // La línea entera, de la primera a la última palabra (sin huecos entre palabras).
-        let span = BoxF {
-            x0: line.iter().map(|w| w.1).fold(f64::MAX, f64::min),
-            top: line.iter().map(|w| w.2).fold(f64::MAX, f64::min),
-            x1: line.iter().map(|w| w.3).fold(f64::MIN, f64::max),
-            bottom: line.iter().map(|w| w.4).fold(f64::MIN, f64::max),
-        };
+    for span in read_spans(lines) {
         let (xa, ya, xb, yb) = rect(&span, WORD_PAD);
         for y in ya..yb {
             read[y * w + xa..y * w + xb].fill(true);
