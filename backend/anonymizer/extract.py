@@ -134,7 +134,7 @@ def _load_pdf(name: str, data: bytes, ocr_mode: str, ocr_engine: str,
                     progress(index, total, "ocr")
                 try:
                     lines = ocr.ocr_page(pdf_page, engine)
-                    if _only_native_text(page, lines):
+                    if _only_native_text(pdf_page, page, lines):
                         # El OCR sólo repitió el poco texto nativo (p. ej. el pie «Página 2»): la
                         # imagen de la página quedó sin leer.
                         page.ocr_failed = True
@@ -162,13 +162,23 @@ def _words(text: str) -> set[str]:
     return set(re.findall(r"\w+", norm(text)))
 
 
-def _only_native_text(page: Page, lines: list[str]) -> bool:
-    """¿El OCR no aportó nada sobre el poco texto nativo de la página (escaneo con un pie)?"""
+def _only_native_text(pdf_page: PdfPage, page: Page, lines: list[str]) -> bool:
+    """¿Hay una imagen grande y el OCR no aportó nada sobre el texto nativo (escaneo con un pie,
+    corto o largo)? Sin imagen, que el OCR repita el texto nativo es lo esperable."""
     native = "\n".join(b.flat_text() for b in page.blocks)
-    chars = sum(len(b.flat_text().strip()) for b in page.blocks)
-    if chars == 0 or chars >= MIN_TEXT_CHARS:  # mismo umbral que `_needs_ocr`
+    if not native.strip() or _image_fraction(pdf_page) <= 0.3:
         return False
     return _words("\n".join(lines)) <= _words(native)
+
+
+def _image_fraction(pdf_page: PdfPage) -> float:
+    """Parte de la página cubierta por imágenes (0 si no se puede medir)."""
+    page_area = float(pdf_page.width * pdf_page.height) or 1.0
+    try:
+        image_area = sum(abs((im["x1"] - im["x0"]) * (im["bottom"] - im["top"])) for im in pdf_page.images)
+    except Exception:
+        return 0.0
+    return float(image_area / page_area)
 
 
 def _needs_ocr(pdf_page: PdfPage, page: Page, mode: str) -> bool:
@@ -179,12 +189,7 @@ def _needs_ocr(pdf_page: PdfPage, page: Page, mode: str) -> bool:
     if chars >= MIN_TEXT_CHARS:
         return False
     # Poco texto (p. ej. sólo un pie de página) y una imagen que cubre gran parte de la página.
-    page_area = float(pdf_page.width * pdf_page.height) or 1.0
-    try:
-        image_area = sum(abs((im["x1"] - im["x0"]) * (im["bottom"] - im["top"])) for im in pdf_page.images)
-    except Exception:
-        return False
-    return bool(image_area / page_area > 0.3)
+    return _image_fraction(pdf_page) > 0.3
 
 
 def _extract_page_blocks(pdf_page: PdfPage) -> list[Block]:

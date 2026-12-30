@@ -397,6 +397,16 @@ impl Frame {
     }
 }
 
+/// Una tapa por cada imagen de la página (marco de la capa de texto).
+fn image_covers(layout: &Layout) -> Vec<Redaction> {
+    layout
+        .images
+        .iter()
+        .filter(|(x0, top, x1, bottom)| x1 > x0 && bottom > top)
+        .map(|&(x0, top, x1, bottom)| Redaction { rects: vec![BoxF { x0, top, x1, bottom }], label: String::new() })
+        .collect()
+}
+
 fn draw(image: &mut Rgb, redactions: &[Redaction], scale: f64, frame: Frame, labels: bool) {
     for red in redactions {
         for (i, r) in red.rects.iter().enumerate() {
@@ -495,7 +505,7 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
     let total: usize = sources.iter().map(|s| s.doc.pages.len()).sum::<usize>().max(1);
     let mut located: HashSet<String> = HashSet::new();
     let (mut pages_out, mut trace) = (vec![], vec![]);
-    let (mut redaction_count, mut ocr_pages, mut annotations) = (0usize, 0usize, 0usize);
+    let (mut redaction_count, mut ocr_pages, mut annotations, mut images_covered) = (0usize, 0usize, 0usize, 0usize);
     let mut page_errors: Vec<usize> = vec![];
     for source in sources {
         let pdf = Doc::open(b, source.data).map_err(|e| e.0)?;
@@ -513,11 +523,16 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
             } else {
                 Frame::Page { rotation: page.rotation(), crop: page.cropbox(), mb_top: page.mediabox().top }
             };
+            let mut covers: Vec<Redaction> = vec![];
             let map = if use_ocr {
                 ocr_pages += 1;
                 settings.ocr.ok_or_else(|| "ocr_unavailable".to_string()).and_then(|o| ocr_word_lines(o, &page)).map(|l| map_ocr_words(&l))
             } else {
-                Ok(map_text_page(&read_page(&page)))
+                let layout = read_page(&page);
+                // Las imágenes de una página leída sólo por su capa de texto no se verificaron
+                // (pueden ser un escaneo con datos): se tapan; el texto sigue visible y censurado.
+                covers = image_covers(&layout);
+                Ok(map_text_page(&layout))
             };
             // Se leyó texto en la página pero ahora no se ubica nada (p. ej. el OCR volvió vacío):
             // tampoco se sabe dónde están los datos.
@@ -566,6 +581,8 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
                 // (sólo llega aquí si ya era blanca pura).
                 image.data.fill(255);
             } else {
+                draw(&mut image, &covers, scale, frame, false);
+                images_covered += covers.len();
                 draw(&mut image, &redactions, scale, frame, settings.labels);
             }
             redaction_count += redactions.iter().map(|r| r.rects.len()).sum::<usize>();
@@ -589,7 +606,7 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
         .filter(|(v, _)| !located.contains(&norm(v)) && present.contains(&norm(v)))
         .map(|(_, l)| l)
         .collect();
-    let report = json!({
+    let mut report = json!({
         "pages": pages_out.len(),
         "redactions": redaction_count,
         "ocr_pages": ocr_pages,
@@ -599,6 +616,10 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
         "page_errors": page_errors,
         "pages_hidden": page_errors.len(),
     });
+    if images_covered > 0 {
+        // Sólo cuando hay imágenes tapadas (como en Python): los informes de siempre no cambian.
+        report["images_covered"] = json!(images_covered);
+    }
     Ok((write_pdf(&pages_out), report, trace))
 }
 

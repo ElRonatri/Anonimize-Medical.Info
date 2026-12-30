@@ -188,13 +188,13 @@ fn words(text: &str) -> std::collections::HashSet<String> {
         .collect()
 }
 
-/// ¿El OCR no aportó nada sobre el poco texto nativo de la página (escaneo con un pie)?
-fn only_native_text(page: &Page, lines: &[String]) -> bool {
-    let chars: usize = page.blocks.iter().map(|b| b.flat_text().trim().chars().count()).sum();
-    if chars == 0 || chars >= MIN_TEXT_CHARS {
-        return false; // mismo umbral que `needs_ocr`
-    }
+/// ¿Hay una imagen grande y el OCR no aportó nada sobre el texto nativo (escaneo con un pie,
+/// corto o largo)? Sin imagen, que el OCR repita el texto nativo es lo esperable.
+fn only_native_text(page: &Page, image_fraction: f64, lines: &[String]) -> bool {
     let native: Vec<String> = page.blocks.iter().map(|b| b.flat_text()).collect();
+    if native.iter().all(|t| t.trim().is_empty()) || image_fraction <= 0.3 {
+        return false;
+    }
     words(&lines.join("\n")).is_subset(&words(&native.join("\n")))
 }
 
@@ -207,9 +207,14 @@ pub fn needs_ocr(layout: &Layout, page: &Page, mode: OcrMode) -> bool {
     if chars >= MIN_TEXT_CHARS {
         return false;
     }
+    image_fraction(layout) > 0.3
+}
+
+/// Parte de la página cubierta por imágenes.
+pub fn image_fraction(layout: &Layout) -> f64 {
     let area = layout.width * layout.height;
     let area = if area == 0.0 { 1.0 } else { area };
-    layout.image_area / area > 0.3
+    layout.image_area / area
 }
 
 fn load_pdf(
@@ -226,7 +231,7 @@ fn load_pdf(
     let mut index = 1;
     loop {
         // Tramo con el candado: páginas seguidas hasta la próxima que necesita OCR (se renderiza).
-        let mut pending: Option<(usize, Result<Rgb, String>)> = None;
+        let mut pending: Option<(usize, f64, Result<Rgb, String>)> = None;
         {
             let lib = pdfium::lock().map_err(invalid)?;
             let pdf = Doc::open(lib.bindings(), data).map_err(invalid)?;
@@ -256,19 +261,19 @@ fn load_pdf(
                                 return Err(ExtractionError::Cancelled);
                             }
                         }
-                        pending = Some((index, render_rgb_flags(&handle, engine.dpi() / 72.0, OCR_RENDER_FLAGS)));
+                        pending = Some((index, image_fraction(&layout), render_rgb_flags(&handle, engine.dpi() / 72.0, OCR_RENDER_FLAGS)));
                     }
                 }
                 doc.pages.push(page);
                 index += 1;
             }
         } // aquí se suelta pdfium
-        let Some((number, image)) = pending else { break };
+        let Some((number, images, image)) = pending else { break };
         let (engine, page) = (engine.expect("OCR pendiente sin motor"), &mut doc.pages[number - 1]);
         match image.and_then(|img| engine.recognize_lines(img)) {
             // El OCR sólo repitió el poco texto nativo (p. ej. el pie «Página 2»): la imagen de
             // la página quedó sin leer.
-            Ok(lines) if only_native_text(page, &lines) => page.ocr_failed = true,
+            Ok(lines) if only_native_text(page, images, &lines) => page.ocr_failed = true,
             Ok(lines) if lines.iter().any(|t| !t.trim().is_empty()) => {
                 page.blocks = lines.into_iter().map(Block::line).collect();
                 page.ocr = true;

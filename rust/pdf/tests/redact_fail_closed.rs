@@ -409,6 +409,12 @@ fn a_faint_scan_without_verifiable_text_is_replaced_by_a_uniform_page() {
 /// Revisión de Codex: página A4 con un escaneo de página completa (el paciente, en negro) y,
 /// si `footer`, un pie de página con texto nativo («Pagina 2»).
 fn hybrid_page(footer: bool) -> Vec<u8> {
+    hybrid_page_with(if footer { Some("Pagina 2") } else { None })
+}
+
+const LONG_FOOTER: &str = "Informe clinico confidencial - Pagina 2";
+
+fn hybrid_page_with(footer: Option<&str>) -> Vec<u8> {
     use jpeg_encoder::{ColorType, Encoder};
     let note = synthetic_text_pdf(&NOTE);
     let lib = pdfium::lock().unwrap();
@@ -418,7 +424,7 @@ fn hybrid_page(footer: bool) -> Vec<u8> {
     drop(lib);
     let mut jpeg = vec![];
     Encoder::new(&mut jpeg, 90).encode(&scan.data, scan.width as u16, scan.height as u16, ColorType::Rgb).unwrap();
-    let text = if footer { "BT /F1 10 Tf 1 0 0 1 45 32 Tm (Pagina 2) Tj ET\n" } else { "" };
+    let text = footer.map(|f| format!("BT /F1 10 Tf 1 0 0 1 45 32 Tm ({f}) Tj ET\n")).unwrap_or_default();
     let ops = format!("q 595 0 0 842 0 0 cm /Im0 Do Q\n{text}");
     let mut image = format!(
         "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
@@ -515,4 +521,44 @@ fn a_scan_whose_ocr_only_reads_the_native_footer_is_hidden() {
     let read = LinesOcr(vec!["Nombre: Juana Zxqwerty Ficticia", "Pagina 2"]);
     let doc = load_bytes("hibrido.pdf", &data, OcrMode::Auto, Some(&read), None).unwrap();
     assert!(doc.pages[0].ocr && !doc.pages[0].ocr_failed);
+}
+
+#[test]
+fn a_scan_with_a_long_native_footer_is_covered_without_ocr() {
+    // Revisión de Codex: con un pie de 25 caracteres o más, el modo automático no hace OCR y el
+    // escaneo no se verifica. Al exportar se tapa la imagen (la página de texto sigue visible).
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = hybrid_page_with(Some(LONG_FOOTER));
+    let doc = load_bytes("hibrido.pdf", &data, OcrMode::Auto, Some(&BlindOcr { fail: false }), None).unwrap();
+    assert!(!doc.pages[0].ocr && !doc.pages[0].ocr_failed && !doc.pages[0].empty());
+    let (pdf, report, _) = redact_pdf(&data, &doc, &Options::default(), &Settings::default(), None).unwrap();
+    assert!(light_fraction(&pdf)[0] < 0.001, "el escaneo no verificado no debe mostrarse");
+    assert_eq!(report["images_covered"], serde_json::json!(1));
+    assert_eq!(report["page_errors"], serde_json::json!([]));
+    let clinical = synthetic_text_pdf(&["Hemoglobina 13.1 g/dL"]);
+    let doc1 = load_bytes("uno.pdf", &clinical, OcrMode::Off, None, None).unwrap();
+    let sources = [Source { data: &clinical, doc: &doc1 }, Source { data: &data, doc: &doc }];
+    let (pdf, _, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &Settings::default(), None).unwrap();
+    let light = light_fraction(&pdf);
+    assert!(light[0] > 0.5 && light[1] < 0.001);
+    // Con OCR forzado que sólo lee el pie largo, la página se tapa entera.
+    let doc = load_bytes("hibrido.pdf", &data, OcrMode::Force, Some(&LinesOcr(vec![LONG_FOOTER])), None).unwrap();
+    assert!(doc.pages[0].ocr_failed && !doc.pages[0].ocr);
+    let (pdf, report, _) = redact_pdf(&data, &doc, &Options::default(), &Settings::default(), None).unwrap();
+    assert_eq!(uniform(&pdf, 0), Some(0));
+    assert_eq!(report["page_errors"], serde_json::json!([1]));
+}
+
+#[test]
+fn forced_ocr_matching_a_short_text_page_without_image_keeps_it() {
+    // Revisión de Codex (regresión): página sólo de texto breve, sin imagen, cuyo OCR coincide
+    // con el texto nativo: no se marca como fallida.
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let data = synthetic_text_pdf(&["Informe clinico normal"]);
+    let doc = load_bytes("breve.pdf", &data, OcrMode::Force, Some(&LinesOcr(vec!["Informe clinico normal"])), None).unwrap();
+    assert!(!doc.pages[0].ocr_failed);
 }

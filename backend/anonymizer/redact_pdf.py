@@ -225,6 +225,17 @@ def find_redactions(page_map: PageMap, redactor: Redactor,
 
 # --------------------------------------------------------------------------- render y salida
 
+def _image_covers(pdf_page: Any) -> list[Redaction]:
+    """Una tapa por cada imagen de la página (marco de pdfplumber, como el texto)."""
+    covers = []
+    for im in pdf_page.images:
+        box = Box(min(im["x0"], im["x1"]), min(im["top"], im["bottom"]),
+                  max(im["x0"], im["x1"]), max(im["top"], im["bottom"]))
+        if box.x1 > box.x0 and box.bottom > box.top:
+            covers.append(Redaction([box], ""))
+    return covers
+
+
 def _has_ink(image: Any) -> bool:
     """¿La página renderizada muestra algo más que blanco puro? (cualquier canal bajo 255)."""
     darkest: int = min(low for low, _ in image.convert("RGB").getextrema())
@@ -424,6 +435,13 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                     report["pages_hidden"] += 1
                     redactions = []
                     hidden = True
+                if not hidden and not use_ocr:
+                    # Las imágenes de una página leída sólo por su capa de texto no se verificaron
+                    # (pueden ser un escaneo con datos): se tapan; el texto sigue visible y censurado.
+                    covers = _image_covers(plumber_flat.pages[index])
+                    if covers:
+                        _draw(image, covers, scale, _frame_offset(target, target.get_rotation()), False)
+                        report["images_covered"] = report.get("images_covered", 0) + len(covers)
                 if hidden:
                     image.paste((0, 0, 0) if image.mode == "RGB" else 0, (0, 0, *image.size))
                 elif unread:

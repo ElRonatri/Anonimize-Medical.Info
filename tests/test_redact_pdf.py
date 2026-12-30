@@ -521,7 +521,10 @@ def test_a_scanned_page_whose_first_ocr_saw_nothing_is_hidden(monkeypatch, scan_
     assert report["page_errors"] == [3]
 
 
-def _hybrid_pdf(footer: bool) -> bytes:
+LONG_FOOTER = "Informe clinico confidencial - Pagina 2"
+
+
+def _hybrid_pdf(footer: bool | str) -> bytes:
     """Revisión de Codex: página 1 con capa de texto; página 2 con un escaneo de página completa
     (el paciente en negro) y, opcionalmente, un pie de página con texto nativo."""
     from reportlab.lib.utils import ImageReader
@@ -536,7 +539,7 @@ def _hybrid_pdf(footer: bool) -> bytes:
     c.drawImage(ImageReader(scan), 0, 0, width=595, height=842)
     if footer:
         c.setFont("Helvetica", 10)
-        c.drawString(45, 32, "Pagina 2")
+        c.drawString(45, 32, footer if isinstance(footer, str) else "Pagina 2")
     c.showPage()
     c.save()
     return buf.getvalue()
@@ -592,3 +595,55 @@ def test_ocr_that_adds_text_to_a_footer_page_is_used_normally(monkeypatch):
     _first_read(monkeypatch, ["Paciente: " + NAME, "Pagina 2"])
     doc = load_bytes("hibrido.pdf", data, ocr_mode="auto")
     assert doc.pages[1].ocr and not doc.pages[1].ocr_failed
+
+
+def test_a_scan_with_a_long_native_footer_is_covered_without_ocr(monkeypatch):
+    """Revisión de Codex: con un pie de 25 caracteres o más, el modo automático no hace OCR y el
+    escaneo no se verifica. Al exportar se tapa la imagen (la página de texto sigue visible)."""
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _hybrid_pdf(LONG_FOOTER)
+
+    def no_ocr(*_a, **_k):
+        raise AssertionError("no debía hacer OCR")
+
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+    monkeypatch.setattr(ocr, "ocr_page", no_ocr)
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="auto")
+    assert not doc.pages[1].ocr and not doc.pages[1].ocr_failed and not doc.pages[1].empty
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5, "la página de texto se ve"
+    assert _light_fraction(out, 1) < 0.001, "el escaneo no verificado no debe mostrarse"
+    assert report["images_covered"] == 1 and report["page_errors"] == []
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 2) < 0.001
+
+
+def test_forced_ocr_that_only_reads_a_long_footer_hides_the_scan(monkeypatch):
+    data = _hybrid_pdf(LONG_FOOTER)
+    _first_read(monkeypatch, [LONG_FOOTER])
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="force")
+    assert doc.pages[1].ocr_failed and not doc.pages[1].ocr
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 1) < 0.001 and 2 in report["page_errors"]
+
+
+def test_forced_ocr_matching_a_short_text_page_without_image_keeps_it(monkeypatch):
+    """Revisión de Codex (regresión): una página sólo de texto breve, sin imagen, cuyo OCR
+    coincide con el texto nativo no se tapa."""
+    buf = io.BytesIO()
+    c = canvas_mod.Canvas(buf)
+    c.setFont("Helvetica", 14)
+    c.drawString(80, 700, "Informe clinico normal")
+    c.showPage()
+    c.save()
+    data = buf.getvalue()
+    monkeypatch.setattr(ocr, "pick_engine", lambda *_a, **_k: "tesseract")
+    monkeypatch.setattr(ocr, "ocr_page", lambda *_a, **_k: ["Informe clinico normal"])
+    doc = load_bytes("breve.pdf", data, ocr_mode="force")
+    assert not doc.pages[0].ocr_failed
+    monkeypatch.setattr(ocr, "ocr_word_lines", _text_words)
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert report["page_errors"] == [] and _light_fraction(out) > 0.5

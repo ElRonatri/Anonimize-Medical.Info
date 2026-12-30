@@ -68,6 +68,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Lectura (Python y Rust): en una página con poco texto nativo (menos de 25 caracteres), si el
   OCR no aporta ninguna palabra nueva (sólo repite el pie), la página cuenta como OCR fallido y
   el PDF censurado la tapa. Revisión de Codex (c664c84).
+- PDF censurado (Python y Rust): en páginas leídas por su capa de texto (sin OCR), cada imagen
+  se tapa en negro (`images_covered` en el informe): un escaneo con un pie nativo largo ya no se
+  exporta sin verificar. La regla del OCR que sólo repite el texto nativo ahora exige una imagen
+  grande (más del 30 % de la página), con pies cortos o largos; una página de texto breve sin
+  imagen ya no se tapa al forzar OCR. Revisión de Codex (114aeaa).
 
 ## [1.5.0] - 2026-12-22
 

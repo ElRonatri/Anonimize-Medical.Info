@@ -46,6 +46,8 @@ pub struct Layout {
     pub chars: Vec<Char>,
     pub edges: Vec<Edge>,
     pub image_area: f64,
+    /// Caja de cada imagen (x0, top, x1, bottom), en el mismo marco que los caracteres.
+    pub images: Vec<(f64, f64, f64, f64)>,
     pub width: f64,
     pub height: f64,
 }
@@ -322,6 +324,10 @@ fn walk_objects(b: &Bindings, objs: &[(FPDF_PAGEOBJECT, FS_MATRIX)], top_y: f64,
                         ys.clone().fold(f64::MIN, f64::max) - ys.fold(f64::MAX, f64::min),
                     );
                     out.image_area += (w * h).abs();
+                    let span = |v: [f64; 4]| (v.iter().copied().fold(f64::MAX, f64::min), v.iter().copied().fold(f64::MIN, f64::max));
+                    let (x0, x1) = span(corners.map(|c| c.0));
+                    let (y0, y1) = span(corners.map(|c| c.1));
+                    out.images.push((x0, top_y - y1, x1, top_y - y0));
                 }
             }
             5 => {
