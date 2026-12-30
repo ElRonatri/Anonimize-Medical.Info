@@ -33,8 +33,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # En ramas claude/** prueba solo 3.12 para ir rápido; en main/PR prueba las 3 versiones
       matrix:
-        python: ["3.10", "3.12", "3.13"]
+        python: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && fromJSON('["3.10", "3.12", "3.13"]') || fromJSON('["3.12"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -84,8 +85,6 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
-      # Pruebas de interfaz, teclado y accesibilidad (axe) con un mock del backend. Chromium se
-      # descarga sólo aquí (herramienta de prueba); no va en el ejecutable.
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
       - run: npm run test:e2e
@@ -149,11 +148,12 @@ jobs:
 
   build-windows:
     name: Build Windows (${{ matrix.variant }})
+    # Solo compila las 4 variantes en main, PR o ejecución manual
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     needs: [lint, test, test-ner, frontend]
     strategy:
       fail-fast: false
       matrix:
-        # Regla del proyecto: los motores que agrandan el ejecutable son variantes opcionales.
         variant: [base, ocr, tesseract, ner]
     uses: ./.github/workflows/build-windows.yml
     with:
