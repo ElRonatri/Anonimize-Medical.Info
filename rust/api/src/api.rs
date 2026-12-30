@@ -6,7 +6,7 @@
 //! proceso aparte (`worker`): si pdfium se cae, la app sigue.
 
 use crate::prefs::{PrefStore, LOW_RESOURCES_KEY};
-use crate::worker::{Outcome, RedactJob, Worker, WorkerCommand, CRASHED};
+use crate::worker::{Outcome, RedactJob, Worker, WorkerCommand, CRASHED, HUNG, WORKER_UNAVAILABLE};
 use anonimizer_core::detector::Options;
 use anonimizer_core::document::Document;
 use anonimizer_core::export::{export_bytes, FORMATS};
@@ -344,27 +344,32 @@ impl Api {
         self.inner.idle_workers.lock().unwrap_or_else(|e| e.into_inner()).iter().map(Worker::pid).collect()
     }
 
-    /// Corre `task` en un proceso aparte. None si no hay procesos (o no se pudo crear el
-    /// primero): entonces se hace aquí. Si el proceso muere se reintenta una vez en uno nuevo.
+    /// Corre `task` en un proceso aparte. None sólo si la app no usa procesos aparte (pruebas,
+    /// bibliotecas): entonces se hace aquí. Con procesos configurados nunca se vuelve a leer el
+    /// archivo dentro de la app: si no se puede crear el proceso queda `WORKER_UNAVAILABLE`. Si el
+    /// proceso muere (o no se pudo crear) se reintenta una vez en uno nuevo.
     fn in_worker<T>(&self, mut task: impl FnMut(Worker) -> (Outcome<T>, Option<Worker>)) -> Option<Outcome<T>> {
         let cmd = self.inner.worker.as_ref()?;
-        for attempt in 0..2 {
+        let mut last = Outcome::Crashed;
+        for _ in 0..2 {
             let idle = self.inner.idle_workers.lock().unwrap_or_else(|e| e.into_inner()).pop();
             let worker = match idle.map_or_else(|| Worker::spawn(cmd), Ok) {
                 Ok(w) => w,
-                Err(_) if attempt == 0 => return None,
-                Err(_) => break,
+                Err(_) => {
+                    last = Outcome::Done(Err(WORKER_UNAVAILABLE.into()));
+                    continue;
+                }
             };
             let (outcome, back) = task(worker);
             if let Some(w) = back {
                 self.inner.idle_workers.lock().unwrap_or_else(|e| e.into_inner()).push(w);
             }
             match outcome {
-                Outcome::Crashed => {} // otro intento, en un proceso nuevo
+                Outcome::Crashed => last = Outcome::Crashed, // otro intento, en un proceso nuevo
                 other => return Some(other),
             }
         }
-        Some(Outcome::Crashed)
+        Some(last)
     }
 
     fn extract_isolated(
@@ -373,15 +378,17 @@ impl Api {
         data: &[u8],
         mode: &str,
         engine: Option<&dyn anonimizer_pdf::OcrEngine>,
+        cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize, &str) -> bool,
     ) -> Option<Extracted> {
-        let outcome = self.in_worker(|w| w.extract(name, data, mode, engine, progress))?;
+        let outcome = self.in_worker(|w| w.extract(name, data, mode, engine, cancel, progress))?;
         Some(match outcome {
             Outcome::Done(Ok(doc)) => Extracted::Doc(doc),
             Outcome::Done(Err(code)) if code == ExtractionError::Cancelled.to_string() => Extracted::Cancelled,
             Outcome::Done(Err(code)) => Extracted::Failed(code),
             Outcome::Cancelled => Extracted::Cancelled,
             Outcome::Crashed => Extracted::Failed(CRASHED.into()),
+            Outcome::Hung => Extracted::Failed(HUNG.into()),
         })
     }
 
@@ -389,6 +396,7 @@ impl Api {
     fn redact(&self, job: RedactJob, words: Option<&dyn anonimizer_pdf::redact::OcrWords>) -> Result<(Vec<u8>, Value), String> {
         match self.in_worker(|w| w.redact(&job, words)) {
             Some(Outcome::Done(r)) => return r,
+            Some(Outcome::Hung) => return Err(HUNG.into()),
             Some(_) => return Err(CRASHED.into()),
             None => {}
         }
@@ -740,7 +748,7 @@ impl Api {
         };
         let engine = engine.as_ref().map(|e| e as &dyn anonimizer_pdf::OcrEngine);
         let mode_name = opt_str(options, "ocr_mode", "auto");
-        let result = match self.extract_isolated(&name, &data, mode_name, engine, &mut progress) {
+        let result = match self.extract_isolated(&name, &data, mode_name, engine, cancelled, &mut progress) {
             Some(r) => {
                 if let Some(item) = self.state().items.get_mut(item_id) {
                     item.isolated = true;
@@ -1126,7 +1134,7 @@ impl Api {
         let job = RedactJob { combined: false, docs: vec![&doc], sources: vec![(&data, &doc)], options, dpi, labels };
         let (pdf, mut report) = match self.redact(job, engine.as_ref().map(|e| e as &dyn anonimizer_pdf::redact::OcrWords)) {
             Ok(r) => r,
-            Err(e) if e == CRASHED => return error(CRASHED, ""),
+            Err(e) if [CRASHED, HUNG, WORKER_UNAVAILABLE].contains(&e.as_str()) => return error(&e, ""),
             Err(e) => return error("process_error", &e),
         };
         // Las ediciones manuales del texto no se pueden trasladar al PDF: se avisa.
@@ -1159,7 +1167,7 @@ impl Api {
         };
         let (pdf, mut report) = match self.redact(job, engine.as_ref().map(|e| e as &dyn anonimizer_pdf::redact::OcrWords)) {
             Ok(r) => r,
-            Err(e) if e == CRASHED => return error(CRASHED, ""),
+            Err(e) if [CRASHED, HUNG, WORKER_UNAVAILABLE].contains(&e.as_str()) => return error(&e, ""),
             Err(e) => return error("process_error", &e),
         };
         report["edited_ignored"] = json!(truthy(document.get("edited")));

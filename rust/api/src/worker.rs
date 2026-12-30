@@ -11,6 +11,9 @@
 //! * El OCR sigue en la app: el hijo renderiza la página, la envía y recibe las líneas (o las
 //!   palabras, para el PDF censurado). Así se comparte una sola sesión de RapidOCR.
 //! * Si la app se cierra o se cae, el hijo lee fin de archivo y termina.
+//! * Un vigilante (un hilo por pedido) cierra el hijo a la fuerza si se cancela el lote o si el
+//!   hijo pasa `WorkerCommand::stall` sin dar señales (colgado): la app nunca queda esperando
+//!   una tubería que no responde.
 //!
 //! Tramas: 1 byte de tipo + 4 bytes de largo (little endian) + contenido.
 //! * App → hijo: `J` pedido (JSON), uno o más `D` con los bytes de cada archivo, `L` respuesta
@@ -29,14 +32,26 @@ use std::cell::RefCell;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 /// Argumento que convierte el ejecutable de la app en un proceso de extracción.
 pub const WORKER_ARG: &str = "--extract-worker";
 /// Sólo para pruebas: si el archivo contiene este texto, el hijo se cae a propósito (abort).
 /// Con el prefijo `redact:` o `extract:`, sólo en ese pedido.
 pub const ABORT_MARKER_ENV: &str = "ANONIMIZE_TEST_WORKER_ABORT";
+/// Sólo para pruebas: como `ABORT_MARKER_ENV`, pero el hijo se queda colgado (sin responder).
+pub const HANG_MARKER_ENV: &str = "ANONIMIZE_TEST_WORKER_HANG";
 /// Código de error de un archivo cuyo proceso murió dos veces.
 pub const CRASHED: &str = "process_crashed";
+/// Código de error de un archivo cuyo proceso dejó de responder (se cerró a la fuerza).
+pub const HUNG: &str = "process_timeout";
+/// Código de error si no se pudo crear el proceso aparte (el archivo no se lee dentro de la app).
+pub const WORKER_UNAVAILABLE: &str = "worker_unavailable";
+/// Tiempo máximo sin señales del hijo (avance, imagen o resultado). Cada página da señales, y
+/// el OCR corre en la app (ese tiempo no cuenta), así que sólo lo supera un hijo colgado.
+pub const DEFAULT_STALL: Duration = Duration::from_secs(120);
 const MAX_FRAME: usize = 1 << 30;
 
 /// Cómo lanzar un proceso de extracción.
@@ -45,11 +60,13 @@ pub struct WorkerCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub envs: Vec<(String, String)>,
+    /// Ver `DEFAULT_STALL`.
+    pub stall: Duration,
 }
 
 impl WorkerCommand {
     pub fn new(program: impl Into<PathBuf>) -> Self {
-        WorkerCommand { program: program.into(), args: vec![], envs: vec![] }
+        WorkerCommand { program: program.into(), args: vec![], envs: vec![], stall: DEFAULT_STALL }
     }
 
     /// El propio ejecutable con `--extract-worker` (la app de escritorio).
@@ -197,9 +214,10 @@ impl<R: Read, W: Write> OcrWords for Remote<'_, R, W> {
 pub fn serve() -> i32 {
     limit_crash_reports(true);
     let pipe = RefCell::new(Pipe { r: BufReader::new(io::stdin().lock()), w: BufWriter::new(io::stdout().lock()) });
-    let abort_marker = std::env::var(ABORT_MARKER_ENV).ok().filter(|m| !m.is_empty());
+    let marker = |env: &str| std::env::var(env).ok().filter(|m| !m.is_empty());
+    let markers = TestMarkers { abort: marker(ABORT_MARKER_ENV), hang: marker(HANG_MARKER_ENV) };
     loop {
-        match serve_one(&pipe, abort_marker.as_deref()) {
+        match serve_one(&pipe, &markers) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return 0,
             Err(_) => return 2,
@@ -207,7 +225,22 @@ pub fn serve() -> i32 {
     }
 }
 
-fn serve_one<R: Read, W: Write>(pipe: &RefCell<Pipe<R, W>>, abort_marker: Option<&str>) -> io::Result<()> {
+/// Sólo para pruebas: fallos graves a propósito (ver `ABORT_MARKER_ENV`).
+struct TestMarkers {
+    abort: Option<String>,
+    hang: Option<String>,
+}
+
+/// ¿Algún archivo contiene `marker`? Con prefijo `extract:` / `redact:`, sólo en ese pedido.
+fn marker_hit(marker: Option<&str>, kind: &str, files: &[Vec<u8>]) -> bool {
+    let marker = marker.and_then(|m| match m.split_once(':') {
+        Some((k, rest)) if ["extract", "redact"].contains(&k) => (format!("{k}:") == kind).then_some(rest),
+        _ => Some(m),
+    });
+    marker.is_some_and(|m| files.iter().any(|d| d.windows(m.len()).any(|w| w == m.as_bytes())))
+}
+
+fn serve_one<R: Read, W: Write>(pipe: &RefCell<Pipe<R, W>>, markers: &TestMarkers) -> io::Result<()> {
     let (request, files) = {
         let mut p = pipe.borrow_mut();
         let (kind, head) = read_frame(&mut p.r)?;
@@ -225,13 +258,12 @@ fn serve_one<R: Read, W: Write>(pipe: &RefCell<Pipe<R, W>>, abort_marker: Option
         (request, files)
     };
     let kind = if matches!(request, Request::Extract { .. }) { "extract:" } else { "redact:" };
-    let marker = abort_marker.map(|m| match m.split_once(':') {
-        Some((k, rest)) if ["extract", "redact"].contains(&k) => (format!("{k}:") == kind).then_some(rest),
-        _ => Some(m),
-    });
-    if let Some(Some(marker)) = marker {
-        if files.iter().any(|d| d.windows(marker.len()).any(|w| w == marker.as_bytes())) {
-            std::process::abort(); // prueba de un fallo grave
+    if marker_hit(markers.abort.as_deref(), kind, &files) {
+        std::process::abort(); // prueba de un fallo grave
+    }
+    if marker_hit(markers.hang.as_deref(), kind, &files) {
+        loop {
+            std::thread::sleep(Duration::from_secs(3600)); // prueba de un hijo colgado
         }
     }
     let reply = match request {
@@ -252,10 +284,15 @@ fn serve_one<R: Read, W: Write>(pipe: &RefCell<Pipe<R, W>>, abort_marker: Option
             let settings = Settings { dpi, labels, ocr: remote.as_ref().map(|e| e as &dyn OcrWords) };
             let opts = Options::from_value(&options);
             let srcs: Vec<Source> = files.iter().zip(&sources).map(|(data, doc)| Source { data, doc }).collect();
+            // Avance por página: es la señal de vida que mira el vigilante de la app.
+            let mut progress = |page: usize, total: usize| {
+                let body = serde_json::to_vec(&(page, total, "redact")).unwrap_or_default();
+                let _ = write_frame(&mut pipe.borrow_mut().w, b'P', &[&body]);
+            };
             let result = if combined {
-                redact_pdfs_combined(&srcs, &docs.iter().collect::<Vec<_>>(), &opts, &settings, None)
+                redact_pdfs_combined(&srcs, &docs.iter().collect::<Vec<_>>(), &opts, &settings, Some(&mut progress))
             } else if let ([source], [doc]) = (srcs.as_slice(), docs.as_slice()) {
-                redact_pdf(source.data, doc, &opts, &settings, None)
+                redact_pdf(source.data, doc, &opts, &settings, Some(&mut progress))
             } else {
                 Err("bad_request".into())
             };
@@ -281,6 +318,82 @@ pub enum Outcome<T> {
     Cancelled,
     /// El hijo murió (o respondió algo inválido) y ya se cerró.
     Crashed,
+    /// El hijo dejó de responder y se cerró a la fuerza (no se reintenta: volvería a colgarse).
+    Hung,
+}
+
+const WATCH_RUNNING: u8 = 0;
+const WATCH_CANCELLED: u8 = 1;
+const WATCH_STALLED: u8 = 2;
+
+/// Estado que comparten un pedido y su vigilante.
+struct Watch {
+    state: Mutex<WatchState>,
+    wake: Condvar,
+    /// La app está haciendo su parte (OCR, avance): ese tiempo no cuenta como silencio del hijo.
+    busy: AtomicBool,
+}
+
+struct WatchState {
+    done: bool,
+    last: Instant,
+    verdict: u8,
+}
+
+impl Watch {
+    fn new() -> Self {
+        Watch {
+            state: Mutex::new(WatchState { done: false, last: Instant::now(), verdict: WATCH_RUNNING }),
+            wake: Condvar::new(),
+            busy: AtomicBool::new(false),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, WatchState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// El hijo dio señales.
+    fn alive(&self) {
+        self.lock().last = Instant::now();
+    }
+
+    /// La app hace su parte; al terminar, el reloj del hijo vuelve a cero.
+    fn app_work<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.busy.store(true, Ordering::Relaxed);
+        let r = f();
+        self.alive();
+        self.busy.store(false, Ordering::Relaxed);
+        r
+    }
+
+    fn finish(&self) -> u8 {
+        let mut st = self.lock();
+        st.done = true;
+        self.wake.notify_all();
+        st.verdict
+    }
+
+    /// Hilo vigilante: cierra el hijo si se cancela o si calla más de `stall`.
+    fn guard(&self, child: &Mutex<Child>, cancel: &AtomicBool, stall: Duration) {
+        let tick = Duration::from_millis(50).min(stall);
+        let mut st = self.lock();
+        while !st.done {
+            let verdict = if cancel.load(Ordering::Relaxed) {
+                WATCH_CANCELLED
+            } else if !self.busy.load(Ordering::Relaxed) && st.last.elapsed() >= stall {
+                WATCH_STALLED
+            } else {
+                st = self.wake.wait_timeout(st, tick).unwrap_or_else(|e| e.into_inner()).0;
+                continue;
+            };
+            st.verdict = verdict;
+            // Cerrar el hijo rompe sus tuberías: la lectura (o escritura) bloqueada del pedido
+            // termina con error enseguida.
+            let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+            return;
+        }
+    }
 }
 
 /// OCR de la app que puede pedir el hijo.
@@ -297,7 +410,9 @@ struct Reply {
 
 /// Un proceso de extracción vivo, que sirve un pedido tras otro.
 pub struct Worker {
-    child: Child,
+    child: Arc<Mutex<Child>>,
+    pid: u32,
+    stall: Duration,
     w: BufWriter<ChildStdin>,
     r: BufReader<ChildStdout>,
 }
@@ -319,27 +434,29 @@ impl Worker {
             let _ = child.wait();
             return Err(bad("sin tuberías"));
         };
-        Ok(Worker { child, w: BufWriter::new(w), r: BufReader::new(r) })
+        let pid = child.id();
+        Ok(Worker { child: Arc::new(Mutex::new(child)), pid, stall: cmd.stall, w: BufWriter::new(w), r: BufReader::new(r) })
     }
 
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        self.pid
     }
 
     /// Cierra el proceso (si sigue vivo) y espera a que termine.
-    pub fn kill(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+    pub fn kill(self) {
+        // `Drop` lo cierra y espera.
     }
 
-    /// Lee un archivo. `engine` hace el OCR que pida el hijo. En `Cancelled` y `Crashed` el
-    /// proceso ya se cerró; en `Done` puede seguir usándose.
+    /// Lee un archivo. `engine` hace el OCR que pida el hijo. Si `cancel` pasa a true el hijo se
+    /// cierra al momento, aunque no responda. Salvo en `Done` el proceso ya se cerró; en `Done`
+    /// puede seguir usándose.
     pub fn extract(
         self,
         name: &str,
         data: &[u8],
         mode: &str,
         engine: Option<&dyn OcrEngine>,
+        cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize, &str) -> bool,
     ) -> (Outcome<Document>, Option<Worker>) {
         let request = Request::Extract {
@@ -347,7 +464,7 @@ impl Worker {
             ocr_mode: mode.into(),
             engine: engine.map(|e| (e.name().to_string(), e.dpi())),
         };
-        self.run(&request, &[data], Helpers { lines: engine, words: None }, progress, |reply| {
+        self.run(&request, &[data], Helpers { lines: engine, words: None }, cancel, progress, |reply| {
             reply.result.map(|v| serde_json::from_value::<Document>(v).map_err(|_| ()))
         })
     }
@@ -364,7 +481,8 @@ impl Worker {
             ocr_dpi: words.map(|w| w.dpi()),
         };
         let data: Vec<&[u8]> = job.sources.iter().map(|(d, _)| *d).collect();
-        self.run(&request, &data, Helpers { lines: None, words }, &mut |_, _, _| true, |reply| match reply.bytes {
+        let never = AtomicBool::new(false);
+        self.run(&request, &data, Helpers { lines: None, words }, &never, &mut |_, _, _| true, |reply| match reply.bytes {
             Some(pdf) => reply.result.map(|report| Ok((pdf, report))),
             None => reply.result.map(|_| Err(())),
         })
@@ -375,10 +493,23 @@ impl Worker {
         request: &Request,
         data: &[&[u8]],
         helpers: Helpers,
+        cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize, &str) -> bool,
         parse: impl FnOnce(Reply) -> Result<Result<T, ()>, String>,
     ) -> (Outcome<T>, Option<Worker>) {
-        match self.exchange(request, data, helpers, progress) {
+        let watch = Watch::new();
+        let (child, stall) = (self.child.clone(), self.stall);
+        let (exchanged, verdict) = std::thread::scope(|s| {
+            s.spawn(|| watch.guard(&child, cancel, stall));
+            let r = self.exchange(request, data, helpers, &watch, progress);
+            (r, watch.finish())
+        });
+        match verdict {
+            WATCH_CANCELLED => return (Outcome::Cancelled, None),
+            WATCH_STALLED => return (Outcome::Hung, None),
+            _ => {}
+        }
+        match exchanged {
             Ok(Some(reply)) => match parse(reply) {
                 Ok(Ok(value)) => (Outcome::Done(Ok(value)), Some(self)),
                 Err(code) => (Outcome::Done(Err(code)), Some(self)),
@@ -403,6 +534,7 @@ impl Worker {
         request: &Request,
         data: &[&[u8]],
         helpers: Helpers,
+        watch: &Watch,
         progress: &mut dyn FnMut(usize, usize, &str) -> bool,
     ) -> io::Result<Option<Reply>> {
         let head = serde_json::to_vec(request).map_err(|_| bad("pedido"))?;
@@ -413,21 +545,23 @@ impl Worker {
         let mut bytes = None;
         loop {
             let (kind, body) = read_frame(&mut self.r)?;
+            watch.alive();
             match kind {
                 b'P' => {
                     let (page, total, stage): (usize, usize, String) =
                         serde_json::from_slice(&body).map_err(|_| bad("avance"))?;
-                    if !progress(page, total, &stage) {
+                    if !watch.app_work(|| progress(page, total, &stage)) {
                         return Ok(None);
                     }
                 }
                 b'I' | b'W' => {
                     let image = parse_image(&body)?;
-                    let answer = match (kind, helpers.lines, helpers.words) {
-                        (b'I', Some(e), _) => serde_json::to_vec(&e.recognize_lines(image)),
-                        (b'W', _, Some(e)) => serde_json::to_vec(&e.recognize_words(image)),
-                        _ => return Err(bad("OCR sin motor")),
-                    }
+                    let answer = watch.app_work(|| match (kind, helpers.lines, helpers.words) {
+                        (b'I', Some(e), _) => Some(serde_json::to_vec(&e.recognize_lines(image))),
+                        (b'W', _, Some(e)) => Some(serde_json::to_vec(&e.recognize_words(image))),
+                        _ => None,
+                    })
+                    .ok_or_else(|| bad("OCR sin motor"))?
                     .map_err(|_| bad("ocr"))?;
                     write_frame(&mut self.w, b'L', &[&answer])?;
                 }
@@ -462,8 +596,9 @@ fn parse_image(body: &[u8]) -> io::Result<Rgb> {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 

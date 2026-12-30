@@ -2,7 +2,7 @@
 //! cierra la app ni afecta a los demás archivos.
 
 use anonimizer_api::api::b64encode as b64;
-use anonimizer_api::worker::{WorkerCommand, ABORT_MARKER_ENV, CRASHED};
+use anonimizer_api::worker::{WorkerCommand, ABORT_MARKER_ENV, CRASHED, HANG_MARKER_ENV, HUNG, WORKER_UNAVAILABLE};
 use anonimizer_api::{Api, PrefStore};
 use anonimizer_pdf::writer::synthetic_text_pdf;
 use serde_json::{json, Value};
@@ -119,15 +119,103 @@ fn a_crashing_worker_only_fails_its_own_file() {
 }
 
 #[test]
-fn without_a_usable_worker_the_app_reads_the_file_itself() {
+fn without_a_usable_worker_files_fail_instead_of_losing_isolation() {
+    // Con procesos aparte configurados, un archivo nunca se lee dentro de la app (revisión de
+    // Codex sobre a3a0c79): si el proceso no se puede crear, queda un error claro.
+    let api = api("no-worker", Some(WorkerCommand::new("/no/existe/anonimizer-worker")));
+    let state = run(&api, files(), json!({"ocr_mode": "off"}));
+    assert!(field(&state, "status").iter().all(|s| s == "error"), "{state}");
+    assert!(field(&state, "error").iter().all(|e| e == &json!(WORKER_UNAVAILABLE)), "{state}");
+    assert!(field(&state, "isolated").iter().all(|v| v == &json!(true)));
+    api.shutdown();
+}
+
+/// Lanza un lote con un archivo que cuelga el proceso hijo; devuelve (api, id del lote).
+fn hung_batch(tag: &str, stall: Duration) -> (Api, String) {
+    let mut cmd = worker_cmd();
+    cmd.envs.push((HANG_MARKER_ENV.into(), format!("extract:{}", hang_marker(tag))));
+    cmd.stall = stall;
+    let api = api(tag, Some(cmd));
+    let batch = vec![pdf("colgado.pdf", &[&hang_marker(tag)]), pdf("bueno.pdf", &["Nombre: Juana Prueba Ficticia"])];
+    let job = api.start_batch(batch, json!({"ocr_mode": "off", "max_workers": 1}));
+    let id = job["job_id"].as_str().unwrap().to_string();
+    (api, id)
+}
+
+fn wait_done(api: &Api, id: &str, limit: Duration) -> Value {
+    let deadline = Instant::now() + limit;
+    loop {
+        let state = api.get_job(id, vec![]);
+        if state["done"] == json!(true) {
+            return state;
+        }
+        assert!(Instant::now() < deadline, "el lote no terminó a tiempo: {state}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn hang_marker(tag: &str) -> String {
+    format!("COLGADO_{}", tag.replace('-', "_").to_uppercase())
+}
+
+/// Hijos vivos (no zombis) de esta prueba: los reconoce por su marca en el entorno, porque las
+/// demás pruebas corren a la vez y también tienen hijos.
+#[cfg(target_os = "linux")]
+fn alive_children(tag: &str) -> usize {
+    let mark = format!("{HANG_MARKER_ENV}=extract:{}", hang_marker(tag));
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            let dir = e.path();
+            let alive = std::fs::read_to_string(dir.join("stat"))
+                .is_ok_and(|st| st.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with('Z')));
+            let env = std::fs::read(dir.join("environ")).unwrap_or_default();
+            alive && env.split(|&b| b == 0).any(|v| v == mark.as_bytes())
+        })
+        .count()
+}
+
+#[test]
+fn cancel_closes_a_worker_that_does_not_respond() {
     if !pdfium_ok() {
         return eprintln!("pdfium no disponible: prueba omitida");
     }
-    let api = api("fallback", Some(WorkerCommand::new("/no/existe/anonimizer-worker")));
-    let state = run(&api, files(), json!({"ocr_mode": "off"}));
-    assert!(field(&state, "status").iter().all(|s| s == "done"), "{state}");
-    assert!(field(&state, "isolated").iter().all(|v| v == &json!(false)));
+    // Sin tiempo límite práctico: sólo la cancelación puede cortar la espera.
+    let (api, id) = hung_batch("hang-cancel", Duration::from_secs(3600));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while api.get_job(&id, vec![])["items"][0]["status"] != json!("processing") {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(300)); // el hijo ya está colgado
+    let asked = Instant::now();
+    api.cancel_job(&id);
+    let state = wait_done(&api, &id, Duration::from_secs(10));
+    assert!(asked.elapsed() < Duration::from_secs(5), "la cancelación tardó {:?}", asked.elapsed());
+    assert_eq!(field(&state, "status"), [json!("cancelled"), json!("cancelled")], "{state}");
+    assert!(api.worker_pids().is_empty(), "el hijo colgado no vuelve a la reserva");
+    #[cfg(target_os = "linux")]
+    assert_eq!(alive_children("hang-cancel"), 0, "el hijo colgado debe estar cerrado");
     api.shutdown();
+}
+
+#[test]
+fn a_worker_that_stops_responding_is_closed_and_the_batch_goes_on() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let (api, id) = hung_batch("hang-stall", Duration::from_millis(700));
+    let state = wait_done(&api, &id, Duration::from_secs(60));
+    assert_eq!(field(&state, "status"), [json!("error"), json!("done")], "{state}");
+    assert_eq!(field(&state, "error")[0], json!(HUNG));
+    assert!(texts(&state)[1].contains("Nombre:") && !texts(&state)[1].contains("Juana"));
+    assert_eq!(api.worker_pids().len(), 1, "sólo vuelve a la reserva el hijo del segundo archivo");
+    #[cfg(target_os = "linux")]
+    assert_eq!(alive_children("hang-stall"), 1, "el hijo colgado debe estar cerrado");
+    api.shutdown();
+    #[cfg(target_os = "linux")]
+    assert_eq!(alive_children("hang-stall"), 0);
 }
 
 #[test]
@@ -272,6 +360,32 @@ fn a_crash_while_redacting_only_fails_that_export() {
     let docs = result_docs(&state);
     let bad = api.export_document(&dir.join("malo.pdf"), &docs[1], "pdf", &json!({}));
     assert_eq!((bad["ok"].clone(), bad["error"].clone()), (json!(false), json!(CRASHED)), "{bad}");
+    assert!(!dir.join("malo.pdf").exists());
+    let good = api.export_document(&dir.join("bueno.pdf"), &docs[0], "pdf", &json!({}));
+    assert_eq!(good["ok"], json!(true), "{good}");
+    api.shutdown();
+}
+
+#[test]
+fn a_worker_that_hangs_while_redacting_only_fails_that_export() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let mut cmd = worker_cmd();
+    cmd.envs.push((HANG_MARKER_ENV.into(), "redact:COLGADO_AL_CENSURAR".into()));
+    cmd.stall = Duration::from_millis(700);
+    let api = api("redact-hang", Some(cmd));
+    let batch = vec![
+        pdf("bueno.pdf", &["Nombre: Juana Prueba Ficticia"]),
+        pdf("malo.pdf", &["Nombre: Marta Prueba Ficticia", "COLGADO_AL_CENSURAR"]),
+    ];
+    let state = run(&api, batch, json!({"ocr_mode": "off"}));
+    let dir = temp_dir("redact-hang-out");
+    let docs = result_docs(&state);
+    let started = Instant::now();
+    let bad = api.export_document(&dir.join("malo.pdf"), &docs[1], "pdf", &json!({}));
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert_eq!((bad["ok"].clone(), bad["error"].clone()), (json!(false), json!(HUNG)), "{bad}");
     assert!(!dir.join("malo.pdf").exists());
     let good = api.export_document(&dir.join("bueno.pdf"), &docs[0], "pdf", &json!({}));
     assert_eq!(good["ok"], json!(true), "{good}");

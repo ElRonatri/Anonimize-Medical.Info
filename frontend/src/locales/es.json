@@ -206,6 +206,8 @@
     "invalid_pdf": "El PDF está dañado o protegido con contraseña.",
     "read_error": "No se pudo leer el archivo.",
     "process_error": "Ocurrió un error al anonimizar el documento.",
+    "process_timeout": "El lector de PDF dejó de responder con este archivo y se cerró. La aplicación sigue funcionando.",
+    "worker_unavailable": "No se pudo iniciar el lector de PDF aislado (¿lo bloquea un antivirus?). El archivo no se procesó.",
     "process_crashed": "El lector de PDF se cerró inesperadamente con este archivo (puede estar dañado). La aplicación sigue funcionando.",
     "empty_text": "Pega algún texto antes de anonimizar.",
     "no_document": "Primero carga un documento.",

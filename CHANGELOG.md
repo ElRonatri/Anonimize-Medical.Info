@@ -30,6 +30,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   no hay motor), la página ya no se exporta con sus datos visibles: sale tapada entera en negro.
   El informe la lista en `page_errors` y cuenta `pages_hidden`; el aviso de la interfaz lo dice.
   Afecta a la exportación individual y a la agrupada. Hallazgo de la revisión de Codex (a3a0c79).
+- Versión Rust: si el proceso aparte no arranca, el archivo falla con `worker_unavailable`; ya
+  no se lee dentro de la app (no se pierde el aislamiento). Un vigilante cierra el proceso si se
+  cancela o si deja de responder (`process_timeout`); el lote sigue con los demás archivos.
+  Hallazgo de la revisión de Codex (a3a0c79).
 
 ## [1.5.0] - 2026-12-22
 
