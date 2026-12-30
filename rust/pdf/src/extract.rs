@@ -99,6 +99,7 @@ pub fn load_text(text: &str, name: &str) -> Document {
             number: i as u32 + 1,
             blocks: raw.split('\n').map(|l| Block::line(l.trim_end())).collect(),
             ocr: false,
+            ocr_failed: false,
         });
     }
     doc
@@ -218,7 +219,7 @@ fn load_pdf(
                         return Err(ExtractionError::Cancelled);
                     }
                 }
-                let mut page = Page { number: index as u32, blocks: vec![], ocr: false };
+                let mut page = Page { number: index as u32, blocks: vec![], ocr: false, ocr_failed: false };
                 let handle = match pdf.page(index - 1) {
                     Ok(h) => h,
                     Err(e) => {
@@ -251,8 +252,11 @@ fn load_pdf(
                 page.blocks = lines.into_iter().map(Block::line).collect();
                 page.ocr = true;
             }
-            Ok(_) => {}
-            Err(e) => doc.warnings.push(format!("ocr_error:{number}:{e}")),
+            Ok(_) => page.ocr_failed = true,
+            Err(e) => {
+                page.ocr_failed = true;
+                doc.warnings.push(format!("ocr_error:{number}:{e}"));
+            }
         }
         if index > total {
             break;

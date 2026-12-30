@@ -519,3 +519,45 @@ def test_a_scanned_page_whose_first_ocr_saw_nothing_is_hidden(monkeypatch, scan_
     out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
     assert _light_fraction(out, 0) > 0.5 and _uniform(out, 2) == 0 and _uniform(out, 3) == 255
     assert report["page_errors"] == [3]
+
+
+def _hybrid_pdf(footer: bool) -> bytes:
+    """Revisión de Codex: página 1 con capa de texto; página 2 con un escaneo de página completa
+    (el paciente en negro) y, opcionalmente, un pie de página con texto nativo."""
+    from reportlab.lib.utils import ImageReader
+
+    scan = pdfium.PdfDocument(make_pdf())[0].render(scale=2).to_pil().convert("RGB")
+    buf = io.BytesIO()
+    c = canvas_mod.Canvas(buf, pagesize=(595, 842))
+    c.setFont("Helvetica", 14)
+    c.drawString(80, 700, "Diagnostico: Neumonia adquirida en la comunidad.")
+    c.drawString(80, 680, "Evolucion favorable con tratamiento antibiotico.")
+    c.showPage()
+    c.drawImage(ImageReader(scan), 0, 0, width=595, height=842)
+    if footer:
+        c.setFont("Helvetica", 10)
+        c.drawString(45, 32, "Pagina 2")
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("footer", [True, False])
+@pytest.mark.parametrize("scan_result", [[], RuntimeError("motor caído (simulado)")])
+def test_a_scan_with_a_native_footer_whose_first_ocr_failed_is_hidden(monkeypatch, scan_result, footer):
+    from anonymizer.redact_pdf import redact_pdfs_combined
+
+    data = _hybrid_pdf(footer)
+    _first_read(monkeypatch, scan_result)
+    doc = load_bytes("hibrido.pdf", data, ocr_mode="auto")
+    assert doc.pages[1].ocr_failed and not doc.pages[1].ocr
+    assert doc.pages[1].empty is not footer, "con pie, la página conserva su texto nativo"
+    out, report = redact_pdf(data, doc, {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5
+    assert _uniform(out, 1) == 0, "el escaneo no verificado no debe mostrarse"
+    assert report["page_errors"] == [2] and report["pages_hidden"] == 1
+    d1 = make_pdf()
+    doc1 = load_bytes("uno.pdf", d1, ocr_mode="off")
+    out, report = redact_pdfs_combined([(d1, doc1), (data, doc)], [doc1, doc], {"region": "CL"})
+    assert _light_fraction(out, 0) > 0.5 and _light_fraction(out, 1) > 0.5 and _uniform(out, 2) == 0
+    assert report["page_errors"] == [3]

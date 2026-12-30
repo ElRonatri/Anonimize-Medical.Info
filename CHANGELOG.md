@@ -62,6 +62,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   píxel que no sea blanco puro cuenta como contenido (también un escaneo de muy bajo contraste)
   y la página sale negra; si era blanca pura, sale una página blanca limpia. Revisión de Codex
   (530e967).
+- Lectura y PDF censurado (Python y Rust): cada página anota si su OCR falló o no reconoció
+  nada (`ocr_failed`). Al exportar, esa página se tapa aunque conserve texto nativo (p. ej. un
+  pie de página sobre un escaneo). Revisión de Codex (853c934).
 
 ## [1.5.0] - 2026-12-22
 

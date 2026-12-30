@@ -405,3 +405,74 @@ fn a_faint_scan_without_verifiable_text_is_replaced_by_a_uniform_page() {
     assert_eq!((uniform(&pdf, 1), uniform(&pdf, 2)), (Some(0), Some(255)));
     assert_eq!(report["page_errors"], serde_json::json!([2]));
 }
+
+/// Revisión de Codex: página A4 con un escaneo de página completa (el paciente, en negro) y,
+/// si `footer`, un pie de página con texto nativo («Pagina 2»).
+fn hybrid_page(footer: bool) -> Vec<u8> {
+    use jpeg_encoder::{ColorType, Encoder};
+    let note = synthetic_text_pdf(&NOTE);
+    let lib = pdfium::lock().unwrap();
+    let doc = Doc::open(lib.bindings(), &note).unwrap();
+    let scan = render_rgb(&doc.page(0).unwrap(), 1.0).unwrap();
+    drop(doc);
+    drop(lib);
+    let mut jpeg = vec![];
+    Encoder::new(&mut jpeg, 90).encode(&scan.data, scan.width as u16, scan.height as u16, ColorType::Rgb).unwrap();
+    let text = if footer { "BT /F1 10 Tf 1 0 0 1 45 32 Tm (Pagina 2) Tj ET\n" } else { "" };
+    let ops = format!("q 595 0 0 842 0 0 cm /Im0 Do Q\n{text}");
+    let mut image = format!(
+        "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+        scan.width, scan.height, jpeg.len()
+    )
+    .into_bytes();
+    image.extend_from_slice(&jpeg);
+    image.extend_from_slice(b"\nendstream");
+    let objects: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 6 0 R >> >> /Contents 4 0 R >>".to_vec(),
+        format!("<< /Length {} >>\nstream\n{ops}endstream", ops.len()).into_bytes(),
+        image,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = vec![];
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+    out
+}
+
+#[test]
+fn a_scan_with_a_native_footer_whose_first_ocr_failed_is_hidden() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let clinical = synthetic_text_pdf(&["Hemoglobina 13.1 g/dL", "Control en 3 meses"]);
+    let doc1 = load_bytes("uno.pdf", &clinical, OcrMode::Off, None, None).unwrap();
+    for footer in [true, false] {
+        let data = hybrid_page(footer);
+        for fail in [false, true] {
+            let doc = load_bytes("hibrido.pdf", &data, OcrMode::Auto, Some(&BlindOcr { fail }), None).unwrap();
+            assert!(doc.pages[0].ocr_failed && !doc.pages[0].ocr);
+            assert_eq!(doc.pages[0].empty(), !footer, "con pie, la página conserva su texto nativo");
+            let (pdf, report, _) = redact_pdf(&data, &doc, &Options::default(), &Settings::default(), None).unwrap();
+            assert_eq!(uniform(&pdf, 0), Some(0), "el escaneo no verificado no debe mostrarse (pie: {footer})");
+            assert_eq!(report["page_errors"], serde_json::json!([1]));
+            let sources = [Source { data: &clinical, doc: &doc1 }, Source { data: &data, doc: &doc }];
+            let (pdf, report, _) = redact_pdfs_combined(&sources, &[&doc1, &doc], &Options::default(), &Settings::default(), None).unwrap();
+            assert!(light_fraction(&pdf)[0] > 0.5);
+            assert_eq!(uniform(&pdf, 1), Some(0));
+            assert_eq!(report["page_errors"], serde_json::json!([2]));
+        }
+    }
+}

@@ -44,6 +44,10 @@ pub struct Page {
     pub blocks: Vec<Block>,
     #[serde(default)]
     pub ocr: bool,
+    /// La lectura intentó OCR en esta página y falló o no reconoció nada: lo que muestre la
+    /// imagen no se pudo verificar (el PDF censurado la tapa).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ocr_failed: bool,
 }
 
 impl Page {

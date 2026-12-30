@@ -549,10 +549,14 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
                 }
             };
             let mut image = render_rgb(&page, scale)?;
-            if !hidden && unread && has_ink(&image) {
+            // La lectura no pudo verificar el escaneo de esta página (OCR fallido o vacío): aunque
+            // quede texto nativo (p. ej. un pie de página), la imagen puede mostrar datos.
+            let unverified = extracted.is_some_and(|p| p.ocr_failed && !p.ocr);
+            if !hidden && (unread || unverified) && has_ink(&image) {
                 // No se ubicó ningún texto, pero la página muestra algo (p. ej. un escaneo cuyo OCR
                 // no reconoció nada): no se puede verificar que no tenga datos.
                 page_errors.push(number);
+                redactions.clear();
                 hidden = true;
             }
             if hidden {

@@ -46,7 +46,7 @@ fn text_layer_matches_pdfplumber() {
             let layout = read_page(&page);
             let blocks = page_blocks(&layout);
             let got = serde_json::to_value(&blocks).unwrap();
-            let p = anonimizer_core::document::Page { number: 1, blocks, ocr: false };
+            let p = anonimizer_core::document::Page { number: 1, blocks, ocr: false, ocr_failed: false };
             checked += 1;
             if got != want["blocks"] {
                 failures.push(format!("{id} pág {}:\n  rust:   {got}\n  python: {}", i + 1, want["blocks"]));

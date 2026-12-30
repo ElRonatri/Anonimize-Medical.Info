@@ -413,12 +413,16 @@ def _append_redacted(output: Any, data: bytes, doc: Document, redactor: Redactor
                     target, post_rotation = flat[index], rotation
                 bitmap = target.render(scale=scale, may_draw_forms=False, draw_annots=False)
                 image = bitmap.to_pil()
-                if not hidden and unread and _has_ink(image):
+                # La lectura no pudo verificar el escaneo de esta página (OCR fallido o vacío): aunque
+                # quede texto nativo (p. ej. un pie de página), la imagen puede mostrar datos.
+                unverified = extracted is not None and extracted.ocr_failed and not extracted.ocr
+                if not hidden and (unread or unverified) and _has_ink(image):
                     # No se ubicó ningún texto, pero la página muestra algo (p. ej. un escaneo cuyo
                     # OCR no reconoció nada): no se puede verificar que no tenga datos.
                     log.warning("Página %s con contenido visible y sin texto verificable", first_page + index + 1)
                     report["page_errors"].append(first_page + index + 1)
                     report["pages_hidden"] += 1
+                    redactions = []
                     hidden = True
                 if hidden:
                     image.paste((0, 0, 0) if image.mode == "RGB" else 0, (0, 0, *image.size))

@@ -136,7 +136,10 @@ def _load_pdf(name: str, data: bytes, ocr_mode: str, ocr_engine: str,
                     if any(t.strip() for t in lines):
                         page.blocks = [Block("line", text=t) for t in lines]
                         page.ocr = True
+                    else:
+                        page.ocr_failed = True
                 except Exception as exc:
+                    page.ocr_failed = True
                     log_exception(log, "Error de OCR en la página %s", exc, index)
                     doc.warnings.append(f"ocr_error:{index}:{exc}")
             doc.pages.append(page)

@@ -86,7 +86,7 @@ pub fn strip_repeated_lines(doc: &Document) -> Document {
             }
             blocks.push(block.clone());
         }
-        new_pages.push(Page { number: page.number, blocks, ocr: page.ocr });
+        new_pages.push(Page { number: page.number, blocks, ocr: page.ocr, ocr_failed: page.ocr_failed });
     }
     Document { name: doc.name.clone(), pages: new_pages, warnings: doc.warnings.clone(), ocr_engine: None }
 }

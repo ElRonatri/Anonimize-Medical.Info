@@ -74,6 +74,7 @@ fn strip_repeated_lines_keeps_python_behaviour() {
         number: n,
         blocks: vec![Block::line("CLÍNICA EJEMPLO"), Block::line(format!("texto {n}")), Block::line(if n == 1 { "uno" } else { "otro" }), Block::line(footer)],
         ocr: false,
+        ocr_failed: false,
     };
     let d = Document { pages: vec![page(1, "Página 1"), page(2, "Página 2"), page(3, "Página 3")], ..Default::default() };
     let out = render::strip_repeated_lines(&d);
