@@ -506,10 +506,13 @@ fn context_ocr(c: &mut Collector, t: &Text) {
 }
 
 /// Entrega de turno: «Cama 3: agustina castro pérez, RUT [RUN_CL_3]. Dg: …». Lo que va entre el
-/// número de cama y la coma antes de un identificador es el paciente, con o sin mayúsculas.
+/// número de cama y el identificador es el paciente, con o sin mayúsculas, y con cualquier separador
+/// o ninguno («; RUT», « RUT», « - RUT», «| RUT»). Las palabras del identificador no son del nombre.
 static BED_RE: LazyLock<Regex> = LazyLock::new(|| {
+    let id = r"(?:rut|run|ci|dni|ficha)";
+    let word = format!(r"(?!{id}(?![{UP}{LO}]))[{UP}{LO}][{UP}{LO}'’\-]*");
     rx(&format!(
-        r"(?im)^[ \t]*(?:cama|box|pieza|camilla|bed)[ \t]*\d{{1,3}}[a-z]?[ \t]*[:=\-–][ \t]*(?P<name>[{UP}{LO}'’\-]+(?:[ \t]+[{UP}{LO}'’\-]+){{1,5}})[ \t]*,[ \t]*(?:rut|run|ci|dni|ficha|\[|\d)"
+        r"(?im)^[ \t]*(?:cama|box|pieza|camilla|bed)[ \t]*\d{{1,3}}[a-z]?(?![{UP}{LO}\d])[ \t]*[:=\-–.]?[ \t]*(?P<name>{word}(?:[ \t]+{word}){{1,5}})[ \t]*[,;:|/\-–]?[ \t]*(?:{id}(?![{UP}{LO}])|\[|\d)"
     ))
 });
 

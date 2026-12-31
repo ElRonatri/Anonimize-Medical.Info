@@ -440,3 +440,32 @@ def test_names_in_a_shift_handover_are_critical_even_in_lowercase(api, tmp_path)
     hidden = "Cama 1: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Colecistitis aguda.\n"
     assert not [f for f in guard.scan(hidden) if f.rule == "bed_line"]
     assert [f for f in guard.scan("Cama 2: Renata Contreras, RUT [RUN_CL_2].") if f.rule == "bed_line"]
+
+
+SHIFT_RAW = """entrega de turno · Sala 3
+Cama 1: cristóbal tapia kamau{sep}RUT 12.188.838-6. Dg: Colecistitis aguda litiásica.
+Cama 2: renata contreras rodríguez{sep}RUT 17.947.574-K. Dg: Insuficiencia cardíaca.
+Cama 3: agustina carmen castro pérez{sep}RUT 19.683.493-1. Dg: Fractura de radio distal.
+Cama 4: francisco ñancupil rodríguez{sep}RUT 21.038.164-3. Dg: Infección urinaria baja.
+Cama 5: rosa camila gutiérrez figueroa{sep}RUT 18.358.455-3. Dg: Insuficiencia cardíaca.
+"""
+SHIFT_NAMES = ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+               "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"]
+
+
+@pytest.mark.parametrize("sep", [", ", "; ", " ", " - ", " | ", " / ", ": ", ",\t"])
+def test_a_shift_handover_is_not_delivered_with_any_separator(api, tmp_path, sep):
+    """Revisión de Codex 99c072f: «; RUT» o « RUT» en vez de la coma dejaban pasar los cinco nombres."""
+    source = SHIFT_RAW.format(sep=sep)
+    res = api.process_text(source, {"region": "CL"})
+    item, result = res["item"], res["result"]
+    doc = {"id": item["id"], "name": "x", "text": result["text"], "edited": False, "meta": result}
+    target = tmp_path / "turno.txt"
+    out = api.export_document(target, doc, "txt", {})
+    if out.get("ok"):  # sólo se admite si el archivo final no contiene ningún nombre
+        written = target.read_text(encoding="utf-8").lower()
+        assert not any(n in written for n in SHIFT_NAMES), written
+    else:
+        assert out["error"] == "privacy_check_failed" and not target.exists()
+    found = [result["text"][f.start:f.end] for f in guard.scan(result["text"], source) if f.rule == "bed_line"]
+    assert found == [n for n in SHIFT_NAMES if n in result["text"]]
