@@ -380,6 +380,7 @@ CONTEXT_PERSON_PATTERNS = [
     # Sin etiqueta: nombre (dos palabras o más) tras "paciente", una derivación o un parentesco
     # ("derivo a Pedro Álvarez", "su hija Ana Rojas"), o justo antes de un documento de identidad
     # ("Cama 2: Juan Pérez Soto, RUT ...": listados con varios pacientes).
-    re.compile(rf"(?<![\w])(?:{_CONTEXT_WORDS})[ \t]+(?P<name>{_NAME_SEQ_2})"),
+    # (el OCR puede dejar el nombre en la línea siguiente: "derivo a" / "Pedro Álvarez Díaz")
+    re.compile(rf"(?<![\w])(?:{_CONTEXT_WORDS})(?:[ \t]+|[ \t]*\n[ \t]*)(?P<name>{_NAME_SEQ_2})"),
     re.compile(rf"(?<![\w])(?P<name>{_NAME_SEQ_2})[ \t]*[,(\-–]?[ \t]*(?:{_ID_WORDS})(?![\w])"),
 ]

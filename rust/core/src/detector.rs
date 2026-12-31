@@ -464,6 +464,10 @@ pub fn parse_name(raw: &str) -> Vec<String> {
 // --------------------------------------------------------------------------- valores rotulados
 
 static ID_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z]{0,4}[\s.\-]?\d[\dA-Za-z.\-/]*"));
+// Valor rotulado que el OCR dejó ilegible: se oculta igual (falla cerrado).
+static SPACED_ID_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^\d[\d .:\-/]{3,20}[\dkK](?![\dA-Za-z])"));
+static LOOSE_EMAIL_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^[\w.+\-]{3,}[.@][\w.\-]{2,}(?:\s+[a-z]{2,3})?(?![\w])"));
 static GLUED_WORD_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?<=\d)[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}.*$"));
 static PHONE_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\+?\(?\d[\d\s().\-]{5,22}\d"));
 
@@ -535,7 +539,9 @@ const SIGNATURE_RULE: LabelRule = LabelRule { category: "PROFESSIONAL", kind: "n
 
 /// Una pasada por el texto en minúsculas; si la etiqueta queda sola al final de la línea, el
 /// valor se toma de la siguiente. `sink` recibe (regla, valor).
-fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, &str)) {
+/// Devuelve los tramos (bytes) donde va el valor de una etiqueta de nombre.
+fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, &str)) -> Vec<(usize, usize)> {
+    let mut name_spans = vec![];
     let length = text.len();
     let lowered = rules::lower_same_length(text);
     let (regex, active) = &COMBINED[(opts.anonymize_professionals as usize) * 2 + opts.anonymize_addresses as usize];
@@ -555,14 +561,20 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
         let line_end = text[m.end()..].find('\n').map_or(length, |i| m.end() + i);
         let rest = &text[m.end()..line_end];
         let mut value = cut_value(rest);
+        let mut span_end = line_end;
         if value.is_empty() && rest.trim().is_empty() && line_end < length {
             let next_end = text[line_end + 1..].find('\n').map_or(length, |i| line_end + 1 + i);
+            span_end = next_end;
             value = cut_value(&text[line_end + 1..next_end]);
         }
         if !value.is_empty() {
             sink(rule, &value);
+            if rule.kind == "name" {
+                name_spans.push((m.end(), span_end));
+            }
         }
     }
+    name_spans
 }
 
 fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {
@@ -578,9 +590,16 @@ fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {
                 return;
             }
             let unglued = GLUED_WORD_RE.replace(value, "");
-            if let Some(m) = ID_VALUE_RE.find(&unglued).ok().flatten() {
-                if digit_count(m.as_str()) >= 3 {
+            match ID_VALUE_RE.find(&unglued).ok().flatten() {
+                Some(m) if digit_count(m.as_str()) >= 3 => {
                     knowledge.add_value(rule.category, m.as_str().trim_end_matches(['.', '-', '/']), None);
+                }
+                _ => {
+                    if let Some(s) = SPACED_ID_RE.find(value).ok().flatten() {
+                        if digit_count(s.as_str()) >= 5 {
+                            knowledge.add_value(rule.category, s.as_str(), None);
+                        }
+                    }
                 }
             }
         }
@@ -593,6 +612,8 @@ fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {
         }
         "email" => {
             if let Some(m) = rules::EMAIL_RE.find(value).ok().flatten() {
+                knowledge.add_value(rule.category, m.as_str(), None);
+            } else if let Some(m) = LOOSE_EMAIL_RE.find(value).ok().flatten() {
                 knowledge.add_value(rule.category, m.as_str(), None);
             }
         }
@@ -635,7 +656,7 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
         return knowledge.compile();
     }
 
-    extract_labeled(text, opts, &mut |rule, value| register_value(&mut knowledge, rule, value));
+    let labeled_names = extract_labeled(text, opts, &mut |rule, value| register_value(&mut knowledge, rule, value));
 
     let professionals = professional_names(text);
     knowledge.set_professionals(&professionals);
@@ -649,7 +670,8 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
             knowledge.add_name("PERSON", caps.name("name").unwrap().as_str());
         }
     }
-    // Nombres sin etiqueta (por contexto): nunca un profesional ya reconocido.
+    // Nombres sin etiqueta (por contexto): nunca un profesional ya reconocido ni dentro del valor
+    // de una etiqueta de nombre (la etiqueta manda en su propia línea).
     let sig_of = |raw: &str| -> HashSet<String> {
         parse_name(raw).iter().filter(|t| significant_token(t)).map(|t| norm(t)).collect()
     };
@@ -657,7 +679,11 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
         professionals.iter().map(|n| sig_of(n)).filter(|s| !s.is_empty()).collect();
     for pattern in rules::CONTEXT_PERSON_PATTERNS.iter() {
         for caps in pattern.captures_iter(text).map_while(Result::ok) {
-            let name = caps.name("name").unwrap().as_str();
+            let found = caps.name("name").unwrap();
+            if labeled_names.iter().any(|(a, b)| *a <= found.start() && found.start() < *b) {
+                continue;
+            }
+            let name = found.as_str();
             let sig = sig_of(name);
             if !sig.is_empty()
                 && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2)

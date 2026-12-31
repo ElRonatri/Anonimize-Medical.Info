@@ -73,6 +73,10 @@ def _out(text: str, **options) -> str:
     ("La paciente Rosa Tapia Jara refiere cefalea.", "Tapia"),
     ("Contactar al (2) 2333 1430 en horario hábil.", "2333"),
     ("Celular 9 8765 4321.", "8765"),
+    ("Estimado colega: derivo a\nPedro Álvarez Díaz por dolor torácico.", "Álvarez"),
+    # OCR: valor rotulado ilegible (grupos separados, correo sin arroba): se oculta igual
+    ("Cama 3: Ana Mora, RUT 14. 029. 171-4,  Dg: Fractura.", "029"),
+    ("Correo: tomas.munozSsalud cl", "munozSsalud"),
 ])
 def test_unlabelled_identifiers_are_hidden(text, leak):
     assert leak not in _out(text)

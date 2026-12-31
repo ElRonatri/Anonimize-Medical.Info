@@ -90,9 +90,11 @@ def fuzzy_text_pattern(value: str, space: str = r"\s+") -> str:
 
 
 def fuzzy_digits_pattern(value: str) -> str:
-    """Regex para identificadores: tolera puntos, guiones y espacios entre caracteres."""
+    """Regex para identificadores: tolera puntos, guiones, espacios y dos puntos entre
+    caracteres, en cualquier cantidad (el OCR deja "14. 029. 171-4" o "452: 4"), igual que el
+    motor Aho-Corasick."""
     chars = norm_digits(value)
-    return r"[\s.\-/()]?".join(re.escape(c) for c in chars)
+    return r"[\s.\-/():]*".join(re.escape(c) for c in chars)
 
 
 def compile_terms(terms: Iterable[str]) -> re.Pattern[str] | None:
@@ -402,6 +404,10 @@ _ID_VALUE_RE = re.compile(r"^[A-Za-z]{0,4}[\s.\-]?\d[\dA-Za-z.\-/]*")
 # Palabra pegada al final de un identificador por el OCR: "778201Previsión" -> "778201".
 _GLUED_WORD_RE = re.compile(r"(?<=\d)[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}.*$")
 _PHONE_VALUE_RE = re.compile(r"\+?\(?\d[\d\s().\-]{5,22}\d")
+# Valor rotulado que el OCR dejó ilegible: se oculta igual (falla cerrado). Un RUT con los grupos
+# separados ("14. 029. 171-4", "17. 105. 452: 4") o un correo sin arroba ("ana.rojasSsalud cl").
+_SPACED_ID_RE = re.compile(r"^\d[\d .:\-/]{3,20}[\dkK](?![\dA-Za-z])")
+_LOOSE_EMAIL_RE = re.compile(r"^[\w.+\-]{3,}[.@][\w.\-]{2,}(?:\s+[a-z]{2,3})?(?![\w])")
 
 
 def _cut_value(rest: str) -> str:
@@ -448,12 +454,15 @@ def _signature_names(text: str) -> list[str]:
     return names
 
 
-def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> None:
+def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tuple[int, int]]:
     """Una sola pasada (regex combinada y precompilada) sobre el texto completo en minúsculas.
 
     Las reglas no cruzan saltos de línea; si la etiqueta queda sola al final de la línea
     ("Nombre:" + salto), el valor se toma de la línea siguiente.
+
+    Devuelve los tramos de texto donde va el valor de una etiqueta de nombre.
     """
+    name_spans: list[tuple[int, int]] = []
     length = len(text)
     lowered = rules.lower_same_length(text)
     regex, active = rules.combined_rules(bool(opts.anonymize_professionals),
@@ -472,11 +481,16 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> None:
         line_end = length if line_end < 0 else line_end
         rest = text[m.end():line_end]
         value = _cut_value(rest)
+        span_end = line_end
         if not value and not rest.strip() and line_end < length:
             next_end = text.find("\n", line_end + 1)
-            value = _cut_value(text[line_end + 1: length if next_end < 0 else next_end])
+            span_end = length if next_end < 0 else next_end
+            value = _cut_value(text[line_end + 1: span_end])
         if value:
             _register_value(knowledge, rule, value)
+            if rule.kind == "name":
+                name_spans.append((m.end(), span_end))
+    return name_spans
 
 
 _SIGNATURE_RULE = rules.LabelRule("PROFESSIONAL", "name", ())
@@ -496,6 +510,8 @@ def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> 
         m = _ID_VALUE_RE.match(_GLUED_WORD_RE.sub("", value))
         if m and sum(c.isdigit() for c in m.group(0)) >= 3:
             knowledge.add_value(rule.category, m.group(0).rstrip(".-/"))
+        elif (s := _SPACED_ID_RE.match(value)) and sum(c.isdigit() for c in s.group(0)) >= 5:
+            knowledge.add_value(rule.category, s.group(0))
     elif kind == "phone":
         for m in _PHONE_VALUE_RE.finditer(value):
             if sum(c.isdigit() for c in m.group(0)) >= 7:
@@ -504,6 +520,8 @@ def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> 
         m = rules.EMAIL_RE.search(value)
         if m:
             knowledge.add_value(rule.category, m.group(0))
+        elif loose := _LOOSE_EMAIL_RE.match(value):
+            knowledge.add_value(rule.category, loose.group(0))
     elif kind == "address":
         if any(c.isalpha() for c in value) and len(value) >= 3:
             knowledge.add_value(rule.category, value)
@@ -569,7 +587,7 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
             knowledge.add_custom(term)
         return knowledge.compile()
 
-    _extract_labeled(knowledge, text, opts)
+    labeled_names = _extract_labeled(knowledge, text, opts)
 
     professionals = _professional_names(text)
     knowledge.set_professionals(professionals)
@@ -580,10 +598,13 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
         for m in pattern.finditer(text):
             knowledge.add_name("PERSON", m.group("name"))
     # Nombres sin etiqueta (por contexto): nunca un profesional ya reconocido ("Médico tratante:
-    # Dr. Andrés Valenzuela Ortiz RUT ..."), aunque esté junto a un RUT.
+    # Dr. Andrés Valenzuela Ortiz RUT ..."), aunque esté junto a un RUT, ni un trozo de un nombre
+    # ya rotulado ("Paciente: Pérez, Juan RUT ..."): la etiqueta manda en su propia línea.
     pro_tokens = [{norm(t) for t in parse_name(n) if _significant(t)} for n in professionals]
     for pattern in rules.CONTEXT_PERSON_PATTERNS:
         for m in pattern.finditer(text):
+            if any(a <= m.start("name") < b for a, b in labeled_names):
+                continue
             sig = {norm(t) for t in parse_name(m.group("name")) if _significant(t)}
             if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
                 knowledge.add_name("PERSON", m.group("name"))

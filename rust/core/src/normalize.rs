@@ -73,7 +73,7 @@ pub fn fuzzy_digits_pattern(value: &str) -> String {
     let mut out = String::new();
     for (i, c) in norm_digits(value).chars().enumerate() {
         if i > 0 {
-            out.push_str(r"[\s.\-/()]?");
+            out.push_str(r"[\s.\-/():]*");
         }
         escape_char(c, &mut out);
     }
@@ -114,7 +114,7 @@ mod tests {
         assert_eq!(lookup_key("Pérez, Ana"), "perez ana");
         assert_eq!(lookup_key("01-02.2020"), "01/02/2020");
         assert_eq!(fuzzy_text_pattern("Ana Ñ.", SPACE), r"[aáàäâ][nñ][aáàäâ]\s+[nñ][/.\-]");
-        assert_eq!(fuzzy_digits_pattern("1.2-3"), r"1[\s.\-/()]?2[\s.\-/()]?3");
+        assert_eq!(fuzzy_digits_pattern("1.2-3"), r"1[\s.\-/():]*2[\s.\-/():]*3");
     }
 
     #[test]

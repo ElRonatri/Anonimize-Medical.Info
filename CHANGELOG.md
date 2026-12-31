@@ -24,7 +24,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   («(2) 2333 1430») y celulares chilenos sin prefijo («9 8765 4321»). Los profesionales
   reconocidos y descriptores clínicos («Paciente Diabético Tipo 2») no se ocultan. En el corpus
   sintético la sensibilidad global pasó de 71,7 % a 99,6 % sin perder información clínica.
-  13 casos de `rust/golden` (campo esperado) se actualizaron: antes mostraban esas fugas.
+  Dentro del valor de una etiqueta de nombre manda la etiqueta. Un caso de `rust/golden` (campo
+  esperado) se actualizó: antes dejaba visible «su hija Bernardita Quiroga».
+- Valores rotulados que el OCR deja ilegibles se ocultan igual (falla cerrado): RUT con los grupos
+  separados («14. 029. 171-4», «452: 4») y correos sin arroba («ana.rojasSsalud cl»). Los dos
+  motores de búsqueda (regex y Aho-Corasick) toleran ahora los mismos separadores dentro de un
+  identificador, incluidos «:» y varios seguidos. Un nombre que el OCR deja en la línea siguiente
+  a «derivo a» / «su hija» también se detecta.
 - Publicación de releases (`scripts/publish_release.sh`, Python y Rust): un error transitorio al
   consultar el tag (p. ej. HTTP 503) se tomaba como «el tag no existe» y podía publicar con un tag
   de otro commit; ahora el tag y el release se consultan una vez, cualquier error aborta sin

@@ -430,7 +430,7 @@ pub static CONTEXT_PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let seq2 = name_seq_2();
     vec![
         // Sin etiqueta: tras «paciente», una derivación o un parentesco, o antes de un RUT/DNI.
-        re(&format!(r"(?<![\w])(?:{})[ \t]+(?P<name>{seq2})", context_words())),
+        re(&format!(r"(?<![\w])(?:{})(?:[ \t]+|[ \t]*\n[ \t]*)(?P<name>{seq2})", context_words())),
         re(&format!(r"(?<![\w])(?P<name>{seq2})[ \t]*[,(\-–]?[ \t]*(?:{ID_WORDS})(?![\w])")),
     ]
 });
