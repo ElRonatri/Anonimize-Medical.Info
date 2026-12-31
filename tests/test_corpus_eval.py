@@ -269,3 +269,12 @@ def test_the_final_pdf_hides_unknown_names_and_damaged_ruts(line, leaks):
 def test_kinship_followed_by_clinical_text_is_kept(sentence):
     out = anonymize_document(load_text(sentence, "x.txt"), {"region": "CL"})["text"]
     assert out.replace("- **", "").replace(":**", ":").strip() == sentence  # sólo cambia el formato Markdown
+
+
+def test_mobile_cl_single_block():
+    for phone in ("56 9 48142336", "56  9  48142336"):
+        out = _out(f"Contactar al {phone}, PA 120/80.")
+        assert "Contactar al [TELEFONO_1], PA 120/80." in out
+    for value in ("156 9 48142336", "56 9 481423369", "56 9 48142336.5", "56 9\n48142336"):
+        assert value in _out(value)
+    assert "48142336" in _out("56 9 48142336", region="ES")

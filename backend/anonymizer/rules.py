@@ -295,6 +295,9 @@ ID_PATTERNS = [
     re.compile(r"(?<![\w])[A-Z][AEIOUX][A-Z]{2}\d{6}[HM][A-Z]{5}[A-Z\d]\d(?![\w])"),
 ]
 
+# Celular chileno sin +, con el número local en un solo bloque.
+MOBILE_CL_RE = re.compile(r"(?<![\w+.,-])56[ \t]+9[ \t]+[0-9]{8}(?!\w|[.,-]\d)")
+
 PHONE_PATTERNS = [
     re.compile(r"(?<![\w+])\+\d{1,3}[\s.\-]?(?:\(?\d{1,4}\)?[\s.\-]?){2,5}\d{2,4}(?![\w])"),
     re.compile(r"(?<![\w])\(\d{3}\)\s?\d{3}[\-.\s]\d{4}(?![\w])"),
