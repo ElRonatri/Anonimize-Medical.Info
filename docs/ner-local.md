@@ -30,10 +30,17 @@ Diferencia de NER 0,8 frente a reglas, en puntos de sensibilidad:
 ## Lo que se corrigió en esta fase
 
 1. **Daño clínico causado por la NER.** Antes de corregirlo, la NER ocultaba «Bloqueo de Rama
-   Derecha» y «Maniobra de Valsalva»: 201 valores clínicos más perdidos (764 frente a 563). Se
-   agregaron `bloqueo`, `rama` y `maniobra` al léxico clínico
-   (`backend/anonymizer/data/clinical_terms.txt`). Ahora la NER no pierde ningún valor clínico
-   más que las reglas. El motor Rust lee el mismo archivo y sus pruebas golden siguen pasando.
+   Derecha» y «Maniobra de Valsalva»: 201 valores clínicos más perdidos (764 frente a 563).
+   - Primer intento (`0a8f9e7`): agregar `bloqueo`, `rama` y `maniobra` al léxico clínico general.
+     **Era una regresión** (revisión de Codex): ese léxico también lo usan las reglas, y «su madre
+     renata rama» o «rama flores» quedaban visibles sin NER. Se revirtió.
+   - Ahora el filtro vive solo en la pasada NER (`backend/anonymizer/ner.py`): frases
+     (`bloqueo de rama`, `maniobra de`) y lateralidad (`derecha`, `izquierda`…), porque el modelo
+     también devuelve el trozo «Rama Derecha».
+   - Resultado: la NER no pierde ningún valor clínico más que las reglas, y «renata rama» se oculta
+     con y sin NER (pruebas en Python y Rust).
+   - Si el paciente se apellida «Rama», la propagación del nombre también oculta esa palabra en
+     «Bloqueo de Rama Derecha». Es la prioridad de privacidad y se mantiene.
 2. **Métrica rota en `scripts/eval_ner.py`.** Daba 21,7 % con y sin NER. Ver la corrección en
    `docs/ner.md`. Ahora: ES 91,7 %, EN 90,0 %.
 

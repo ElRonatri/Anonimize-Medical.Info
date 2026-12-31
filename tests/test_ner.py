@@ -30,6 +30,11 @@ def run(text: str, **options) -> dict:
     ("Ñuñoa Teléfono", None),  # palabras de etiqueta (vía stop)
     ("Médico tratante: Dra. Carolina Ibáñez Reyes", "Carolina Ibáñez Reyes"),  # tramo dentro del span
     ("Derivada desde el Servicio de Urgencia del Hospital del Salvador", None),
+    ("Bloqueo de Rama Derecha", None),  # frase clínica (sólo en la pasada NER)
+    ("Maniobra de Valsalva", None),
+    ("Rama Derecha", None),  # el modelo también devuelve sólo este trozo
+    ("Renata Rama", "Renata Rama"),  # «rama» suelta no es clínica: es un apellido
+    ("Rama Flores", "Rama Flores"),
 ])
 def test_clean_person(raw, expected):
     stop = frozenset(detector._NON_NAME_NORM)
@@ -191,5 +196,19 @@ def test_without_the_clinical_filter_the_damage_is_detected(fuzz_runs, monkeypat
     """Control: si se quita el léxico clínico, la métrica muestra el daño (no es ciega)."""
     fuzz, _, with_ner = fuzz_runs
     monkeypatch.setattr(ner, "clinical_terms", lambda: frozenset())
+    monkeypatch.setattr(ner, "CLINICAL_PHRASES", ())
+    monkeypatch.setattr(ner, "NER_ONLY_TERMS", frozenset())
     unfiltered = fuzz(300, options={"region": "CL", "ner": True})
     assert unfiltered["detection"]["clinical_damage"] > with_ner["detection"]["clinical_damage"]
+
+
+@pytest.mark.parametrize("ner_on", [False, pytest.param(True, marks=needs_model)])
+def test_rama_is_a_name_and_bloqueo_de_rama_a_diagnosis(ner_on):
+    """Revisión de Codex 0a8f9e7: «rama» en el léxico general dejaba visible «renata rama» sin NER."""
+    for line, leak in (("Acude con su madre renata rama para control.", "renata rama"),
+                       ("Acude con su madre rama flores para control.", "rama flores")):
+        out = run(line, region="CL", ner=ner_on)["text"]
+        assert leak not in out.lower(), out
+    dx = "Paciente con Bloqueo de Rama Derecha. Maniobra de Valsalva negativa."
+    out = run(dx, region="CL", ner=ner_on)["text"]
+    assert "Bloqueo de Rama Derecha" in out and "Maniobra de Valsalva" in out, out
