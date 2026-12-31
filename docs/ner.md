@@ -40,6 +40,15 @@ memoria no se multiplica por procesos.
 \* `scripts/eval_ner.py`: 60 notas sintéticas por idioma con nombres sin etiqueta y términos
 clínicos en mayúscula, umbral 0,8, con el filtro clínico.
 
+> **Corrección (fase 5).** `scripts/eval_ner.py` juntaba las 60 notas en un solo documento. Desde que
+> los profesionales se conservan por defecto, el nombre de pila de un profesional («kinesiólogo
+> Joaquín Ossandón») contaba como fuga del «Joaquín» de otra nota, y la cobertura caía a 21,7 %
+> con y sin NER. Ahora cada nota se evalúa por separado y se ocultan también los profesionales.
+> Resultado actual con `xx_ent_wiki_sm`, umbral 0,8: **ES 91,7 %** (reglas solas 63,3 %) y
+> **EN 90,0 %** (reglas solas 36,7 %), con 0 falsos positivos. Sin el filtro clínico: 19 y 9 falsos
+> positivos. Las cifras de la tabla son de la medición anterior; los otros dos modelos no se
+> volvieron a medir. Medición sobre 10 000 documentos con variaciones en `docs/ner-local.md`.
+
 - `es_core_news_sm` se descartó por su **licencia GPL-3.0** (entrenado con AnCora), incompatible
   con distribuir el ejecutable bajo MIT sin más trámite; además no mejoró los resultados.
 - `xx_ent_wiki_sm` cubre ambos idiomas con un solo modelo (MIT). Su tokenizador multilingüe ocupa

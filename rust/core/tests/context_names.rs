@@ -40,6 +40,9 @@ fn unlabelled_identifiers_are_hidden() {
         // nombres que no están en ninguna lista, extranjeros, compuestos o en minúscula
         ("Acude con su madre renata Flores para control de salud.", "renata"),
         ("Acude con su madre renata flores para control de salud.", "flores"),
+        // revisión de Codex 0a8f9e7: «rama» es un apellido, no un término clínico suelto
+        ("Acude con su madre renata rama para control.", "rama"),
+        ("Acude con su madre rama flores para control.", "flores"),
         ("Acompañado por kwame mensah boateng, vecino.", "mensah"),
         ("Se informa a su hija, maría de los ángeles soto.", "ángeles"),
         ("Se conversa con familiar responsable: ignacio errázuriz", "errázuriz"),

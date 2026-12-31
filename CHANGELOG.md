@@ -28,6 +28,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   portapapeles pasa siempre por esa verificación en el backend. Los lotes se verifican completos antes de
   escribir el primer archivo. La escritura es atómica (temporal y renombrado). Ver
   `docs/verificacion-independiente.md`.
+- NER local (prueba de concepto): `scripts/eval_ner_fuzz.py` compara reglas con reglas + NER
+  sobre el corpus con variaciones. Resultados en `docs/ner-local.md`. La pasada NER descarta
+  frases clínicas («Bloqueo de Rama Derecha», «Maniobra de Valsalva») sin tocar el léxico de
+  las reglas, para no dejar visibles apellidos como «Rama».
+- `scripts/eval_ner.py` evalúa cada nota por separado. Antes, el nombre de un profesional
+  conservado contaba como fuga en otra nota.
+- Fuzzing de privacidad: generador de documentos sintéticos con variaciones (mayúsculas,
+  minúsculas, sin tildes, separadores, ruido de OCR, espacios, valores partidos) y anotación por
+  posición, con métricas de sensibilidad, precisión, F1/F2, fugas de punta a punta y conservación
+  clínica, con controles. Línea base con 10 000 casos en `docs/fuzzing-privacidad.md`.
 - Release de la versión Rust (experimental): workflow manual `release-rust.yml` que compila y
   prueba las variantes `rust` y `rust-ocr` y las publica como prerelease `rust-vX.Y.Z` con
   `SHA256SUMS.txt`, sin reemplazar al release de Python. Ver `docs/release.md`.
@@ -46,6 +56,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - CI de Windows (Rust): la variante `rust` prueba el OCR con el Tesseract del sistema (instalado
   sólo en el runner, no se empaqueta) y las sondas de una sola copia y de memoria corren en las
   dos variantes.
+
+### Rendimiento
+- Rust con OCR (RapidOCR): sin el «memory pattern» de ONNX Runtime, el pico de memoria baja unos
+  70 MB por proceso desde la segunda página de un lote (580 → 507 MB a 200 ppp en Linux) y se
+  retienen 34 MB menos. El texto y las coordenadas reconocidas son idénticos (50 comparaciones
+  exactas). Medición reproducible con `scripts/bench_ocr_rust.py`; ver `docs/rendimiento-rust.md`.
 
 ### Seguridad
 - Detección (Python y Rust, mismo comportamiento): nombres sin etiqueta tras «paciente», una
