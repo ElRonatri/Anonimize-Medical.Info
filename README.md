@@ -10,6 +10,9 @@ epicrisis, informes, etc.), **anonimiza los datos del paciente** y devuelve el r
 - **Idiomas:** español e inglés, tanto en la interfaz como en la detección de datos.
 - **Privacidad:** todo se procesa localmente. No se guarda contenido clínico en disco salvo que
   uses el botón *Guardar*.
+- **Versión Rust (experimental):** la misma interfaz con ventana Tauri y el motor reescrito en
+  Rust, sin Python. Se publica aparte como *prerelease*. La versión Python sigue siendo la
+  principal. Ver [Versión Rust + Tauri](#versión-rust--tauri-experimental).
 
 ## Funciones
 
@@ -243,6 +246,74 @@ npm run build && npm run test:e2e          :: interfaz en Chromium: teclado, avi
 - **CI** (`.github/workflows/ci.yml`): lint, tipos, pruebas en Python 3.10/3.12/3.13, build y
   pruebas de interfaz del frontend, y build de Windows con autoprueba y sonda de privacidad en disco.
 
+## Versión Rust + Tauri (experimental)
+
+Reescritura optativa en `rust/`: la misma interfaz React en una ventana **Tauri** (WebView2) y
+todo el motor en Rust, sin Python. Plan en [docs/plan-rust.md](docs/plan-rust.md), decisiones y
+mediciones en [docs/rust-notas.md](docs/rust-notas.md) y
+[docs/rendimiento-rust.md](docs/rendimiento-rust.md).
+
+**Estado:** experimental. Se publica como *prerelease* con tag `rust-vX.Y.Z` (la primera es
+`rust-v1.6.0`) y no reemplaza al release de Python como «latest». No está validada para uso
+clínico. Falta una revisión manual de la app en Windows (diálogos, portapapeles, arrastrar archivos).
+
+| Variante | Incluye | Tamaño en Windows* |
+|---|---|---:|
+| `windows-rust` | motor, exportación, pdfium; OCR con el Tesseract instalado en el equipo | 20 MB |
+| `windows-rust-ocr` | + RapidOCR (onnxruntime y los mismos modelos ONNX que Python) | 68 MB |
+
+\* Medido por el CI. Como referencia, Python `base` ocupa 74 MB y Python `ocr` 311 MB.
+
+### Diferencias con la versión Python
+
+- **Mismo resultado:** cada parte se compara con salidas «doradas» del motor Python
+  (`rust/golden/`): texto anonimizado, entidades, lectura de PDF y tablas, PDF censurado y OCR.
+- **Sin NER:** spaCy no existe en Rust. La versión Rust informa `ner.available = false` y la
+  interfaz oculta la opción. No hay variante `rust-ner`.
+- **Reglas embebidas:** las reglas por país van dentro del ejecutable. `ANONIMIZE_RULES_DIR`
+  (reglas externas) no existe en Rust.
+- **Lotes en hilos** (no procesos, salvo el OCR aislado), con las mismas reglas que Python para
+  decidir cuándo usar paralelo y para «Ahorro de recursos».
+- **PDF censurado:** lo escribe un módulo propio, solo con imágenes JPEG (sin texto, metadatos ni
+  anotaciones). Los marcadores usan una fuente de mapa de bits propia y se ven más pixelados.
+- Diferencias menores de Unicode (`\s` en 4 caracteres de control, `isalpha` fuera del alfabeto
+  latino). No aparecen en documentos reales; detalle en `docs/rust-notas.md`.
+
+### Compilar y probar
+
+Requisitos: Rust estable, Node.js 18+ (para la interfaz) y, en Windows, WebView2. Para las pruebas
+de PDF y OCR hacen falta pdfium y, opcionalmente, los motores de OCR. El CI usa la pdfium de
+`pypdfium2` y los modelos y onnxruntime del paquete `rapidocr` de Python.
+
+```bash
+cd frontend && npm ci && npm run build && cd ..      # interfaz que se incrusta en la ventana
+cd rust
+cargo test --release                                 # motor, PDF, OCR y API (sin la ventana)
+cargo test --release --all-features                  # + RapidOCR
+cargo clippy --all-targets --all-features -- -D warnings
+cargo build --release -p anonimize-medical           # ventana Tauri (anonimize-medical.exe)
+cargo build --release -p anonimize-medical --features rapidocr   # variante rust-ocr
+./target/release/anonimize-medical --self-test       # autoprueba sin abrir la ventana
+```
+
+Variables de entorno útiles:
+
+| Variable | Para qué |
+|---|---|
+| `ANONIMIZE_PDFIUM` | ruta de la biblioteca pdfium (si no, se busca junto al ejecutable o en el sistema) |
+| `ANONIMIZE_OCR_MODELS`, `ANONIMIZE_ONNXRUNTIME` | modelos ONNX y onnxruntime de RapidOCR |
+| `ANONIMIZE_REQUIRE_PDFIUM=1`, `ANONIMIZE_REQUIRE_OCR=1` | las pruebas fallan, en vez de omitirse, si falta pdfium u OCR (así corre el CI) |
+| `ANONIMIZE_DATA_DIR` | carpeta de preferencias (la autoprueba no escribe nada) |
+
+- Las pruebas doradas **no** se regeneran en el CI. Si cambia el motor Python, se regeneran a
+  mano con `scripts/golden_rust.py` y `scripts/golden_pdf.py`. No regeneres `rust/golden`
+  completo para arreglar un caso: edita solo el campo puntual de `ocr.jsonl` o `pdf.jsonl`.
+- El job «Rust» del CI (Ubuntu) corre pruebas, clippy, la compilación de la ventana y la
+  autoprueba con Tesseract y con RapidOCR. En `main`, el CI compila además las dos variantes de
+  Windows con autoprueba y sondas de privacidad y de memoria.
+- Para publicar: *Actions → Release Rust* (ensayo por defecto, publicación sólo a mano). Ver
+  [docs/release.md](docs/release.md#versión-rust-experimental).
+
 ## Estructura
 
 ```
@@ -265,6 +336,13 @@ backend/
     data/               léxico clínico para el NER (editable)
     parallel.py         extracción en procesos paralelos (progreso, cancelación)
 frontend/               React + Tailwind (Vite)
+rust/                   versión Rust + Tauri (experimental)
+  core/                 motor de anonimización (mismas reglas que backend/anonymizer)
+  pdf/                  lectura de PDF/TXT y PDF censurado (pdfium)
+  ocr/                  OCR (Tesseract y, con la feature rapidocr, RapidOCR)
+  api/                  API con los mismos comandos que backend/api.py
+  app/                  ventana Tauri
+  golden/               salidas del motor Python para comparar
 tests/                  pruebas (pytest); fixtures/ y golden/ para regresión
 .github/workflows/      CI
 scripts/make_samples.py PDFs de ejemplo ficticios
@@ -298,5 +376,9 @@ Spanish and English documents, and returns Markdown or plain text ready to copy.
 locally. Supports batch processing, offline OCR (Tesseract or RapidOCR), export to Markdown, text, Word and
 JSON, and an exceptions list. Build with `build.bat` (`--ocr` / `--tesseract` to bundle OCR). Always review
 the output before sharing.
+
+An experimental Rust + Tauri rewrite lives in `rust/` (same UI, no Python, smaller executables:
+20 MB / 68 MB with RapidOCR). It is published separately as a `rust-vX.Y.Z` prerelease, has no
+NER, and is checked against golden outputs of the Python engine. Not validated for clinical use.
 
 Licensed under the [MIT License](LICENSE).
