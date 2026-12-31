@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import itertools
 import logging
 import re
 import sys
@@ -643,6 +644,41 @@ Validado por | Camila Soto
 Control de signos vitales — cada 4 horas
 Dolor abdominal — Colecistitis aguda
 Fiebre persistente — Neumonía grave
+"""
+    found = [f for f in guard.scan(clean) if f.rule.startswith("record")]
+    assert not found, [(f.rule, clean[f.start:f.end]) for f in found]
+
+
+@pytest.mark.parametrize("order", ["".join(p) for p in itertools.permutations("CNDE")])
+def test_a_shift_handover_is_blocked_in_any_column_order(order, tmp_path):
+    """Revisión de Codex 4b70ee3: las 24 permutaciones de cama (C), nombre (N), diagnóstico (D) y
+    edad (E) separadas por « | ». Ningún nombre llega a TXT, Markdown, JSON, DOCX ni a la copia."""
+    from api import Api
+
+    cell = {"C": "Cama {i}", "N": "{n}", "D": "{d}", "E": "54 años"}
+    source = _rec_rows(lambda i, n, r, d: " | ".join(cell[k] for k in order).format(i=i, n=n, d=d) + "\n")
+    api = Api()
+    res = api.process_text(source, {"region": "CL"})
+    text = res["result"]["text"]
+    doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": False, "meta": res["result"]}
+    for fmt in ["txt", "md", "json", "docx"]:
+        target = tmp_path / f"turno.{fmt}"
+        out = api.export_document(target, doc, fmt, {})
+        if out.get("ok"):
+            parts, _, _ = file_guard.parts(fmt, target.read_bytes())
+            assert not _rec_leaked("\n".join(t for _, t in parts)), (order, fmt)
+    out = api.copy_to_clipboard(text, {"document": {"id": doc["id"]}})
+    assert not (out.get("ok") and _rec_leaked(text)), order
+
+
+def test_diagnoses_before_a_field_that_is_not_a_name_do_not_alert():
+    clean = """Cama 3: Neumonía adquirida, en tratamiento.
+Cama 4 | Fractura de cadera | control radiográfico
+Cama 5 | Asma | paciente estable
+Cama 6 | Colecistitis aguda | [PACIENTE_1] | 54 años
+Cama 7: Infección urinaria, sin cambios
+Cama 8 | Neumonía grave | Insuficiencia cardíaca | hemodinamia estable
+Cama 9 | Asma | control en policlínico
 """
     found = [f for f in guard.scan(clean) if f.rule.startswith("record")]
     assert not found, [(f.rule, clean[f.start:f.end]) for f in found]

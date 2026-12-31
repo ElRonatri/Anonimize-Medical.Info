@@ -211,6 +211,11 @@ por separador (segunda revisión de Codex sobre `b725596`):
   un signo (no un punto: «Dolor abdominal. Cama 3» no alerta).
 - Un número escrito como letra por OCR («Carna l:») exige un signo de campo detrás; así «Camila»
   no se lee como «Cama 1».
+- Hasta dos diagnósticos antes del nombre dentro del mismo registro se saltan («Cama 1 |
+  Colecistitis aguda | nombre»). El registro no se mezcla con otro: el segmento termina en la cama
+  siguiente. Tras un diagnóstico el campo se exige más estricto (ninguna palabra común, clínica ni
+  de estado), para que «hemodinamia estable» no alerte. Probadas las 24 permutaciones de cama,
+  nombre, diagnóstico y edad (revisión de Codex `4b70ee3`).
 - **Cruce con el original.** Los nombres que estas reglas encuentran en las filas del documento
   original se buscan también en la salida, palabra por palabra. Así se detecta una lista corta
   («nombre — diagnóstico» en dos filas) aunque la salida la una en un párrafo y pierda la
@@ -226,7 +231,7 @@ ninguno. Paridad Python/Rust: 2 406 casos, 0 distintos.
 
 Pruebas de punta a punta (procesar, exportar y releer) en Python y Rust, con todas las
 disposiciones que encontró Codex y filas sin nombre como control. En 10 000 documentos sintéticos,
-los TXT con fuga bajan de 654 a 409 y ningún documento limpio queda bloqueado.
+los TXT con fuga bajan de 654 a 407 y ningún documento limpio queda bloqueado.
 
 Limitación: el motor de anonimización sigue sin ocultar esos nombres. El verificador evita que se
 entreguen; corregirlo en el motor queda para el PR de mejoras de reglas.
