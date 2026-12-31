@@ -37,7 +37,7 @@ import json
 import math
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -65,7 +65,7 @@ def leaks(value: str, category: str, output: str) -> bool:
 
 
 ENGINES = ("real", "identity", "oracle", "everything")
-VERDICTS = ("block", "review", "pass")
+VERDICTS = ("block", "review", "pass", "error")
 
 
 def _document(case: dict[str, Any]):
@@ -162,18 +162,48 @@ def evaluate_case(case: dict[str, Any], engine: str = "real", options: dict[str,
     clinical_kept = sum(1 for c in case["clinical"]
                         if present(case["pages"][c["page"] - 1][c["start"]:c["end"]], "CLINICAL", output))
     leaked = any(g["leak"] for g in gold)
-    guard_verdict = None
+    guard_verdict = delivery = None
+    delivered_leak = False
     try:
         from anonymizer import guard
     except ImportError:
         guard = None  # la segunda capa todavía no está en esta rama
     if guard is not None:
-        guard_verdict = guard.verdict(guard.scan(output, "\n".join(case["pages"])))
+        source = "\n".join(case["pages"])
+        findings = guard.scan(output, source)
+        guard_verdict = "error" if any(f.rule == "guard_error" for f in findings) else guard.verdict(findings)
+        delivery, delivered_leak = _export_txt(output, source, case)
     return {"id": case["id"], "kind": case["kind"], "noise": case["noise"], "gold": gold,
             "pred_true": pred_true, "pred_false": pred_false, "hidden_chars": hidden_chars,
             "hidden_gold_chars": hidden_gold_chars, "clinical_damage": clinical_damage,
             "clinical_kept": clinical_kept, "clinical_total": len(case["clinical"]), "leaked": leaked,
-            "guard": guard_verdict}
+            "guard": guard_verdict, "delivery": delivery, "delivered_leak": delivered_leak}
+
+
+def _export_txt(output: str, source: str, case: dict[str, Any]) -> tuple[str, bool]:
+    """Entrega verificada: escribe el TXT con la misma vía que la aplicación (`Api._write`, con la
+    segunda capa), en una carpeta temporal que se borra, y relee el archivo. Devuelve el resultado
+    («written», el código de error o «error») y si el archivo releído contiene alguna fuga."""
+    import logging
+    import tempfile
+
+    try:
+        import api as api_mod
+    except ImportError:
+        return "unavailable", False
+    logging.disable(logging.WARNING)  # los avisos de la aplicación no aportan aquí
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "salida.txt"
+        try:
+            res = api_mod.Api._write(target, "txt", output, None, {}, source)
+        except Exception:  # noqa: BLE001 — un fallo cuenta como error, no como entrega
+            return "error", False
+        if not res.get("ok"):
+            return str(res.get("error") or "error"), False
+        written = target.read_text(encoding="utf-8")
+    leak = any(leaks(case["pages"][s["page"] - 1][s["start"]:s["end"]], s["category"], written)
+               for s in case["spans"])
+    return "written", leak
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -247,12 +277,19 @@ def summarize(results: list[dict[str, Any]], seconds: float = 0.0) -> dict[str, 
         caught = [r for r in leaked_docs if r["guard"] not in (None, "pass")]
         out["second_layer"] = {
             "leaked_documents": len(leaked_docs), "stopped": len(caught),
-            "delivered_with_leak": len(leaked_docs) - len(caught),
+            # Estimación sobre el texto: guard.scan, sin escribir ni releer archivos.
+            "text_estimate_passed_with_leak": len(leaked_docs) - len(caught),
             "clean_documents_stopped": sum(1 for r in clean_docs if r["guard"] not in (None, "pass")),
             "clean_documents": len(clean_docs),
-            # «block»: hallazgo crítico; «review»: alerta pendiente (también detiene la entrega)
+            # «block»: hallazgo crítico; «review»: alerta pendiente; «error»: falla del verificador
             "leaked_by_verdict": {v: sum(1 for r in leaked_docs if r["guard"] == v) for v in VERDICTS},
             "clean_by_verdict": {v: sum(1 for r in clean_docs if r["guard"] == v) for v in VERDICTS},
+            # Entregas verificadas: TXT escrito por Api._write y releído.
+            "txt_export": {
+                "leaked": dict(Counter(r["delivery"] for r in leaked_docs)),
+                "clean": dict(Counter(r["delivery"] for r in clean_docs)),
+                "written_with_leak": sum(1 for r in results if r["delivered_leak"]),
+            },
         }
     return out
 
@@ -308,9 +345,12 @@ def main(argv: list[str]) -> int:
           f" · clínico conservado {m['clinical']['rate']:.2%}")
     if "second_layer" in m:
         s = m["second_layer"]
-        print(f"Segunda capa: detiene {s['stopped']} de {s['leaked_documents']} con fuga · entregados con fuga "
-              f"{s['delivered_with_leak']} · limpios detenidos {s['clean_documents_stopped']}"
-              f" de {s['clean_documents']}")
+        print(f"Segunda capa (estimación sobre el texto): detiene {s['stopped']} de {s['leaked_documents']}"
+              f" con fuga · pasarían con fuga {s['text_estimate_passed_with_leak']} · limpios detenidos"
+              f" {s['clean_documents_stopped']} de {s['clean_documents']}")
+        x = s["txt_export"]
+        print(f"TXT escritos y releídos: con fuga {x['written_with_leak']} · documentos con fuga {x['leaked']}"
+              f" · limpios {x['clean']}")
     head = f"{'':<16} {'Datos':>7} {'VP':>7} {'Parcial':>7} {'FN':>6} {'Sensib.':>7} {'IC 95 %':<15} {'Fugas':>6}"
     for title, key in (("Categoría", "per_category"), ("Plantilla", "per_kind"), ("Variación", "per_noise")):
         print(f"\n{title}\n{head}")

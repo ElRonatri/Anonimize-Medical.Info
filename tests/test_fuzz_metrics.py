@@ -81,3 +81,13 @@ def test_the_report_has_no_values(real):
             value = case["pages"][s["page"] - 1][s["start"]:s["end"]]
             if len(value) > 5:
                 assert value not in text
+
+
+def test_txt_deliveries_are_counted_from_files_written_and_reread():
+    """Con la segunda capa (PR #20): las entregas con fuga salen de archivos releídos, no del texto."""
+    pytest.importorskip("anonymizer.guard")
+    m = run(150)
+    x = m["second_layer"]["txt_export"]
+    assert sum(x["leaked"].values()) == m["documents"]["with_leak"]
+    assert x["written_with_leak"] == x["leaked"].get("written", 0)
+    assert set(x["leaked"]) <= {"written", "privacy_check_failed", "privacy_review_required", "error"}
