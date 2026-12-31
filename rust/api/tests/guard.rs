@@ -617,13 +617,15 @@ fn a_shift_handover_is_blocked_in_any_column_order() {
     let dir = temp_dir("shift-orders");
     let copied = Arc::new(Mutex::new(vec![]));
     let api = api_in(&dir, Some(Clip(copied.clone())));
-    for order in orders {
+    // revisión de Codex 2b7dac9: también con el diagnóstico codificado (CIE-10) u otros campos
+    for code in [None, Some("J18.9"), Some("E11"), Some("(K81.0)"), Some("Barthel 85")] {
+    for order in orders.clone() {
         let mut source = String::from("entrega de turno · Sala 3\n");
         for i in 0..5 {
             let cells: Vec<String> = order.iter().map(|k| match k {
                 'C' => format!("Cama {}", i + 1),
                 'N' => names[i].to_string(),
-                'D' => dx[i].to_string(),
+                'D' => code.unwrap_or(dx[i]).to_string(),
                 _ => "54 años".to_string(),
             }).collect();
             source.push_str(&format!("{}\n", cells.join(" | ")));
@@ -638,17 +640,20 @@ fn a_shift_handover_is_blocked_in_any_column_order() {
             if api.export_document(&target, &doc, fmt, &json!({}))["ok"] == json!(true) {
                 let (parts, _) = text_parts(fmt, &std::fs::read(&target).unwrap()).unwrap();
                 let all: Vec<String> = parts.into_iter().map(|(_, t)| t).collect();
-                assert!(!leaked(&all.join("\n")), "{o} {fmt}");
+                assert!(!leaked(&all.join("\n")), "{o} {code:?} {fmt}");
             }
         }
         copied.lock().unwrap().clear();
         let out = api.copy_to_clipboard_with(&text, &json!({"document": {"id": result["id"]}}));
-        assert!(!(out["ok"] == json!(true) && leaked(&text)), "{o} copia");
+        assert!(!(out["ok"] == json!(true) && leaked(&text)), "{o} {code:?} copia");
+    }
     }
     let clean = "Cama 3: Neumonía adquirida, en tratamiento.\nCama 4 | Fractura de cadera | control radiográfico\n\
 Cama 5 | Asma | paciente estable\nCama 6 | Colecistitis aguda | [PACIENTE_1] | 54 años\nCama 7: Infección urinaria, sin cambios\n\
 Cama 8 | Neumonía grave | Insuficiencia cardíaca | hemodinamia estable\nCama 9 | Asma | control en policlínico\n\
-Médico tratante: Dr. Andrés Valenzuela Ortiz RUT: 9.876.543-2\nEnfermera: Sra. Rosa Pérez | Turno noche\n";
+Médico tratante: Dr. Andrés Valenzuela Ortiz RUT: 9.876.543-2\nEnfermera: Sra. Rosa Pérez | Turno noche\n\
+Cama 10 | J18.9 | control radiográfico\nCama 11 | I50.0 | 54 años | [PACIENTE_9]\nCama 12 | K81.0 | Barthel 85 | sin cambios\n\
+Cama 13: [PACIENTE_10], RUT [RUN_CL_10]. Dg: J18.9. Plan: control mañana.\nCama 14 | J18.9 | Dr. Andrés Valenzuela\n";
     assert!(!anonimizer_core::guard::scan(clean, None, "text", &[]).iter().any(|f| f.rule.starts_with("record")));
     let _ = std::fs::remove_dir_all(dir);
 }

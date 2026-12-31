@@ -649,13 +649,15 @@ Fiebre persistente — Neumonía grave
     assert not found, [(f.rule, clean[f.start:f.end]) for f in found]
 
 
+@pytest.mark.parametrize("code", [None, "J18.9", "I50.0", "E11", "(K81.0)", "CIE-10 S52.5", "Barthel 85"])
 @pytest.mark.parametrize("order", ["".join(p) for p in itertools.permutations("CNDE")])
-def test_a_shift_handover_is_blocked_in_any_column_order(order, tmp_path):
+def test_a_shift_handover_is_blocked_in_any_column_order(order, code, tmp_path):
     """Revisión de Codex 4b70ee3: las 24 permutaciones de cama (C), nombre (N), diagnóstico (D) y
     edad (E) separadas por « | ». Ningún nombre llega a TXT, Markdown, JSON, DOCX ni a la copia."""
     from api import Api
 
-    cell = {"C": "Cama {i}", "N": "{n}", "D": "{d}", "E": "54 años"}
+    # revisión de Codex 2b7dac9: también con el diagnóstico codificado (CIE-10) u otros campos
+    cell = {"C": "Cama {i}", "N": "{n}", "D": code or "{d}", "E": "54 años"}
     source = _rec_rows(lambda i, n, r, d: " | ".join(cell[k] for k in order).format(i=i, n=n, d=d) + "\n")
     api = Api()
     res = api.process_text(source, {"region": "CL"})
@@ -681,6 +683,22 @@ Cama 8 | Neumonía grave | Insuficiencia cardíaca | hemodinamia estable
 Cama 9 | Asma | control en policlínico
 Médico tratante: Dr. Andrés Valenzuela Ortiz RUT: 9.876.543-2
 Enfermera: Sra. Rosa Pérez | Turno noche
+Cama 10 | J18.9 | control radiográfico
+Cama 11 | I50.0 | 54 años | [PACIENTE_9]
+Cama 12 | K81.0 | Barthel 85 | sin cambios
+Cama 13: [PACIENTE_10], RUT [RUN_CL_10]. Dg: J18.9. Plan: control mañana.
+Cama 14 | J18.9 | Dr. Andrés Valenzuela
 """
     found = [f for f in guard.scan(clean) if f.rule.startswith("record")]
     assert not found, [(f.rule, clean[f.start:f.end]) for f in found]
+
+
+@pytest.mark.parametrize("line", [
+    "epicrisis pcte - renata martínez carrasco r.u.t.= 12.188.838-6",
+    "epicrisis paciente - sebastián vásquez martínez cédula= 17.947.574-K",
+    "epicrisis pcte - ignacio paula rodriguez figueroa c.i. - 19.683.493-1",
+])
+def test_a_label_field_before_the_name_does_not_hide_it(line):
+    """fuzz-04185, -09940, -08795: «epicrisis pcte» es la etiqueta; el nombre va en el campo siguiente."""
+    found = [f for f in guard.scan(line) if f.rule == "record_name"]
+    assert found and guard.verdict(guard.scan(line)) == "block"

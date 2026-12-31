@@ -610,7 +610,7 @@ fn rec_key_ok(key: &str, num: &str, sep: &str) -> bool {
 /// (inicio, fin, índice del campo) en bytes del primer campo de palabras de `s[start..end]`.
 const REC_TITLES: &[&str] = &["dr", "dra", "doctor", "doctora", "enf", "eu", "tens", "kine", "klgo", "nut", "mat", "matrona", "prof", "sr", "sra", "srta", "don", "dona"];
 
-/// `skip_clinical`: en un registro de cama, salta hasta dos diagnósticos antes del nombre.
+/// `skip_clinical`: en un registro de cama, salta hasta tres campos que no son un nombre.
 fn rec_candidate(s: &str, start: usize, end: usize, skip_clinical: bool) -> Option<(usize, usize, usize)> {
     let mut bounds: Vec<(usize, usize)> = matches_in(&REC_FIELD_SEP_RE, s, start, end)
         .iter()
@@ -620,7 +620,7 @@ fn rec_candidate(s: &str, start: usize, end: usize, skip_clinical: bool) -> Opti
         })
         .collect();
     bounds.push((end, end));
-    let (mut pos, mut index, mut clinical) = (start, 0, 0);
+    let (mut pos, mut index, mut skipped) = (start, 0, 0);
     for (a, b) in bounds {
         let raw = &s[pos..a];
         let fs = pos + (raw.len() - raw.trim_start().len());
@@ -630,8 +630,8 @@ fn rec_candidate(s: &str, start: usize, end: usize, skip_clinical: bool) -> Opti
             continue;
         }
         let words: Vec<&str> = field.split_whitespace().collect();
-        if words.len() == 1 && REC_LABELS.contains(&plain(words[0]).as_str()) {
-            index += 1;
+        if words.len() <= 3 && REC_LABELS.contains(&plain(words[words.len() - 1]).as_str()) {
+            index += 1; // «Nombre», «epicrisis pcte»: es la etiqueta del campo siguiente (como Python)
             continue;
         }
         let lead = words.iter().take_while(|w| demographic(w)).count();
@@ -649,23 +649,21 @@ fn rec_candidate(s: &str, start: usize, end: usize, skip_clinical: bool) -> Opti
         if words.len() == 1 && REC_TITLES.contains(&plain(words[0]).as_str()) {
             return None; // «Dr. …», «Sra. …»: lo revisan las reglas de profesionales y tratamientos
         }
-        if skip_clinical && CLINICAL.contains(&plain(words[0])) && clinical < 2 {
-            // un diagnóstico antes del nombre se salta (hasta dos), como Python
-            clinical += 1;
-            index += 1;
-            continue;
-        }
-        if !(2..=6).contains(&words.len()) || !words.iter().all(|w| REC_WORD_FULL_RE.is_match(w).unwrap_or(false)) {
-            return None;
-        }
         let p: Vec<String> = words.iter().map(|w| plain(w)).collect();
-        if BED_REJECT.contains(&p[0]) || p.iter().all(|w| BED_REJECT.contains(w)) {
-            return None;
-        }
-        if clinical > 0 && p.iter().any(|w| BED_REJECT.contains(w)) {
-            return None; // tras un diagnóstico, más estricto
-        }
-        if p.iter().any(|w| REC_STRONG.contains(&w.as_str()) || REC_WEAK.contains(&w.as_str())) {
+        let rejected = (skip_clinical && CLINICAL.contains(&p[0]))
+            || !(2..=6).contains(&words.len())
+            || !words.iter().all(|w| REC_WORD_FULL_RE.is_match(w).unwrap_or(false))
+            || BED_REJECT.contains(&p[0])
+            || p.iter().all(|w| BED_REJECT.contains(w))
+            || (skipped > 0 && p.iter().any(|w| BED_REJECT.contains(w)))
+            || p.iter().any(|w| REC_STRONG.contains(&w.as_str()) || REC_WEAK.contains(&w.as_str()));
+        if rejected {
+            if skip_clinical && skipped < 3 {
+                // en un registro de cama se revisan todos sus campos (como Python)
+                skipped += 1;
+                index += 1;
+                continue;
+            }
             return None;
         }
         return Some((fs, fs + field.len(), index));

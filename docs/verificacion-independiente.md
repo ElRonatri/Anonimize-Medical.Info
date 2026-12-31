@@ -216,7 +216,15 @@ por separador (segunda revisión de Codex sobre `b725596`):
   siguiente. Tras un diagnóstico el campo se exige más estricto (ninguna palabra común, clínica ni
   de estado), para que «hemodinamia estable» no alerte. El salto sólo se hace en registros de cama:
   en una línea con RUT sin cama («Médico tratante: Dr. … RUT …») no se salta nada, y un título
-  («Dr.», «Sra.») detiene la búsqueda, porque los nombres de profesionales los revisan sus reglas. Probadas las 24 permutaciones de cama,
+  («Dr.», «Sra.») detiene la búsqueda, porque los nombres de profesionales los revisan sus reglas.
+- En un registro de cama se revisan **todos** sus campos (hasta tres que no son un nombre): un
+  diagnóstico escrito o codificado («J18.9», «(K81.0)», «CIE-10 S52.5»), un puntaje («Barthel 85»),
+  un marcador o un número ya no detienen la búsqueda (revisión de Codex `2b7dac9`).
+- Un campo que termina en una etiqueta («Nombre», «epicrisis pcte», «datos del paciente») se toma
+  como etiqueta del campo siguiente, también en líneas con RUT sin cama.
+- Limitación conocida: en un registro de cama, texto libre que no está en el léxico («régimen
+  liviano», «hemodinamia estable» tras un código) puede tomarse como nombre y bloquear. Se prefiere
+  la falsa alarma a la fuga; en 2 000 documentos limpios no ocurrió. Probadas las 24 permutaciones de cama,
   nombre, diagnóstico y edad (revisión de Codex `4b70ee3`).
 - **Cruce con el original.** Los nombres que estas reglas encuentran en las filas del documento
   original se buscan también en la salida, palabra por palabra. Así se detecta una lista corta
