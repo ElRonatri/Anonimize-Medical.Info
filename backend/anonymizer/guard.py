@@ -33,7 +33,7 @@ _L = _UP + _LO
 
 # Marcadores que deja el anonimizador: «[PACIENTE_1]», «[RUN_CL_2]», «[REDACTED]», «███».
 PLACEHOLDER_RE = re.compile(r"\[[A-ZÁÉÍÓÚÑ_]+(?:_\d+)?\]|█+")
-_PAGE_RE = re.compile(r"^(?:-{3}\s*)?(?:P[áa]gina|Page)\s+(\d+)\b", re.IGNORECASE | re.MULTILINE)
+_PAGE_RE = re.compile(r"^(?:-{3}\s*)?[*=\s]*(?:P[áa]gina|Page)\s+(\d+)\b", re.IGNORECASE | re.MULTILINE)
 
 
 @dataclass(frozen=True)

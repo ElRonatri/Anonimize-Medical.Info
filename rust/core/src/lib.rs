@@ -12,6 +12,7 @@ pub mod guard;
 pub mod identifiers;
 pub mod lang;
 pub mod normalize;
+pub mod review;
 pub mod pipeline;
 pub mod render;
 pub mod rules;

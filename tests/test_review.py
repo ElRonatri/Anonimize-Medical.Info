@@ -1,0 +1,152 @@
+"""Semáforo de revisión (fase 3): estados por documento y por página, y bloqueos en el backend.
+
+Cada prueba incluye su control: el mismo caso sin el problema da verde y se puede exportar, y el
+caso con el problema no se exporta, no se copia y no deja archivos.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import time
+
+import pytest
+
+from anonymizer import review
+from anonymizer.document import Block, Document, Page
+
+
+def _doc(*pages: str, warnings=(), ocr_failed=()) -> Document:
+    return Document(name="x", warnings=list(warnings), pages=[
+        Page(number=i, blocks=[Block("line", text=t)] if t else [], ocr_failed=i in ocr_failed)
+        for i, t in enumerate(pages, start=1)])
+
+
+def test_green_only_without_alerts_and_with_every_page_verified():
+    r = review.review("*Página 1*\n\nDiagnóstico: asma.\n\n---\n\n*Página 2*\n\nControl en 2 semanas.\n",
+                      source=None, docs=[_doc("a", "b")])
+    assert r["status"] == "green" and r["page_counts"] == {"green": 2, "yellow": 0, "red": 0, "gray": 0}
+
+
+def test_red_yellow_and_page_attribution():
+    text = "*Página 1*\n\nRUT: 13.775.513-0\n\n---\n\n*Página 2*\n\nSe adjunta 137755130\n\n---\n\n*Página 3*\n\nOk.\n"
+    r = review.review(text, source=None, docs=[_doc("a", "b", "c")])
+    assert r["status"] == "red"
+    assert r["pages"] == {"1": "red", "2": "yellow", "3": "green"}
+    assert {(a["page"], a["severity"]) for a in r["alerts"]} == {("1", "critical"), ("2", "review")}
+    # sin valores en el informe: sólo posiciones para resaltar localmente
+    assert "13.775.513-0" not in repr(r) and "137755130" not in repr(r)
+    a = next(a for a in r["alerts"] if a["page"] == "2")
+    assert text[a["start"]:a["end"]] == "137755130"
+    # resolver el amarillo conservando ese valor concreto; el rojo sigue
+    r = review.review(text, source=None, docs=[_doc("a", "b", "c")], whitelist=["137755130"])
+    assert r["pages"]["2"] == "green" and r["status"] == "red"
+
+
+def test_text_format_markers_and_combined_view_labels():
+    text = ("# Documento 1 de 2\n\nDiagnóstico: asma.\n\n# Documento 2 de 2\n\n*Página 1*\n\nOk.\n\n---\n\n"
+            "*Página 2*\n\nSe adjunta 137755130\n")
+    r = review.review(text, source=None, docs=[_doc("a"), _doc("b", "c")])
+    assert r["pages"] == {"1:1": "green", "2:1": "green", "2:2": "yellow"} and r["total_pages"] == 3
+    plain = "===== Página 1 =====\n\nOk.\n\n===== Página 2 =====\n\nSe adjunta 137755130\n"
+    assert review.review(plain, source=None, docs=[_doc("a", "b")])["pages"] == {"1": "green", "2": "yellow"}
+
+
+@pytest.mark.parametrize("doc", [
+    _doc("a", "", warnings=["some_pages_without_text"]),        # escaneo sin OCR
+    _doc("a", "b", ocr_failed={2}),                              # OCR sin resultado
+    _doc("a", "", warnings=["page_error:2:dañada"]),            # página dañada
+])
+def test_unverified_pages_are_gray_until_accepted_in_that_document(doc):
+    text = "*Página 1*\n\nOk.\n\n---\n\n*Página 2*\n\n> Página sin texto\n"
+    r = review.review(text, source=None, docs=[doc])
+    assert r["status"] == "gray" and r["pending_incomplete"] == ["2"] and r["pages"]["2"] == "gray"
+    r = review.review(text, source=None, docs=[doc], accepted_incomplete=["2"])
+    assert r["status"] == "green" and r["incomplete_pages"] == ["2"]
+
+
+def test_a_blank_page_of_a_text_file_is_not_gray():
+    assert review.incomplete_pages([_doc("a", "")]) == []  # control: sin aviso de escaneo
+
+
+# ---------------------------------------------------------------- API
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    import appdata
+    from api import Api
+
+    monkeypatch.setenv(appdata.ENV_DATA_DIR, str(tmp_path / "datos"))
+    instance = Api()
+    yield instance
+    instance.shutdown()
+
+
+def _pdf_with_blank_page() -> bytes:
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, "Diagnostico: asma bronquial.")
+    c.showPage()
+    c.showPage()  # página 2 sin texto (como un escaneo sin OCR)
+    c.save()
+    return buf.getvalue()
+
+
+def _load(api, name: str, data: bytes) -> dict:
+    job = api.start_batch([{"name": name, "data": base64.b64encode(data).decode()}], {"ocr_mode": "off"})
+    state = api.get_job(job["job_id"])
+    while not state["done"]:
+        time.sleep(0.05)
+        state = api.get_job(job["job_id"])
+    item = state["items"][0]
+    result = state["results"][item["id"]]
+    return {"id": item["id"], "name": "x", "text": result["text"], "edited": False, "meta": result}
+
+
+def test_api_gray_document_is_not_exported_or_copied_until_accepted(api, tmp_path, monkeypatch):
+    doc = _load(api, "scan.pdf", _pdf_with_blank_page())
+    r = api.review_documents([doc], {})["reviews"][doc["id"]]
+    assert r["status"] == "gray" and r["pending_incomplete"] == ["2"]
+
+    target = tmp_path / "salida.txt"
+    target.write_text("anterior", encoding="utf-8")
+    res = api.export_document(target, doc, "txt", {})
+    assert res["error"] == "incomplete_pages" and res["pages"] == ["2"]
+    assert target.read_text(encoding="utf-8") == "anterior"
+    out = tmp_path / "lote"
+    out.mkdir()
+    res = api.export_to_folder(str(out), [doc], "txt", {})
+    assert res["error"] == "incomplete_pages" and res["written"] == [] and not list(out.iterdir())
+
+    copied: list[str] = []
+    import sys
+    import types
+    monkeypatch.setitem(sys.modules, "pyperclip", types.SimpleNamespace(copy=copied.append))
+    assert api.copy_to_clipboard(doc["text"], {}, doc)["error"] == "incomplete_pages" and copied == []
+
+    # aceptar esas páginas en ese documento: se entrega
+    accepted = {**doc, "accept_incomplete": ["2"]}
+    assert api.review_documents([accepted], {})["reviews"][doc["id"]]["status"] == "green"
+    assert api.export_document(target, accepted, "txt", {})["ok"]
+    assert api.copy_to_clipboard(doc["text"], {}, accepted)["ok"] and copied
+
+
+def test_api_review_matches_what_export_blocks(api, tmp_path):
+    item = api.process_text("Diagnóstico: neumonía.", {})["item"]
+    doc = {"id": item["id"], "name": "x", "edited": True, "meta": {}, "text": "Se adjunta 137755130"}
+    r = api.review_documents([doc], {})["reviews"][item["id"]]
+    assert r["status"] == "yellow"
+    assert api.export_document(tmp_path / "a.txt", doc, "txt", {})["error"] == "privacy_review_required"
+    doc["text"] = "Se adjunta [RUN_CL_1]"
+    assert api.review_documents([doc], {})["reviews"][item["id"]]["status"] == "green"
+    assert api.export_document(tmp_path / "a.txt", doc, "txt", {})["ok"]
+
+
+def test_api_review_error_is_never_green(api, monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(review, "review", boom)
+    r = api.review_documents([{"id": "z", "text": "Ok"}], {})["reviews"]["z"]
+    assert r["status"] == "red" and r["error"]

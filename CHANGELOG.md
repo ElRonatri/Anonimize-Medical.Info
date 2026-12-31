@@ -8,6 +8,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Unreleased]
 
 ### Agregado
+
+- Semáforo de revisión de privacidad por documento y por página (verde, amarillo, rojo, gris).
+  Muestra cada alerta con su fragmento y permite ocultarla o conservar ese valor concreto. Se
+  vuelve a verificar tras cada cambio. Amarillo, rojo y gris bloquean copiar y exportar; el
+  backend también detiene las páginas sin verificar (`incomplete_pages`). El lote no se exporta si
+  algún documento no está en verde. Verde no es una garantía. Ver `docs/semaforo-revision.md`.
 - Segunda capa de privacidad, independiente del motor principal (Python `guard.py` y
   `file_guard.py`; Rust `core/src/guard.rs`, `core/src/file_guard.rs` y `pdf/src/inspect.rs`, con
   paridad comprobada por `scripts/check_guard_parity.py`). Revisa el archivo final **en memoria**

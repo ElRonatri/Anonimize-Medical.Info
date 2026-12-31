@@ -287,3 +287,55 @@ fn page_images_are_a_notice_not_an_identity_alert() {
     let ambiguous = Ok((vec![("text".to_string(), "Se adjunta 137755130".to_string())], notice, 2));
     assert_eq!(inspect_sections("pdf", ambiguous, None, None, &[], &|_| 0).verdict(), "review");
 }
+
+#[test]
+fn gray_document_is_not_exported_or_copied_until_its_pages_are_accepted() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let dir = temp_dir("gray");
+    let copied = Arc::new(Mutex::new(vec![]));
+    let api = api_in(&dir, Some(Clip(copied.clone())));
+    // PDF sin capa de texto (como un escaneo) leído sin OCR: la página no se pudo verificar.
+    let pdf = anonimizer_pdf::writer::synthetic_text_pdf(&[]);
+    let files = vec![json!({"name": "scan.pdf", "data": anonimizer_api::api::b64encode(&pdf)})];
+    let job = api.start_batch(files, json!({"ocr_mode": "off"}))["job_id"].as_str().unwrap().to_string();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let state = loop {
+        let s = api.get_job(&job, vec![]);
+        if s["done"] == json!(true) || std::time::Instant::now() > deadline {
+            break s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let id = state["items"][0]["id"].clone();
+    let text = state["results"][id.as_str().unwrap()]["text"].clone();
+    let doc = json!({"id": id, "name": "x", "text": text, "edited": false, "meta": {}});
+    let r = api.review_documents(std::slice::from_ref(&doc), &json!({}));
+    let r = &r["reviews"][id.as_str().unwrap()];
+    assert_eq!((r["status"].clone(), r["pending_incomplete"].clone()), (json!("gray"), json!(["1"])), "{r}");
+
+    let target = dir.join("salida.txt");
+    std::fs::write(&target, "anterior").unwrap();
+    let res = api.export_document(&target, &doc, "txt", &json!({}));
+    assert_eq!((res["error"].clone(), res["pages"].clone()), (json!("incomplete_pages"), json!(["1"])));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "anterior");
+    let out = dir.join("lote");
+    std::fs::create_dir_all(&out).unwrap();
+    let res = api.export_to_folder(&out, std::slice::from_ref(&doc), "txt", &json!({}), false);
+    assert_eq!(res["error"], json!("incomplete_pages"));
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    let res = api.call("copy_to_clipboard", &[text.clone(), json!({}), doc.clone()]);
+    assert_eq!(res["error"], json!("incomplete_pages"));
+    assert!(copied.lock().unwrap().is_empty());
+
+    // control: aceptar esa página en ese documento permite entregarlo
+    let mut accepted = doc.clone();
+    accepted["accept_incomplete"] = json!(["1"]);
+    let r = api.review_documents(std::slice::from_ref(&accepted), &json!({}));
+    assert_eq!(r["reviews"][id.as_str().unwrap()]["status"], json!("green"));
+    assert_eq!(api.export_document(&target, &accepted, "txt", &json!({}))["ok"], json!(true));
+    assert_eq!(api.call("copy_to_clipboard", &[text, json!({}), accepted])["ok"], json!(true));
+    assert_eq!(copied.lock().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

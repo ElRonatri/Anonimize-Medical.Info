@@ -58,6 +58,75 @@ export default async function ui({ browser, url, fixture, check, screenshots }) 
       })
       if (screenshots) await page.screenshot({ path: `${screenshots}/ver-original-claro.png` })
 
+      // Semáforo (fase 3): verde informa sin prometer; amarillo, rojo y gris bloquean copiar y exportar
+      // sin llamar al backend, y cada decisión es por valor o por página (nunca una confirmación genérica).
+      const panel = page.locator('[data-testid=review-panel]')
+      check((await panel.getAttribute('data-status')) === 'green', 'semáforo verde sin alertas')
+      check((await panel.innerText()).includes('No es una garantía'), 'el verde no se presenta como garantía')
+      await page.evaluate(() => {
+        window.__review = (d) => {
+          const start = Array.from(d.text).join('').indexOf('[PACIENTE_1]')
+          const kept = (window.__lastWhitelist || []).includes('[PACIENTE_1]')
+          return kept
+            ? { status: 'green', alerts: [], pages: { 1: 'green' }, page_counts: { green: 1, yellow: 0, red: 0, gray: 0 }, total_pages: 1, pending_incomplete: [] }
+            : { status: 'yellow', alerts: [{ category: 'NAME', rule: 'capitalized_sequence', severity: 'review', start, end: start + 12, page: '1', where: 'text' }],
+                pages: { 1: 'yellow' }, page_counts: { green: 0, yellow: 1, red: 0, gray: 0 }, total_pages: 1, pending_incomplete: [] }
+        }
+      })
+      // Un cambio de texto vuelve a verificar: se edita y se restaura.
+      await page.click('button[aria-pressed]:has-text("Editar")')
+      const area = page.locator('[data-testid=result-text]')
+      const original = await area.inputValue()
+      await area.fill(original + ' ')
+      await page.waitForTimeout(500)
+      check((await panel.getAttribute('data-status')) === 'yellow', 'tras editar se vuelve a verificar (amarillo)')
+      check((await page.locator('[data-testid=review-alert] mark').innerText()) === '[PACIENTE_1]', 'vista previa del fragmento marcado')
+      check((await page.locator('[data-testid=review-dot]').first().getAttribute('data-status')) === 'yellow', 'punto del semáforo en la lista')
+      const copiesBefore = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'copy_to_clipboard').length)
+      await page.click('[data-testid=copy-result]')
+      await page.waitForTimeout(150)
+      check(
+        (await page.evaluate(() => window.__calls.filter((c) => c[0] === 'copy_to_clipboard').length)) === copiesBefore,
+        'amarillo: copiar bloqueado sin llamar al backend',
+      )
+      check((await page.getByRole('alert').filter({ hasText: 'alertas de privacidad pendientes' }).count()) === 1, 'explica por qué no se copia')
+      // «No es un dato personal» conserva sólo ese valor y vuelve a verificar con él.
+      await page.evaluate(() => {
+        const calls = window.__calls
+        const push = calls.push.bind(calls)
+        calls.push = (c) => {
+          if (c[0] === 'review_documents') window.__lastWhitelist = c[1][1]?.whitelist
+          return push(c)
+        }
+      })
+      await page.click('[data-testid=review-keep]')
+      await page.waitForTimeout(600)
+      const wl = await page.evaluate(() => window.__lastWhitelist)
+      check(Array.isArray(wl) && wl.includes('[PACIENTE_1]') && wl.length === 1, 'conservar agrega sólo ese valor')
+      check((await panel.getAttribute('data-status')) === 'green', 'resuelta la alerta, vuelve a verde')
+      // Gris: páginas sin verificar; aceptar lista esas páginas en ese documento.
+      await page.evaluate(() => {
+        window.__review = (d) => (d.accept_incomplete || []).includes('2')
+          ? { status: 'green', alerts: [], pages: { 1: 'green', 2: 'green' }, page_counts: { green: 2, yellow: 0, red: 0, gray: 0 }, total_pages: 2, pending_incomplete: [] }
+          : { status: 'gray', alerts: [], pages: { 1: 'green', 2: 'gray' }, page_counts: { green: 1, yellow: 0, red: 0, gray: 1 }, total_pages: 2, pending_incomplete: ['2'] }
+      })
+      await area.fill(original)
+      await page.waitForTimeout(600)
+      check((await panel.getAttribute('data-status')) === 'gray', 'gris con páginas sin verificar')
+      check((await page.locator('[data-testid=review-pages]').innerText()).includes('sin verificar 1'), 'cuenta páginas verificadas y pendientes')
+      const exportsBefore = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'export_file').length)
+      await page.click('[data-testid=copy-result]')
+      await page.waitForTimeout(150)
+      check((await page.getByRole('alert').filter({ hasText: 'páginas sin verificar' }).count()) === 1, 'gris: bloqueado por defecto')
+      await page.click('[data-testid=review-accept-pages]')
+      await page.waitForTimeout(600)
+      check((await panel.getAttribute('data-status')) === 'green', 'aceptadas esas páginas, verde')
+      const lastReview = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'review_documents').pop()[1][0][0])
+      check(JSON.stringify(lastReview.accept_incomplete) === '["2"]', 'la aceptación es por página y por documento')
+      check((await page.evaluate(() => window.__calls.filter((c) => c[0] === 'export_file').length)) === exportsBefore, 'nada se exportó mientras estaba bloqueado')
+      await page.evaluate(() => { delete window.__review })
+      await page.click('button[aria-pressed]:has-text("Vista")')
+
       // Menú Exportar con teclado (patrón ARIA de menú).
       const trigger = page.getByRole('button', { name: 'Exportar' })
       await trigger.focus()
@@ -204,6 +273,25 @@ export default async function ui({ browser, url, fixture, check, screenshots }) 
       check(!storedAll.includes('combine'), 'la opción no se guarda (no es permanente)')
       await page.locator('li button').first().click()
       check(!(await combineBox.isChecked()) && (await page.locator('li button[aria-current]').count()) === 1, 'elegir un archivo vuelve a la vista individual')
+
+      // Lote: con un documento que no está en verde no se exporta ninguno (nunca se omite en silencio).
+      await page.evaluate(() => {
+        window.__review = (d) => /-\d+$/.test(d.id)
+          ? { status: 'yellow', alerts: [], pages: { 1: 'yellow' }, page_counts: { green: 0, yellow: 1, red: 0, gray: 0 }, total_pages: 1, pending_incomplete: [] }
+          : { status: 'green', alerts: [], pages: { 1: 'green' }, page_counts: { green: 1, yellow: 0, red: 0, gray: 0 }, total_pages: 1, pending_incomplete: [] }
+      })
+      await page.click('button[aria-pressed]:has-text("Editar")')
+      const area2 = page.locator('[data-testid=result-text]')
+      await area2.fill((await area2.inputValue()) + ' ')
+      await page.waitForTimeout(600)
+      check((await page.locator('[data-testid=batch-review]').innerText()).includes('1 por revisar'), 'resumen del lote por estado')
+      await page.getByRole('button', { name: 'Exportar' }).click()
+      await page.getByRole('menuitem', { name: 'Markdown (.md)' }).last().click()
+      await page.waitForTimeout(150)
+      check((await page.evaluate(() => window.__calls.filter((c) => c[0] === 'export_batch').length)) === 0, 'lote con un documento en amarillo: no se exporta ninguno')
+      check((await page.getByRole('alert').filter({ hasText: 'no está en verde' }).count()) === 1, 'avisa cuántos documentos bloquean el lote')
+      await page.evaluate(() => { delete window.__review })
+      await page.click('button[aria-pressed]:has-text("Vista")')
     } else {
       await toggle.click()
       if (screenshots) await page.screenshot({ path: `${screenshots}/ver-original-oscuro.png` })

@@ -218,7 +218,8 @@
     "no_window": "La ventana de la aplicación no está disponible.",
     "generic": "Ocurrió un error inesperado.",
     "privacy_check_failed": "Se bloqueó la salida: la verificación de privacidad encontró un dato personal o una parte que no se puede revisar. No se guardó ni copió nada.",
-    "privacy_review_required": "Hay alertas de privacidad pendientes. No se guardó ni copió nada. Oculta cada dato marcado o, si de verdad debe conservarse, agrégalo a la lista de excepciones."
+    "privacy_review_required": "Hay alertas de privacidad pendientes. No se guardó ni copió nada. Oculta cada dato marcado o, si de verdad debe conservarse, agrégalo a la lista de excepciones.",
+    "incomplete_pages": "Hay páginas sin verificar. No se guardó ni copió nada. Revisa esas páginas o acéptalas en ese documento."
   },
   "showOriginal": "Ver original",
   "showOriginalHint": "Muestra en pantalla los valores originales en lugar de los marcadores, para revisar qué se ocultó. Copiar y exportar usan siempre el texto anonimizado.",
@@ -292,5 +293,81 @@
   "pdfRebuiltHint": "Exportar → «PDF censurado» crea un PDF nuevo con el texto anonimizado, página por página (títulos, párrafos y tablas). No incluye imágenes, firmas, sellos ni metadatos del original. Antes de guardar se comprueba que no quede ningún dato ocultado.",
   "pdfRebuiltSaved": "PDF reconstruido: {0} datos ocultados en {1} páginas; control de privacidad superado.",
   "pdfUnverifiedPages": "{0} página(s) no se pudieron leer por completo (sin texto u OCR fallido): su contenido se omitió.",
-  "pdfManualReview": "Revisa el PDF antes de compartirlo: incluye páginas leídas con OCR, que puede omitir texto."
+  "pdfManualReview": "Revisa el PDF antes de compartirlo: incluye páginas leídas con OCR, que puede omitir texto.",
+  "review": {
+    "title": "Revisión de privacidad",
+    "green": "Sin alertas detectadas",
+    "greenDetail": "Todas las páginas se verificaron. No es una garantía: revisa el documento antes de compartirlo.",
+    "yellow": {
+      "one": "Revisión necesaria: {0} alerta",
+      "other": "Revisión necesaria: {0} alertas"
+    },
+    "yellowDetail": "No se puede copiar ni exportar hasta resolver cada alerta: oculta el dato o, si no es un dato personal, consérvalo.",
+    "red": {
+      "one": "Riesgo: {0} dato personal visible",
+      "other": "Riesgo: {0} datos personales visibles"
+    },
+    "redDetail": "Exportar y copiar están bloqueados. Oculta cada dato marcado.",
+    "gray": {
+      "one": "Incompleto: {0} página sin verificar",
+      "other": "Incompleto: {0} páginas sin verificar"
+    },
+    "grayDetail": "Bloqueado: esas páginas no se pudieron leer y su contenido no se revisó. Revisa el original.",
+    "checking": "Verificando…",
+    "checkingDetail": "Se vuelve a revisar el texto tras cada cambio.",
+    "pageSummary": "Páginas: {0} · sin alertas {1} · por revisar {2} · con riesgo {3} · sin verificar {4}",
+    "page": "pág. {0}",
+    "docPage": "doc. {0}, pág. {1}",
+    "critical": "Dato personal",
+    "ambiguous": "Posible dato personal",
+    "alertNumber": "Alerta {0}",
+    "hide": "Ocultar",
+    "keep": "No es un dato personal: conservar este valor",
+    "incompletePages": "Sin verificar: {0}.",
+    "acceptPages": {
+      "one": "Exportar este documento sin esa página verificada",
+      "other": "Exportar este documento sin esas {0} páginas verificadas"
+    },
+    "blocked": {
+      "checking": "Espera a que termine la verificación de privacidad.",
+      "yellow": "Hay alertas de privacidad pendientes. Resuélvelas antes de copiar o exportar.",
+      "red": "Se detectaron datos personales visibles. Ocúltalos antes de copiar o exportar.",
+      "gray": "Hay páginas sin verificar. Revísalas o acéptalas antes de copiar o exportar."
+    },
+    "batchTitle": "Lote",
+    "batch": {
+      "green": "{0} sin alertas",
+      "yellow": "{0} por revisar",
+      "red": "{0} con riesgo",
+      "gray": "{0} incompletos",
+      "checking": "{0} verificando",
+      "notReady": "{0} sin terminar"
+    },
+    "batchNotReady": {
+      "one": "{0} documento no está listo (en proceso o con error). No se exportó nada.",
+      "other": "{0} documentos no están listos (en proceso o con error). No se exportó nada."
+    },
+    "batchBlocked": {
+      "one": "{0} documento no está en verde. No se exportó nada: revisa cada uno.",
+      "other": "{0} documentos no están en verde. No se exportó nada: revisa cada uno."
+    },
+    "categories": {
+      "NAME": "Nombre",
+      "ID": "Documento de identidad",
+      "EMAIL": "Correo",
+      "PHONE": "Teléfono",
+      "ADDRESS": "Dirección",
+      "BIRTHDATE": "Fecha de nacimiento",
+      "RECORD": "N° de ficha / registro",
+      "LABELED": "Valor tras una etiqueta",
+      "ERROR": "Error de verificación"
+    },
+    "dot": {
+      "green": "Sin alertas detectadas",
+      "yellow": "Revisión necesaria",
+      "red": "Riesgo: datos visibles",
+      "gray": "Incompleto: páginas sin verificar",
+      "checking": "Verificando"
+    }
+  }
 }

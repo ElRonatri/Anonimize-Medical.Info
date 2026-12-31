@@ -33,6 +33,7 @@ from anonymizer import (
     ner,
     ocr,
     parallel,
+    review,
 )
 from anonymizer.detector import compile_terms
 from anonymizer.document import Document
@@ -715,6 +716,37 @@ class Api:
         result.update(ok=True, id=COMBINED_ID, ids=ids, file_name=COMBINED_NAME)
         return {"ok": True, "result": result}
 
+    # ------------------------------------------------------------------ revisión (semáforo)
+    def _docs_of(self, document: JSONDict) -> list[Document]:
+        """Documentos leídos (en memoria) detrás de un resultado o de la vista «todo junto»."""
+        if document.get("ids") is not None:
+            return self._combined_docs(document["ids"])[1]
+        with self._lock:
+            item = self._items.get(document.get("id") or "")
+        return [item.doc] if item is not None and item.doc is not None else []
+
+    def review_documents(self, documents: list[JSONDict], options: JSONDict | None = None) -> JSONDict:
+        """Semáforo de cada resultado (`{"id", "text", "ids"?, "accept_incomplete"?}`) sin valores."""
+        whitelist = (options or {}).get("whitelist")
+        reviews: JSONDict = {}
+        for document in documents or []:
+            try:
+                reviews[str(document.get("id"))] = review.review(
+                    document.get("text") or "", source=self._source_text(document), docs=self._docs_of(document),
+                    whitelist=whitelist, accepted_incomplete=document.get("accept_incomplete"))
+            except Exception as exc:  # ante la duda, rojo: nunca verde por un error
+                log_exception(log, "Error en la revisión de privacidad", exc)
+                reviews[str(document.get("id"))] = {"status": review.RED, "alerts": [], "error": True}
+        return {"ok": True, "reviews": reviews}
+
+    def _incomplete_blocked(self, document: JSONDict) -> JSONDict | None:
+        """Páginas sin verificar no aceptadas por el usuario en ese documento: no se entrega."""
+        pending = review.incomplete_error(self._docs_of(document), document.get("accept_incomplete"))
+        if not pending:
+            return None
+        log.warning("Salida detenida: %s páginas sin verificar", len(pending))
+        return {**_error("incomplete_pages"), "pages": pending}
+
     # ------------------------------------------------------------------ exportación
     def _source_text(self, document: JSONDict) -> str | None:
         """Texto original (sólo en memoria) para que la verificación cruce los nombres del original."""
@@ -777,6 +809,8 @@ class Api:
     def export_document(self, target: Path, document: JSONDict, fmt: str,
                         options: JSONDict | None = None) -> JSONDict:
         """Escribe un resultado (o el resultado "todo junto", si trae `ids`) en `target`."""
+        if (blocked := self._incomplete_blocked(document)) is not None:
+            return blocked
         combined = document.get("ids") is not None
         if fmt == PDF_FORMAT:
             if combined:
@@ -812,6 +846,8 @@ class Api:
         pending: list[tuple[Path, bytes]] = []
         # 1) Todo se genera y se verifica en memoria; si un documento no pasa, no se escribe ninguno.
         for index, document in enumerate(documents or [], start=1):
+            if (blocked := self._incomplete_blocked(document)) is not None:
+                return {**blocked, "written": [], "failed_index": index}
             if fmt == PDF_FORMAT and self._pdf_source(document) is None:
                 skipped += 1  # texto pegado o .txt: no hay PDF que recrear
                 continue
@@ -1013,11 +1049,15 @@ class Api:
                options: JSONDict | None = None, source: str | None = None) -> JSONDict:
         return Api._commit(target, *Api._serialize(target, fmt, content, meta, options, source))
 
-    def copy_to_clipboard(self, text: str, options: JSONDict | None = None) -> JSONDict:
+    def copy_to_clipboard(self, text: str, options: JSONDict | None = None,
+                          document: JSONDict | None = None) -> JSONDict:
         """El portapapeles también es una salida: la misma verificación, y sólo si pasa se copia.
 
         `copied`: el backend lo copió. `approved` sin `copied`: no hay portapapeles nativo y la interfaz
-        puede copiar ese mismo texto. Bloqueo, alerta pendiente o error: no se copia nada."""
+        puede copiar ese mismo texto. Bloqueo, alerta pendiente, páginas sin verificar (si se indica el
+        `document`) o error: no se copia nada."""
+        if document is not None and (blocked := self._incomplete_blocked(document)) is not None:
+            return blocked
         findings = guard.scan(text or "", whitelist=(options or {}).get("whitelist"))
         if guard.verdict(findings) != "pass":
             return _guard_blocked({**guard.summary(findings), "where": ["clipboard"],
