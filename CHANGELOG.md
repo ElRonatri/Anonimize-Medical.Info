@@ -8,6 +8,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Unreleased]
 
 ### Agregado
+
+- Fuzzing de privacidad: generador de documentos sintéticos con variaciones (mayúsculas,
+  minúsculas, sin tildes, separadores, ruido de OCR, espacios, valores partidos) y anotación por
+  posición, con métricas de sensibilidad, precisión, F1/F2, fugas de punta a punta y conservación
+  clínica, con controles. Línea base con 10 000 casos en `docs/fuzzing-privacidad.md`.
 - Release de la versión Rust (experimental): workflow manual `release-rust.yml` que compila y
   prueba las variantes `rust` y `rust-ocr` y las publica como prerelease `rust-vX.Y.Z` con
   `SHA256SUMS.txt`, sin reemplazar al release de Python. Ver `docs/release.md`.
