@@ -8,6 +8,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Unreleased]
 
 ### Agregado
+
+- Verificador: regla `bed_line` para nombres en entregas de turno («Cama 3: nombre, RUT …»),
+  también en minúsculas. Las excepciones alfanuméricas («REF137755130», correos) se comparan
+  completas y ya no autorizan un RUT con los mismos dígitos.
 - Segunda capa de privacidad, independiente del motor principal (Python `guard.py` y
   `file_guard.py`; Rust `core/src/guard.rs`, `core/src/file_guard.rs` y `pdf/src/inspect.rs`, con
   paridad comprobada por `scripts/check_guard_parity.py`). Revisa el archivo final **en memoria**

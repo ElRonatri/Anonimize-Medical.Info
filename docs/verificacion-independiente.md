@@ -152,10 +152,27 @@ Revisión de Codex `9d94502`. Antes, una coincidencia parcial en cualquier direc
 
 Ahora un hallazgo se conserva solo si cae entero dentro de una aparición, en el texto, del valor
 conservado:
-- Con dígitos se compara la secuencia completa de dígitos (y K), con o sin puntos, guiones o
-  espacios. «775» o «1377551300» no autorizan 137755130.
+- Un identificador (solo dígitos, separadores y quizá una K final) se compara por la secuencia
+  completa de dígitos, con o sin puntos, guiones o espacios. «775» o «1377551300» no autorizan
+  137755130.
+- Cualquier otro valor se compara completo, letras incluidas (revisión de Codex `f627fa0`).
+  «REF137755130», «137755130@example.org» o «Ficha 137755130» no autorizan el RUT 13.775.513-0.
 - Con palabras se comparan las palabras completas en orden, sin tildes ni mayúsculas.
 - Conservar «Ignacio Vadremkuz Lefebre» cubre sus palabras solo dentro de ese nombre. «Vadremkuz»
   suelto en otra frase sigue alertando.
 
-Igual en Python y Rust. La prueba de paridad incluye excepciones parciales.
+Igual en Python y Rust. La prueba de paridad incluye excepciones parciales y alfanuméricas.
+
+## Nombres en la entrega de turno
+
+Revisión de Codex (caso `fuzz-00053` del PR #22). En «Cama 3: agustina castro pérez, RUT
+[RUN_CL_3]. Dg: …» el motor ocultaba el RUT y dejaba el nombre en minúsculas, y el verificador no
+lo veía.
+
+Regla nueva `bed_line` (crítica): en una línea que empieza con «Cama», «Box», «Pieza» o «Camilla» y
+un número, las palabras entre el número y la coma que precede a un identificador (RUT, RUN, ficha,
+un marcador o dígitos) son un nombre, con o sin mayúsculas. El hallazgo cubre solo el nombre: el
+diagnóstico de la misma línea no queda marcado. La exportación se bloquea y no se escribe nada.
+
+Limitación: el motor de anonimización sigue sin ocultar esos nombres. El verificador evita que se
+entreguen; corregirlo en el motor queda para el PR de mejoras de reglas.

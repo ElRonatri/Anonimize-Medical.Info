@@ -505,6 +505,30 @@ fn context_ocr(c: &mut Collector, t: &Text) {
     }
 }
 
+/// Entrega de turno: «Cama 3: agustina castro pérez, RUT [RUN_CL_3]. Dg: …». Lo que va entre el
+/// número de cama y la coma antes de un identificador es el paciente, con o sin mayúsculas.
+static BED_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(&format!(
+        r"(?im)^[ \t]*(?:cama|box|pieza|camilla|bed)[ \t]*\d{{1,3}}[a-z]?[ \t]*[:=\-–][ \t]*(?P<name>[{UP}{LO}'’\-]+(?:[ \t]+[{UP}{LO}'’\-]+){{1,5}})[ \t]*,[ \t]*(?:rut|run|ci|dni|ficha|\[|\d)"
+    ))
+});
+
+fn bed_lines(c: &mut Collector, t: &Text) {
+    for caps in captures_all(&BED_RE, t.s) {
+        let Some(n) = caps.name("name") else { continue };
+        if n.as_str().split_whitespace().any(|w| !COMMON.contains(&plain(w))) {
+            c.add("NAME", "bed_line", CRITICAL, t.ch(n.start()), t.ch(n.end()));
+        }
+    }
+}
+
+/// Un identificador: dígitos con separadores y, al final, quizá el dígito verificador K.
+fn is_identifier(v: &str) -> bool {
+    let body = v.strip_suffix('k').unwrap_or(v);
+    body.chars().any(|c| c.is_ascii_digit())
+        && body.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || ".-/()+".contains(c))
+}
+
 fn honorifics(c: &mut Collector, t: &Text) {
     for caps in captures_all(&HONORIFIC_RE, t.s) {
         let Some(n) = caps.name("name") else { continue };
@@ -655,7 +679,9 @@ fn exception_spans(text: &str, whitelist: &[&String]) -> Vec<(usize, usize)> {
     for value in whitelist {
         let v = fold(value);
         let v = v.trim_matches(EDGE);
-        let pattern = if v.chars().any(|c| c.is_ascii_digit()) {
+        // Un identificador se compara por sus dígitos; cualquier otro valor («REF137755130», un
+        // correo), completo y con sus letras.
+        let pattern = if is_identifier(v) {
             let chars: Vec<String> =
                 v.chars().filter(|c| c.is_ascii_digit() || *c == 'k').map(|c| c.to_string()).collect();
             if chars.len() < 3 {
@@ -699,6 +725,7 @@ pub fn scan(text: &str, source: Option<&str>, r#where: &str, whitelist: &[String
         context_names(&mut c, &t);
         context_ocr(&mut c, &t);
         honorifics(&mut c, &t);
+        bed_lines(&mut c, &t);
         numbers(&mut c, &t);
         if let Some(src) = source.filter(|s| !s.is_empty()) {
             source_names(&mut c, &t, src);

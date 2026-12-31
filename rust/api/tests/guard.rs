@@ -308,3 +308,67 @@ fn a_partial_exception_writes_and_copies_nothing() {
     assert_eq!(api.export_document(&target, &doc, "txt", &json!({"whitelist": ["13.775.513-0"]}))["ok"], json!(true));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn an_alphanumeric_exception_does_not_authorize_the_bare_number() {
+    // Revisión de Codex f627fa0: «REF137755130» o un correo con esos dígitos no autorizan el RUT.
+    let dir = temp_dir("alnum");
+    let copied = Arc::new(Mutex::new(vec![]));
+    let api = api_in(&dir, Some(Clip(copied.clone())));
+    let item = api.process_text("Diagnóstico: neumonía.", json!({}))["result"].clone();
+    let doc = json!({"id": item["id"], "name": "x", "edited": true, "meta": {}, "text": "RUT: 13.775.513-0"});
+    let target = dir.join("salida.txt");
+    for kept in ["REF137755130", "137755130@example.org", "Ficha 137755130"] {
+        std::fs::write(&target, "anterior").unwrap();
+        let opts = json!({"whitelist": [kept]});
+        let r = api.export_document(&target, &doc, "txt", &opts);
+        assert_eq!(r["error"], json!("privacy_check_failed"), "{kept}: {r}");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "anterior");
+        assert_eq!(api.copy_to_clipboard_with("RUT: 13.775.513-0", &opts)["ok"], json!(false), "{kept}");
+    }
+    assert!(copied.lock().unwrap().is_empty());
+    // control: el identificador con otro formato sí
+    let r = api.export_document(&target, &doc, "txt", &json!({"whitelist": ["13775513-0"]}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn names_in_a_shift_handover_are_critical_even_in_lowercase() {
+    // Revisión de Codex (fuzz-00053): nombres en minúsculas junto a sus RUT ya ocultos.
+    use anonimizer_core::guard;
+    let shift = "entrega de turno · Sala 3\n\
+Cama 1: cristóbal tapia kamau, RUT [RUN_CL_1]. Dg: Colecistitis aguda litiásica.\n\
+Cama 2: renata contreras rodríguez, RUT [RUN_CL_2]. Dg: Insuficiencia cardíaca.\n\
+Cama 3: agustina carmen castro pérez, RUT [RUN_CL_3]. Dg: Fractura de radio distal.\n\
+Cama 4: francisco ñancupil rodríguez, RUT [RUN_CL_4]. Dg: Infección urinaria baja.\n\
+Cama 5: rosa camila gutiérrez figueroa, RUT [RUN_CL_5]. Dg: Insuficiencia cardíaca.\n";
+    let chars: Vec<char> = shift.chars().collect();
+    let all = guard::scan(shift, None, "text", &[]);
+    let names: Vec<String> = all
+        .iter()
+        .filter(|f| f.rule == "bed_line")
+        .map(|f| chars[f.start..f.end].iter().collect())
+        .collect();
+    assert_eq!(
+        names,
+        ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+         "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"]
+    );
+    for dx in ["Colecistitis aguda litiásica", "Insuficiencia cardíaca", "Fractura de radio distal"] {
+        let at = shift[..shift.find(dx).unwrap()].chars().count();
+        let end = at + dx.chars().count();
+        assert!(!all.iter().any(|f| f.start < end && at < f.end), "{dx}");
+    }
+    assert_eq!(guard::verdict(&all), "block");
+    let hidden = "Cama 1: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Colecistitis aguda.\n";
+    assert!(!guard::scan(hidden, None, "text", &[]).iter().any(|f| f.rule == "bed_line"));
+    let dir = temp_dir("shift");
+    let api = api_in(&dir, None);
+    let item = api.process_text("Diagnóstico: neumonía.", json!({}))["result"].clone();
+    let doc = json!({"id": item["id"], "name": "x", "edited": true, "meta": {}, "text": shift});
+    let target = dir.join("turno.txt");
+    assert_eq!(api.export_document(&target, &doc, "txt", &json!({}))["error"], json!("privacy_check_failed"));
+    assert!(!target.exists());
+    let _ = std::fs::remove_dir_all(dir);
+}

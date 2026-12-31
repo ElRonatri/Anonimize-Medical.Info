@@ -225,6 +225,19 @@ def _context_names(c: _Collector, text: str) -> None:
             c.add("NAME", "context", CRITICAL, words[0][0], words[-1][1])
 
 
+# Entrega de turno: «Cama 3: agustina castro pérez, RUT [RUN_CL_3]. Dg: …». Lo que va entre el número
+# de cama y la coma antes de un identificador es el paciente, con o sin mayúsculas.
+_BED_RE = re.compile(rf"(?im)^[ \t]*(?:cama|box|pieza|camilla|bed)[ \t]*\d{{1,3}}[a-z]?[ \t]*[:=\-–][ \t]*"
+                     rf"(?P<name>[{_UP}{_LO}'’\-]+(?:[ \t]+[{_UP}{_LO}'’\-]+){{1,5}})[ \t]*,[ \t]*"
+                     rf"(?:rut|run|ci|dni|ficha|\[|\d)")
+
+
+def _bed_lines(c: _Collector, text: str) -> None:
+    for m in _BED_RE.finditer(text):
+        if any(_plain(w) not in _COMMON for w in m.group("name").split()):
+            c.add("NAME", "bed_line", CRITICAL, m.start("name"), m.end("name"))
+
+
 _HONORIFIC_RE = re.compile(rf"(?<![\w])(?:Sr|Sra|Srta|Don|Doña|Mr|Mrs|Ms)\.?[ \t]+(?P<name>[{_UP}][{_LO}'’\-]+"
                            rf"(?:[ \t]+[{_UP}][{_LO}'’\-]+){{0,3}})")
 
@@ -350,6 +363,8 @@ def _source_names(c: _Collector, text: str, source: str) -> None:
 
 
 _EDGE = " \t\n.,;:()[]{}\"'«»*_-"
+# Un identificador: dígitos con separadores y, al final, quizá el dígito verificador K.
+_IDENTIFIER_RE = re.compile(r"[\d\s.\-/()+]*\d[\d\s.\-/()+]*k?")
 
 
 def _fold(text: str) -> str:
@@ -364,13 +379,15 @@ def _fold(text: str) -> str:
 def _exception_spans(text: str, whitelist: list[str]) -> list[tuple[int, int]]:
     """Dónde aparece en el texto cada valor que el usuario decidió conservar, completo.
 
-    Con dígitos se compara la secuencia exacta de dígitos (y K) admitiendo separadores; con palabras,
-    las palabras en orden. Nunca una parte de otro número o de otra palabra."""
+    Un identificador (sólo dígitos, separadores y quizá una K final) se compara por su secuencia exacta
+    de dígitos, admitiendo otros separadores. Cualquier otro valor («REF137755130», un correo) se
+    compara completo, letras incluidas, palabra por palabra. Nunca una parte de otro número o de otra
+    palabra."""
     folded = _fold(text)
     spans: list[tuple[int, int]] = []
     for value in whitelist:
         v = _fold(value).strip(_EDGE)
-        if any(ch.isdigit() for ch in v):
+        if _IDENTIFIER_RE.fullmatch(v):
             chars = [ch for ch in v if ch.isascii() and (ch.isdigit() or ch == "k")]
             if len(chars) < 3:
                 continue
@@ -405,6 +422,7 @@ def scan(text: str, source: str | None = None, *, where: str = "text",
         _context_names(c, text)
         _context_ocr(c, text)
         _honorifics(c, text)
+        _bed_lines(c, text)
         _numbers(c, text)
         if source:
             _source_names(c, text, source)

@@ -27,7 +27,8 @@ PIECES = ["Paciente: ", "RUT ", "13.775.513-0", "137755130", "+56 9 8765 4321", 
           "12/03/1961", "Ficha: 4471023", "i.okonkwo44@correo.cl", "[PACIENTE_1]", "Diabetes Mellitus",
           "Página 2\n", "\n", " · ", "**", "   ", "Ñandú Pérez", "Contacto de emergencia: ", "120/80 mmHg",
           "Ünal Çelik", "x10^3", "Leucocitos 11.200 /mm3", "Domicilio: Los Aromos 1234", ": ", "|",
-          "detivo a ", "acompanada por ", "Paciente: ingresa por ", " * ", "Pedro Álvarez Díaz"]
+          "detivo a ", "acompanada por ", "Paciente: ingresa por ", " * ", "Pedro Álvarez Díaz",
+          "Cama 3: ", "agustina castro pérez, RUT [RUN_CL_3]", ", RUT ", "Box 2 - ", "REF137755130"]
 
 
 def cases(n: int) -> list[dict]:
@@ -41,7 +42,8 @@ def cases(n: int) -> list[dict]:
         text = "".join(rnd.choice(PIECES) for _ in range(rnd.randint(2, 14)))
         out.append({"id": f"mut-{i}", "text": text, "source": rnd.choice(["", text, "Paciente: Renata Flores"]),
                     "whitelist": rnd.choice([[], ["Wanjiru Kamau"], ["Flores"], ["775"], ["13.775.513-0"],
-                                             ["org"], ["1377551300"]])})
+                                             ["org"], ["1377551300"], ["REF137755130"],
+                                             ["137755130@example.org"]])})
     for i, name in enumerate(["documento_anonimizado.pdf", "juan_perez.pdf", "epicrisis 15234567K.pdf",
                               "documento_03_anonimizado_2.docx", "todo_junto_anonimizado.md", "Ñandú Pérez.txt"]):
         out.append({"id": f"file-{i}", "text": name, "filename": True})
