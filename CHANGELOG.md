@@ -16,6 +16,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   salida y en el portapapeles, aunque la salida haya unido las filas.
   También en minúsculas. Las excepciones alfanuméricas («REF137755130», correos) se comparan
   completas y ya no autorizan un RUT con los mismos dígitos.
+- Verificador: todos los campos de un registro de cama (también varios códigos CIE-10) y el resto
+  de un nombre entre un marcador de persona y un identificador (`marker_residue`). La detección
+  separa «·», «•» y «|» pegados por el OCR a un apellido («Núñez·RUT»).
 - Segunda capa de privacidad, independiente del motor principal (Python `guard.py` y
   `file_guard.py`; Rust `core/src/guard.rs`, `core/src/file_guard.rs` y `pdf/src/inspect.rs`, con
   paridad comprobada por `scripts/check_guard_parity.py`). Revisa el archivo final **en memoria**

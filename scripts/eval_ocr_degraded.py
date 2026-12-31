@@ -20,6 +20,7 @@ import argparse
 import io
 import json
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -82,14 +83,18 @@ def _edit1(a: str, b: str) -> bool:
 
 
 def near_leaks(case: dict[str, Any], text: str) -> list[str]:
-    """Nombres/apellidos anotados (>= 5 letras) presentes con un error de OCR."""
-    words = set(_strip(text).replace(",", " ").replace(".", " ").split())
+    """Nombres/apellidos anotados (>= 5 letras) que quedan visibles sueltos: exactos o con un error de OCR.
+
+    Las palabras se separan en cualquier signo («Núñez·», «Núñez|RUT»): un signo pegado no debe
+    contar como el error de OCR que separa el apellido de la palabra anotada (revisión de Codex).
+    """
+    words = set(re.findall(r"[a-z0-9]+", _strip(text)))
     found = []
     for item in case["pii"]:
         if item["category"] not in ("PATIENT", "PERSON"):
             continue
         for token in _strip(item["value"]).split():
-            if len(token) >= 5 and any(_edit1(token, w) for w in words if w != token):
+            if len(token) >= 5 and (token in words or any(_edit1(token, w) for w in words)):
                 found.append(item["category"])
     return found
 

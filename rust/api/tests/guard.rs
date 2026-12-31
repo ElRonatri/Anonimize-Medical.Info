@@ -618,7 +618,7 @@ fn a_shift_handover_is_blocked_in_any_column_order() {
     let copied = Arc::new(Mutex::new(vec![]));
     let api = api_in(&dir, Some(Clip(copied.clone())));
     // revisión de Codex 2b7dac9: también con el diagnóstico codificado (CIE-10) u otros campos
-    for code in [None, Some("J18.9"), Some("E11"), Some("(K81.0)"), Some("Barthel 85")] {
+    for code in [None, Some("J18.9"), Some("E11"), Some("(K81.0)"), Some("Barthel 85"), Some("J18.9 | I10 | E11.9 | N18.3")] {
     for order in orders.clone() {
         let mut source = String::from("entrega de turno · Sala 3\n");
         for i in 0..5 {
@@ -653,7 +653,20 @@ Cama 5 | Asma | paciente estable\nCama 6 | Colecistitis aguda | [PACIENTE_1] | 5
 Cama 8 | Neumonía grave | Insuficiencia cardíaca | hemodinamia estable\nCama 9 | Asma | control en policlínico\n\
 Médico tratante: Dr. Andrés Valenzuela Ortiz RUT: 9.876.543-2\nEnfermera: Sra. Rosa Pérez | Turno noche\n\
 Cama 10 | J18.9 | control radiográfico\nCama 11 | I50.0 | 54 años | [PACIENTE_9]\nCama 12 | K81.0 | Barthel 85 | sin cambios\n\
-Cama 13: [PACIENTE_10], RUT [RUN_CL_10]. Dg: J18.9. Plan: control mañana.\nCama 14 | J18.9 | Dr. Andrés Valenzuela\n";
+Cama 13: [PACIENTE_10], RUT [RUN_CL_10]. Dg: J18.9. Plan: control mañana.\nCama 14 | J18.9 | Dr. Andrés Valenzuela\n\
+Cama 15 | J18.9 | I10 | E11.9 | N18.3 | 54 años | [PACIENTE_11]\nCama 16 | J18.9 | I10 | E11.9 | N18.3 | Barthel 40 | sin cambios\n";
     assert!(!anonimizer_core::guard::scan(clean, None, "text", &[]).iter().any(|f| f.rule.starts_with("record")));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_rest_of_a_name_between_a_marker_and_an_identifier_blocks() {
+    use anonimizer_core::guard::{scan, verdict};
+    for t in ["[PACIENTE_1] Núñez· RUT [RUN_CL_1]", "[PACIENTE_1] Espinoza · RUT 19.551.539-5", "[PATIENT_1] Smith | DNI [ID_1]"] {
+        let f = scan(t, None, "text", &[]);
+        assert!(f.iter().any(|f| f.rule == "marker_residue") && verdict(&f) == "block", "{t}");
+    }
+    for t in ["[PACIENTE_1] · RUT [RUN_CL_1]", "[PACIENTE_1] Paciente RUT [RUN_CL_1]", "[PROFESIONAL_1] Cirugía RUT [RUN_CL_2]", "[PACIENTE_1] Rutina de control"] {
+        assert!(!scan(t, None, "text", &[]).iter().any(|f| f.rule == "marker_residue"), "{t}");
+    }
 }

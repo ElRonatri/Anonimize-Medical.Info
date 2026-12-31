@@ -217,9 +217,14 @@ por separador (segunda revisión de Codex sobre `b725596`):
   de estado), para que «hemodinamia estable» no alerte. El salto sólo se hace en registros de cama:
   en una línea con RUT sin cama («Médico tratante: Dr. … RUT …») no se salta nada, y un título
   («Dr.», «Sra.») detiene la búsqueda, porque los nombres de profesionales los revisan sus reglas.
-- En un registro de cama se revisan **todos** sus campos (hasta tres que no son un nombre): un
-  diagnóstico escrito o codificado («J18.9», «(K81.0)», «CIE-10 S52.5»), un puntaje («Barthel 85»),
-  un marcador o un número ya no detienen la búsqueda (revisión de Codex `2b7dac9`).
+- En un registro de cama se revisan **todos** sus campos, sin límite: diagnósticos escritos o
+  codificados («J18.9 | I10 | E11.9 | N18.3»), puntajes («Barthel 85»), marcadores o números no
+  detienen la búsqueda (revisiones de Codex `2b7dac9` y `b4d8eb2`). El registro termina en la cama
+  siguiente.
+- **Resto de un nombre junto a un marcador** (`marker_residue`, crítico): palabras con mayúscula
+  entre un marcador de persona y un identificador («[PACIENTE_1] Núñez· RUT …»). Aparece cuando el
+  OCR pega un signo al apellido y la detección corta el nombre. La detección también separa ahora
+  «·», «•» y «|» pegados a una palabra (revisión de Codex `4f6731d`, RapidOCR a 200 ppp).
 - Un campo que termina en una etiqueta («Nombre», «epicrisis pcte», «datos del paciente») se toma
   como etiqueta del campo siguiente, también en líneas con RUT sin cama.
 - Limitación conocida: en un registro de cama, texto libre que no está en el léxico («régimen

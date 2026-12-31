@@ -363,7 +363,8 @@ _TITLES_NORM = {norm(w) for w in rules.TITLES}
 
 def parse_name(raw: str) -> list[str]:
     """Extrae la secuencia de tokens que forman un nombre propio al inicio de `raw`."""
-    tokens = raw.replace(",", " , ").split()
+    # «Núñez·RUT», «Núñez•RUT»: el OCR pegó el signo (y la palabra siguiente) al apellido
+    tokens = raw.replace(",", " , ").replace("·", "· ").replace("•", "• ").replace("|", "| ").split()
     out: list[str] = []
     comma_used = False
     # quitar tratamientos iniciales (Dr., Sra., Mr. ...)
@@ -375,7 +376,7 @@ def parse_name(raw: str) -> list[str]:
                 comma_used = True
                 continue
             break
-        bare = tok.rstrip(".:;")
+        bare = tok.rstrip(".:;·•|")
         lower = bare.lower()
         if not bare:
             break

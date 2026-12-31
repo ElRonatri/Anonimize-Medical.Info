@@ -101,3 +101,16 @@ fn name_lists_match_python() {
         assert_eq!(body.split_whitespace().collect::<Vec<_>>().join(" "), rust, "{name}");
     }
 }
+
+#[test]
+fn a_sign_glued_to_the_surname_by_ocr_does_not_leave_it_visible() {
+    // revisión de Codex 4f6731d (RapidOCR 200 ppp): «Núñez·» quedaba tras [PACIENTE_1] (como Python)
+    for text in [
+        "Laboratorio Clínico · Paciente: Isabel Soto Núñez· RUT 11242838-0",
+        "Laboratorio Clínico · Paciente: Carmen Isabel Soto Espinoza·RUT 19.551.539-5",
+        "Paciente: Isabel Soto Núñez•RUT 11242838-0",
+    ] {
+        let o = out(text);
+        assert!(!o.contains("Núñez") && !o.contains("Espinoza") && !o.contains("Soto"), "{text} -> {o}");
+    }
+}

@@ -649,7 +649,8 @@ Fiebre persistente — Neumonía grave
     assert not found, [(f.rule, clean[f.start:f.end]) for f in found]
 
 
-@pytest.mark.parametrize("code", [None, "J18.9", "I50.0", "E11", "(K81.0)", "CIE-10 S52.5", "Barthel 85"])
+@pytest.mark.parametrize("code", [None, "J18.9", "I50.0", "E11", "(K81.0)", "CIE-10 S52.5", "Barthel 85",
+                                  "J18.9 | I10 | E11.9 | N18.3", "J18.9 | I10 | E11.9 | N18.3 | Z99.2 | Barthel 40"])
 @pytest.mark.parametrize("order", ["".join(p) for p in itertools.permutations("CNDE")])
 def test_a_shift_handover_is_blocked_in_any_column_order(order, code, tmp_path):
     """Revisión de Codex 4b70ee3: las 24 permutaciones de cama (C), nombre (N), diagnóstico (D) y
@@ -688,6 +689,8 @@ Cama 11 | I50.0 | 54 años | [PACIENTE_9]
 Cama 12 | K81.0 | Barthel 85 | sin cambios
 Cama 13: [PACIENTE_10], RUT [RUN_CL_10]. Dg: J18.9. Plan: control mañana.
 Cama 14 | J18.9 | Dr. Andrés Valenzuela
+Cama 15 | J18.9 | I10 | E11.9 | N18.3 | 54 años | [PACIENTE_11]
+Cama 16 | J18.9 | I10 | E11.9 | N18.3 | Barthel 40 | sin cambios
 """
     found = [f for f in guard.scan(clean) if f.rule.startswith("record")]
     assert not found, [(f.rule, clean[f.start:f.end]) for f in found]
@@ -702,3 +705,35 @@ def test_a_label_field_before_the_name_does_not_hide_it(line):
     """fuzz-04185, -09940, -08795: «epicrisis pcte» es la etiqueta; el nombre va en el campo siguiente."""
     found = [f for f in guard.scan(line) if f.rule == "record_name"]
     assert found and guard.verdict(guard.scan(line)) == "block"
+
+
+@pytest.mark.parametrize("line", [
+    "Laboratorio Clínico · Paciente: Isabel Soto Núñez· RUT 11242838-0",
+    "Laboratorio Clínico · Paciente: Carmen Isabel Soto Espinoza·RUT 19.551.539-5",
+    "Paciente: Isabel Soto Núñez•RUT 11242838-0",
+    "Paciente: Isabel Soto Núñez|Ficha 123456",
+])
+def test_a_sign_glued_to_the_surname_by_ocr_does_not_leave_it_visible(api, line):
+    """Revisión de Codex 4f6731d (RapidOCR 200 ppp): «Núñez·» quedaba tras [PACIENTE_1]."""
+    out = api.process_text(line, {"region": "CL"})["result"]["text"]
+    assert "Núñez" not in out and "Espinoza" not in out and "Soto" not in out
+    assert "[PACIENTE_1]" in out
+
+
+@pytest.mark.parametrize("text", [
+    "[PACIENTE_1] Núñez· RUT [RUN_CL_1]",
+    "[PACIENTE_1] Espinoza · RUT 19.551.539-5",
+    "[PACIENTE_1] Soto Espinoza, C.I. [RUN_CL_1]",
+    "[PATIENT_1] Smith | DNI [ID_1]",
+])
+def test_the_rest_of_a_name_between_a_marker_and_an_identifier_blocks(text):
+    found = [f for f in guard.scan(text) if f.rule == "marker_residue"]
+    assert found and guard.verdict(guard.scan(text)) == "block"
+
+
+@pytest.mark.parametrize("text", [
+    "[PACIENTE_1] · RUT [RUN_CL_1]", "[PACIENTE_1], RUT [RUN_CL_1]", "[PACIENTE_1] Paciente RUT [RUN_CL_1]",
+    "[PROFESIONAL_1] Cirugía RUT [RUN_CL_2]", "[PACIENTE_1] Rutina de control", "[PACIENTE_1] Ingresa. RUT [RUN_CL_1]",
+])
+def test_a_marker_followed_by_a_sign_or_a_common_word_does_not_alert(text):
+    assert not [f for f in guard.scan(text) if f.rule == "marker_residue"]
