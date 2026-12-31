@@ -32,3 +32,27 @@ Sin cambios en f627fa0 ni 33f557c. Siguen abiertos los pendientes anteriores.
 - [x] tests/test_fuzz_metrics.py:1 — Pasaron las seis pruebas locales. Se usó una muestra del corpus para verificar la salida TXT de #20 y #21. No se repitió la campaña completa de 10 000 casos.
 
 CI de #20, #21 y #22: diez checks exitosos y dos compilaciones Windows omitidas por PR. Los pendientes se conservan para la revisión final.
+
+# Revisión acumulativa de los PR #20 a #24
+
+ESTADO: NO_FUSIONAR para el conjunto. El PR #24 se evaluó por separado.
+
+Los PR #20 (f627fa0), #21 (33f557c) y #22 (4ee02d7) siguen en los commits anteriores. Continúan abiertos los puntos de excepciones alfanuméricas, transferencia de aceptación de páginas, nombres de la entrega de turno y distinción entre estimaciones y archivos entregados. El #21 incluye el #20 y el #23 incluye el #22.
+
+## PR #23 · NER local
+
+Última revisión: 0a8f9e7 frente a 4ee02d7. NO_FUSIONAR.
+
+- [ ] backend/anonymizer/data/clinical_terms.txt:36 — Regresión confirmada sin NER. La línea «bloqueo rama» agrega dos palabras independientes a _context_rejects (backend/anonymizer/detector.py:616). Con región CL, ner=False y «Acude con su madre renata rama para control.», Api.process_text y export_document sin editar producen un TXT con [PERSONA_1] en 4ee02d7 y con el nombre completo en 0a8f9e7. También queda visible «rama flores». Limitar la exclusión al contexto clínico «bloqueo de rama» y probar ambos nombres y el diagnóstico en Python y Rust. Rust lee el mismo archivo en rust/core/src/detector.rs:425, pendiente de reproducción allí.
+
+Pasaron 30 pruebas locales de NER y métricas. Nueve se omitieron por falta del modelo opcional. El job NER de CI pasó. La regresión se reprodujo con la configuración sin modelo.
+
+## PR #24 · Rendimiento de RapidOCR
+
+ESTADO: APROBADO_PARA_FUSION
+
+Última revisión: bf294e3 frente a main f097870. Aprobación exclusiva de este cambio independiente.
+
+- [x] rust/ocr/src/rapid.rs:127 — Desactiva memory pattern al crear sesiones sin cambiar el motor, el aislamiento ni la cancelación. Pasó el CI con OCR requerido y pruebas doradas. No se repitió localmente la medición de RAM ni se validó el ahorro en Windows.
+
+Los cinco PR tienen diez checks exitosos y dos compilaciones de Windows omitidas por configuración en cada uno.
