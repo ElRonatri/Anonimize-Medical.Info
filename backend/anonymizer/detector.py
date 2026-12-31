@@ -8,9 +8,10 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
-from . import fastmatch, identifiers, rules
+from . import fastmatch, identifiers, rules, rut_ocr
 from . import ner as ner_engine
 from .lang import PLACEHOLDERS
 
@@ -512,6 +513,11 @@ def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> 
             # con mayúscula inicial, para no tomar palabras comunes)
             knowledge.add_value(rule.category, " ".join(value.split()[:len(parse_name(fixed))]))
             value = fixed
+        elif len(parse_name(value)) < 2 and (loose := _context_person_name(value)):
+            # en minúscula o con un parentesco delante ("Contacto: hermano jürgen müller"): igual
+            # que tras un contexto de persona
+            knowledge.add_value(rule.category, loose)
+            value = _capitalized(loose)
         knowledge.add_name(rule.category, value)
     elif kind == "date":
         date = _match_date(value)
@@ -592,19 +598,67 @@ def _ner_pass(knowledge: Knowledge, text: str, opts: Options, lang: str) -> dict
     return summary
 
 
-def _kin_lower_name(rest: str) -> str:
-    """Nombre tras un parentesco con alguna palabra en minúscula, o "" si no lo parece."""
-    words = rest.split()
-    if not words or norm(words[0]) not in rules.GIVEN_NAMES:
-        return ""
-    kept: list[str] = []
-    for w in words:
-        key = norm(w)
-        if key in rules.KIN_NAME_STOP or w.lower() in rules.NON_NAME_WORDS or key in rules.NON_NAME_WORDS:
+_CONTEXT_WORD_RE = re.compile(rf"^[{rules.LETTER}]+(?:['’\\-][{rules.LETTER}]+)*$")
+_CONTEXT_PARTICLES = frozenset({"de", "del", "la", "las", "los", "van", "von", "da", "di"})
+
+
+@functools.lru_cache(maxsize=1)
+def _context_rejects() -> frozenset[str]:
+    """Términos clínicos (sin la sección de epónimos: «Wilson» o «Bell» también son apellidos)."""
+    path = Path(__file__).resolve().parent / "data" / "clinical_terms.txt"
+    words: set[str] = set()
+    skip = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("# ---"):
+            skip = "ep" in line and "nimos" in line
+        if skip:
+            continue
+        words.update(norm(w) for w in line.split("#", 1)[0].split())
+    return frozenset(words)
+
+
+def _capitalized(name: str) -> str:
+    return " ".join(t if norm(t) in _CONTEXT_PARTICLES else t[:1].upper() + t[1:] for t in name.split())
+
+
+def _context_person_name(rest: str) -> str:
+    """Nombre tras un contexto de persona (PERSON_CONTEXT_RE), con o sin mayúsculas; "" si no hay.
+
+    Se saltan artículos y parentescos; el nombre son las palabras siguientes (2 a 5, partículas
+    aparte) hasta una palabra funcional, un verbo o estado habitual, un término clínico, un número
+    o un signo de puntuación.
+    """
+    words = rest.split()[:12]
+    i = 0
+    while i < len(words):  # artículos, posesivos y parentescos ("a su hija,")
+        core = words[i].strip(":,;.()\"'«»")
+        if norm(core) not in rules.PERSON_CONTEXT_LEAD:
             break
-        kept.append(w)
-    if len(kept) < 2 or all(w[:1].isupper() for w in kept):
-        return ""  # un nombre suelto no basta; con mayúsculas lo toma CONTEXT_PERSON_PATTERNS
+        i += 1
+    rejects = _context_rejects()
+    kept: list[str] = []
+    for word in words[i:]:
+        core = word.strip("\"'«»(")
+        ends = core != core.rstrip(".,;:)")
+        core = core.rstrip(".,;:)")
+        key = norm(core)
+        if not _CONTEXT_WORD_RE.match(core) or len(core) < 2 and key not in _CONTEXT_PARTICLES:
+            break
+        if key in _CONTEXT_PARTICLES:
+            if not kept or ends:
+                break
+            kept.append(core)
+            continue
+        if (key in rules.PERSON_CONTEXT_STOP or key in rules.PERSON_CONTEXT_LEAD or key in rejects
+                or core.lower() in rules.NON_NAME_WORDS or key in rules.NON_NAME_WORDS):
+            break
+        kept.append(core)
+        if ends or len(kept) >= 7:
+            break
+    while kept and norm(kept[-1]) in _CONTEXT_PARTICLES:
+        kept.pop()
+    if sum(norm(w) not in _CONTEXT_PARTICLES for w in kept) < 2:
+        return ""  # un nombre suelto no basta
     return " ".join(kept)
 
 
@@ -640,13 +694,19 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
             if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
                 knowledge.add_name("PERSON", m.group("name"))
 
-    # Familiar con el nombre en minúscula (OCR o tipeo: "su madre isabel flores"): el texto tal
+    # Persona tras un contexto fuerte (familiar, acompañante, contacto de emergencia...), con o
+    # sin mayúsculas y aunque el nombre no sea conocido ("su madre renata flores"): el texto tal
     # cual se oculta en cualquier forma, y el nombre con mayúsculas también, como en una etiqueta.
-    for m in rules.KINSHIP_LOWER_RE.finditer(text):
-        name = _kin_lower_name(m.group("rest"))
-        if not name or any(a <= m.start("rest") < b for a, b in labeled_names):
+    for m in rules.PERSON_CONTEXT_RE.finditer(text):
+        line_end = text.find("\n", m.end())
+        rest = text[m.end():line_end if line_end >= 0 else len(text)]
+        if not rest.strip(" \t:,") and line_end >= 0:  # el OCR dejó el nombre en la línea siguiente
+            nxt = text.find("\n", line_end + 1)
+            rest = text[line_end + 1:nxt if nxt >= 0 else len(text)]
+        name = _context_person_name(rest)
+        if not name or any(a <= m.end() < b for a, b in labeled_names):
             continue
-        fixed = " ".join(t[:1].upper() + t[1:] for t in name.split())
+        fixed = _capitalized(name)
         sig = {norm(t) for t in parse_name(fixed) if _significant(t)}
         if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
             knowledge.add_value("PERSON", name)
@@ -656,12 +716,26 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
         for hit in identifiers.contextuales(text):
             category, label = _identifier_category(hit.etiqueta)
             knowledge.add_value(category, hit.texto, label)
+    if _chile_active(opts.region):
+        # RUT deteriorado por el OCR o sin formato (módulo 11 + contexto, ver rut_ocr.py): se oculta
+        # donde aparezca y también su forma normal en el resto del documento.
+        for cand in rut_ocr.find(text):
+            knowledge.add_value("ID", cand.canonical, "RUN_CL")
+            if "\n" in cand.raw:  # partido entre líneas: cada trozo también (se redacta por línea)
+                for piece in cand.raw.split("\n"):
+                    if sum(c in "0123456789" for c in piece) >= 3:
+                        knowledge.add_value("ID", piece.strip(), "RUN_CL")
 
     knowledge.ner_summary = _ner_pass(knowledge, text, opts, lang) if lang else {"used": False}
 
     for term in opts.custom_terms:
         knowledge.add_custom(term)
     return knowledge.compile()
+
+
+def _chile_active(region: str | None) -> bool:
+    countries = identifiers.resolver_region(region)
+    return countries is not None and (not countries or "CL" in countries)
 
 
 def _identifier_category(etiqueta: str) -> tuple[str, str | None]:
@@ -706,6 +780,7 @@ class Redactor:
         self.opts = opts
         self.lang = lang if lang in PLACEHOLDERS else "es"
         self.countries = identifiers.resolver_region(opts.region)
+        self.chile = _chile_active(opts.region)
         self.numbers: dict[tuple[str, str], int] = {}
         self.per_category: dict[str, int] = {}
         self.report: dict[str, dict[str, Any]] = {}
@@ -765,7 +840,7 @@ class Redactor:
         if has_digit:
             self._digit_spans(text, spans)
         if (self.countries is not None or self.opts.aggressive_numbers) and \
-                rules.ID_CANDIDATE_RE.search(text):
+                (rules.ID_CANDIDATE_RE.search(text) or (has_digit and self.chile)):
             self._identifier_spans(text, spans)
 
         spans = self._professional_context(text, spans)
@@ -836,6 +911,9 @@ class Redactor:
         hits = identifiers.estructurales(text, self.countries) if self.countries is not None else []
         if self.opts.aggressive_numbers:
             hits += identifiers.agresivos(text)
+        if self.chile:
+            hits += [identifiers.Hallazgo(c.start, c.end, c.canonical, "RUN_CL", "estructural")
+                     for c in rut_ocr.find(text)]
         for hit in hits:
             if excluded(hit.texto):
                 continue

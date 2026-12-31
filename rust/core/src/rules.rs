@@ -415,27 +415,27 @@ fn context_words() -> String {
 
 const ID_WORDS: &str = r"R[Uu][TtNn]|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula";
 
-fn kinship_words() -> String {
-    [
-        cap(r"hij[oa]"), cap(r"espos[oa]"), cap("madre"), cap("padre"), cap(r"herman[oa]"),
-        cap("pareja"), cap(r"c[óo]nyuge"), cap(r"niet[oa]"), cap(r"sobrin[oa]"), cap(r"tutora?"),
-        cap(r"apoderad[oa]"), cap(r"cuidador(?:a)?"),
-    ]
-    .join("|")
-}
-
-/// Parentesco seguido de palabras con cualquier mayúscula («su madre isabel flores»): sólo vale
-/// como nombre si la primera palabra está en `GIVEN_NAMES` y se corta en `KIN_NAME_STOP`.
-pub static KINSHIP_LOWER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    let l = letter();
-    re(&format!(r"(?<![\w])(?:{})[ \t]*:?[ \t]+(?P<rest>[{l}]+(?:[ \t]+[{l}'’\-]+){{1,3}})", kinship_words()))
+/// Contexto fuerte de una persona que no es el profesional (`PERSON_CONTEXT_RE` de Python): tras
+/// él, el detector toma el nombre aunque esté en minúscula o no sea conocido.
+pub static PERSON_CONTEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"(?<![\w])(?i:",
+        r"hij[oa]s?|espos[oa]|madre|padre|herman[oa]|pareja|c[óo]nyuge|niet[oa]|sobrin[oa]|abuel[oa]",
+        r"|t[íi][oa]|prim[oa]|suegr[oa]|yerno|nuera|tutor(?:a)?(?:[ \t]+legal)?|apoderad[oa]",
+        r"|cuidador(?:a)?(?:[ \t]+principal)?|familiar(?:[ \t]+responsable)?",
+        r"|acompa[ñn]ad[oa][ \t]+(?:por|de)|en[ \t]+compa[ñn][íi]a[ \t]+de|se[ \t]+informa[ \t]+a",
+        r"|se[ \t]+conversa[ \t]+con|se[ \t]+explica[ \t]+a|responsable(?:[ \t]+(?:del?|de[ \t]+la)[ \t]+paciente|[ \t]+legal)?",
+        r"|contacto[ \t]+de[ \t]+emergencia|representante(?:[ \t]+legal)?|identificad[oa][ \t]+como",
+        r"|derivad[oa][ \t]+por|a[ \t]+cargo[ \t]+de",
+        r")(?![\w])"
+    ))
 });
 
-/// Nombres de pila frecuentes (los mismos de `rules.py`; lo comprueba un test).
-pub const GIVEN_NAMES: &str = "adriana agustin agustina alberto alejandra alejandro alexis alfredo alicia alonso alvaro amanda ana andrea andres angel angela angelica antonia antonio ariel armando arturo barbara beatriz benjamin bernardita blanca bruno camila carla carlos carmen carolina catalina cecilia cesar claudia claudio constanza cristian cristina cristobal daniel daniela david diana diego dolores eduardo elena elisa eliana elizabeth emilia emilio enrique ernesto esteban eugenia eva fabian fernanda fernando florencia francisca francisco gabriel gabriela gaspar gerardo gloria gonzalo graciela guillermo gustavo hector hernan hilda hugo ignacio ines irene isabel isidora ivan jaime javier javiera jessica jorge jose josefa josefina juan juana julia julian julio karen laura leonardo leticia lidia lorena lucas lucia luis luisa magdalena manuel manuela marcela marcelo marco marcos margarita maria mariana mario marisol marta martin martina matias mauricio maximiliano mercedes miguel mirta monica nadia natalia nelson nicolas nora norma octavio olga oscar pablo paola patricia patricio paula paulina pedro pilar rafael ramon raquel raul rebeca ricardo roberto rocio rodrigo rosa rosario ruben ruth samuel sandra santiago sara sebastian sergio silvia sofia sonia susana teresa tomas valentina valeria vanessa veronica vicente victor victoria violeta ximena yolanda";
+/// Palabras entre el contexto y el nombre (las mismas de `rules.py`; lo comprueba un test).
+pub const PERSON_CONTEXT_LEAD: &str = "su sus el la los las al a un una mi del de como por con sr sra srta don dona senor senora hijo hija hijos hijas esposo esposa madre padre hermano hermana pareja conyuge nieto nieta sobrino sobrina abuelo abuela tio tia primo prima suegro suegra yerno nuera tutor tutora legal apoderado apoderada cuidador cuidadora principal familiar responsable paciente representante contacto emergencia";
 
-/// Palabras funcionales y verbos que terminan el nombre de un familiar (los mismos de `rules.py`).
-pub const KIN_NAME_STOP: &str = "a al con de del el en es esta este fue ha la las le lo los para pero por que quien quienes se sin su sus un una y o e u refiere refieren presenta acude acompana trae indica senala comenta relata viene llega consulta informa solicita firma autoriza niega tiene estuvo esta murio fallecio vive";
+/// Fin del nombre tras un contexto de persona (las mismas de `rules.py`).
+pub const PERSON_CONTEXT_STOP: &str = "a al con de del el en es esta este fue ha la las le lo los para pero por que quien quienes se sin su sus un una y o e u ni sobre durante desde hasta segun tras ante bajo hacia mediante porque cuando donde como cual ya no si tambien mas muy bien mal hoy ayer manana luego antes despues refiere refieren refirio presenta presento acude acudio acompana acompano trae indica senala comenta relata viene llega consulta informa solicita firma autoriza niega tiene tuvo estuvo esta estan era son murio fallecio fallecido fallecida fallece vivo viva vive sano sana sanos sanas menor mayor adulto adulta joven edad anos meses dias telefono telefonico fono celular numero correo domicilio direccion personal equipo turno ambos ambas otro otra otros otras mismo misma actual actualmente previo previa conocido conocida materno materna paterno paterna informado informada notificado notificada contactado contactada presente ausente disponible acompanante quien cuyo cuya algun alguna ningun ninguna todo toda todos todas cada varios varias";
 
 pub static PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let seq = name_seq();
@@ -473,7 +473,7 @@ mod tests {
         LazyLock::force(&PROFESSION_LINE_RE);
         LazyLock::force(&PERSON_PATTERNS);
         LazyLock::force(&CONTEXT_PERSON_PATTERNS);
-        LazyLock::force(&KINSHIP_LOWER_RE);
+        LazyLock::force(&PERSON_CONTEXT_RE);
         LazyLock::force(&EMAIL_RE);
         LazyLock::force(&URL_RE);
         LazyLock::force(&IP_RE);

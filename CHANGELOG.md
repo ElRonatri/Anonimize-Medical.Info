@@ -45,8 +45,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   la primera letra en minúscula («isabel Soto Núñez») y un correo con espacios
   («ana. rojas@salud. cl»). En `rust/golden` dos casos de OCR reales dejaban visible un correo
   roto («mf.rojas' correo.cl»); ahora se oculta. Etiquetas de nacimiento mal leídas («nacímiento», «denacimiento») y
-  «RUt» también se reconocen. Un familiar con el nombre en minúscula («su madre isabel flores») se oculta en
-  el texto y en el PDF exportado, si la primera palabra es un nombre de pila conocido.
+  «RUt» también se reconocen.
+- Nombres tras un contexto de persona, con o sin mayúsculas y aunque no sean conocidos:
+  - parentesco, «acompañado por», «contacto de emergencia», «representante legal», «identificado
+    como», «derivado por», etc.;
+  - ejemplos: «su madre renata flores», «Acompañado por kwame mensah boateng»;
+  - el nombre termina en una palabra funcional, un verbo habitual o un término clínico, así que los
+    antecedentes familiares («madre diabetes mellitus») se conservan.
+- RUT deteriorado por el OCR (`rut_ocr.py` / `rut_ocr.rs`):
+  - el dígito verificador se valida con módulo 11 y además se exige contexto;
+  - con etiqueta, aunque esté deteriorada («AUT: 137755130», «RU7 13 775 513-0»), se toleran
+    confusiones O/0, I/1, S/5, B/8 y Z/2, separadores irregulares y saltos de línea;
+  - sin etiqueta, solo con forma de RUT y sin unidad clínica a continuación;
+  - se normalizan los dígitos Unicode.
+- `scripts/check_engine_parity.py`: compara Python y Rust en 1.418 casos fuera del corpus dorado.
 - Publicación de releases (`scripts/publish_release.sh`, Python y Rust): un error transitorio al
   consultar el tag (p. ej. HTTP 503) se tomaba como «el tag no existe» y podía publicar con un tag
   de otro commit; ahora el tag y el release se consultan una vez, cualquier error aborta sin

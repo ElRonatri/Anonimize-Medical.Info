@@ -410,38 +410,108 @@ fn is_initial(token: &str) -> bool {
     rules::INITIAL_RE.is_match(token).unwrap_or(false)
 }
 
-static GIVEN_NAMES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| rules::GIVEN_NAMES.split(' ').collect());
-static KIN_NAME_STOP: LazyLock<HashSet<&'static str>> = LazyLock::new(|| rules::KIN_NAME_STOP.split(' ').collect());
-
-fn capitalize_first(word: &str) -> String {
-    let mut chars = word.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().chain(chars).collect(),
-        None => String::new(),
+static PERSON_CONTEXT_LEAD: LazyLock<HashSet<&'static str>> =
+    LazyLock::new(|| rules::PERSON_CONTEXT_LEAD.split(' ').collect());
+static PERSON_CONTEXT_STOP: LazyLock<HashSet<&'static str>> =
+    LazyLock::new(|| rules::PERSON_CONTEXT_STOP.split(' ').collect());
+const CONTEXT_PARTICLES: &[&str] = &["de", "del", "la", "las", "los", "van", "von", "da", "di"];
+static CONTEXT_WORD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    let l = rules::letter();
+    crate::rx::fancy(&format!("^[{l}]+(?:['’\\-][{l}]+)*$")).unwrap()
+});
+/// Términos clínicos de `backend/anonymizer/data/clinical_terms.txt` sin la sección de epónimos
+/// («Wilson» o «Bell» también son apellidos), como `_context_rejects` de Python.
+static CONTEXT_REJECTS: LazyLock<HashSet<String>> = LazyLock::new(|| {
+    let text = include_str!("../../../backend/anonymizer/data/clinical_terms.txt");
+    let (mut words, mut skip) = (HashSet::new(), false);
+    for line in text.lines() {
+        if line.starts_with("# ---") {
+            skip = line.contains("ep") && line.contains("nimos");
+        }
+        if skip {
+            continue;
+        }
+        let body = line.split('#').next().unwrap_or("");
+        words.extend(body.split_whitespace().map(norm));
     }
+    words
+});
+
+fn is_context_particle(word: &str) -> bool {
+    CONTEXT_PARTICLES.contains(&norm(word).as_str())
 }
 
-/// Nombre tras un parentesco con alguna palabra en minúscula, o "" si no lo parece (`_kin_lower_name`).
-fn kin_lower_name(rest: &str) -> String {
-    let words: Vec<&str> = rest.split_whitespace().collect();
-    if words.is_empty() || !GIVEN_NAMES.contains(norm(words[0]).as_str()) {
-        return String::new();
+fn capitalized(name: &str) -> String {
+    name.split_whitespace()
+        .map(|t| {
+            if is_context_particle(t) {
+                return t.to_string();
+            }
+            let mut chars = t.chars();
+            match chars.next() {
+                Some(c) => c.to_uppercase().chain(chars).collect(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Nombre tras un contexto de persona, con o sin mayúsculas; "" si no hay (`_context_person_name`).
+fn context_person_name(rest: &str) -> String {
+    let words: Vec<&str> = rest.split_whitespace().take(12).collect();
+    let mut i = 0;
+    while i < words.len() {
+        let core = words[i].trim_matches(&[':', ',', ';', '.', '(', ')', '"', '\'', '«', '»'][..]);
+        if !PERSON_CONTEXT_LEAD.contains(norm(core).as_str()) {
+            break;
+        }
+        i += 1;
     }
     let mut kept: Vec<&str> = vec![];
-    for w in words {
-        let key = norm(w);
-        if KIN_NAME_STOP.contains(key.as_str())
-            || rules::NON_NAME_WORDS.contains(&w.to_lowercase().as_str())
+    for word in &words[i..] {
+        let core = word.trim_start_matches(&['"', '\'', '«', '»', '('][..]).trim_end_matches(&['"', '\'', '«', '»', '('][..]);
+        let trimmed = core.trim_end_matches(&['.', ',', ';', ':', ')'][..]);
+        let ends = trimmed.len() != core.len();
+        let core = trimmed;
+        let key = norm(core);
+        if !CONTEXT_WORD_RE.is_match(core).unwrap_or(false)
+            || (core.chars().count() < 2 && !CONTEXT_PARTICLES.contains(&key.as_str()))
+        {
+            break;
+        }
+        if CONTEXT_PARTICLES.contains(&key.as_str()) {
+            if kept.is_empty() || ends {
+                break;
+            }
+            kept.push(core);
+            continue;
+        }
+        if PERSON_CONTEXT_STOP.contains(key.as_str())
+            || PERSON_CONTEXT_LEAD.contains(key.as_str())
+            || CONTEXT_REJECTS.contains(&key)
+            || rules::NON_NAME_WORDS.contains(&core.to_lowercase().as_str())
             || rules::NON_NAME_WORDS.contains(&key.as_str())
         {
             break;
         }
-        kept.push(w);
+        kept.push(core);
+        if ends || kept.len() >= 7 {
+            break;
+        }
     }
-    if kept.len() < 2 || kept.iter().all(|w| w.chars().next().is_some_and(char::is_uppercase)) {
+    while kept.last().is_some_and(|w| is_context_particle(w)) {
+        kept.pop();
+    }
+    if kept.iter().filter(|w| !is_context_particle(w)).count() < 2 {
         return String::new();
     }
     kept.join(" ")
+}
+
+/// ¿Está activa la región de Chile (RUT tolerante al OCR)?
+fn chile_active(region: &str) -> bool {
+    identifiers::resolver_region(region).is_some_and(|c| c.is_empty() || c.contains("CL"))
 }
 
 pub fn significant_token(token: &str) -> bool {
@@ -633,6 +703,11 @@ fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {
                 let raw: Vec<&str> = value.split_whitespace().take(tokens).collect();
                 knowledge.add_value(rule.category, &raw.join(" "), None);
                 knowledge.add_name(rule.category, &fixed);
+            } else if parse_name(value).len() < 2 && !context_person_name(value).is_empty() {
+                // en minúscula o con un parentesco delante («Contacto: hermano jürgen müller»)
+                let loose = context_person_name(value);
+                knowledge.add_value(rule.category, &loose, None);
+                knowledge.add_name(rule.category, &capitalized(&loose));
             } else {
                 knowledge.add_name(rule.category, value);
             }
@@ -750,15 +825,22 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
             }
         }
     }
-    // Familiar con el nombre en minúscula («su madre isabel flores»): el texto tal cual y el
-    // nombre con mayúsculas, como en una etiqueta (igual que Python).
-    for caps in rules::KINSHIP_LOWER_RE.captures_iter(text).map_while(Result::ok) {
-        let rest = caps.name("rest").unwrap();
-        let name = kin_lower_name(rest.as_str());
-        if name.is_empty() || labeled_names.iter().any(|(a, b)| *a <= rest.start() && rest.start() < *b) {
+    // Persona tras un contexto fuerte (familiar, acompañante, contacto de emergencia...), con o
+    // sin mayúsculas y aunque el nombre no sea conocido (igual que Python).
+    for m in rules::PERSON_CONTEXT_RE.find_iter(text).map_while(Result::ok) {
+        let line_end = text[m.end()..].find('\n').map(|i| m.end() + i);
+        let mut rest = &text[m.end()..line_end.unwrap_or(text.len())];
+        if rest.trim_matches(&[' ', '\t', ':', ','][..]).is_empty() {
+            if let Some(le) = line_end {
+                let nxt = text[le + 1..].find('\n').map_or(text.len(), |i| le + 1 + i);
+                rest = &text[le + 1..nxt];
+            }
+        }
+        let name = context_person_name(rest);
+        if name.is_empty() || labeled_names.iter().any(|(a, b)| *a <= m.end() && m.end() < *b) {
             continue;
         }
-        let fixed = name.split_whitespace().map(capitalize_first).collect::<Vec<_>>().join(" ");
+        let fixed = capitalized(&name);
         let sig = sig_of(&fixed);
         if !sig.is_empty() && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2) {
             knowledge.add_value("PERSON", &name, None);
@@ -769,6 +851,20 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
         for hit in identifiers::contextuales(text) {
             let (category, label) = identifier_category(&hit.etiqueta);
             knowledge.add_value(category, &hit.texto, label);
+        }
+    }
+    if chile_active(&opts.region) {
+        // RUT deteriorado por el OCR o sin formato: se oculta también su forma normal.
+        for cand in crate::rut_ocr::find(text) {
+            knowledge.add_value("ID", &cand.canonical, Some("RUN_CL"));
+            if cand.raw.contains('\n') {
+                // partido entre líneas: cada trozo también (se redacta por línea)
+                for piece in cand.raw.split('\n') {
+                    if piece.chars().filter(|c| c.is_ascii_digit()).count() >= 3 {
+                        knowledge.add_value("ID", piece.trim(), Some("RUN_CL"));
+                    }
+                }
+            }
         }
     }
     for term in &opts.custom_terms {
@@ -823,6 +919,7 @@ pub struct Redactor {
     opts: Options,
     lang: String,
     countries: Option<HashSet<String>>,
+    chile: bool,
     numbers: HashMap<(String, String), usize>,
     per_category: HashMap<String, usize>,
     report: Vec<Entity>,
@@ -838,6 +935,7 @@ impl Redactor {
         let lang = if lang::SUPPORTED_LANGUAGES.contains(&lang) { lang } else { "es" };
         Redactor {
             countries: identifiers::resolver_region(&opts.region),
+            chile: chile_active(&opts.region),
             knowledge,
             opts,
             lang: lang.into(),
@@ -916,7 +1014,7 @@ impl Redactor {
             self.digit_spans(text, &mut spans);
         }
         if (self.countries.is_some() || self.opts.aggressive_numbers)
-            && rules::ID_CANDIDATE_RE.is_match(text).unwrap_or(false)
+            && (rules::ID_CANDIDATE_RE.is_match(text).unwrap_or(false) || (has_digit && self.chile))
         {
             self.identifier_spans(text, &mut spans);
         }
@@ -1018,6 +1116,15 @@ impl Redactor {
         };
         if self.opts.aggressive_numbers {
             hits.extend(identifiers::agresivos(text));
+        }
+        if self.chile {
+            hits.extend(crate::rut_ocr::find(text).into_iter().map(|c| Hallazgo {
+                inicio: c.start,
+                fin: c.end,
+                texto: c.canonical,
+                etiqueta: "RUN_CL".into(),
+                capa: "estructural",
+            }));
         }
         for hit in hits {
             if self.knowledge.is_excluded(&hit.texto) {

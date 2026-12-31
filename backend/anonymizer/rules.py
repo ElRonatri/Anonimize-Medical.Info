@@ -369,41 +369,46 @@ _CONTEXT_WORDS = "|".join([
 ])
 _ID_WORDS = r"R[Uu][TtNn]|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula"
 
-_KINSHIP_WORDS = "|".join([
-    _cap(r"hij[oa]"), _cap(r"espos[oa]"), _cap("madre"), _cap("padre"), _cap(r"herman[oa]"),
-    _cap("pareja"), _cap(r"c[óo]nyuge"), _cap(r"niet[oa]"), _cap(r"sobrin[oa]"), _cap(r"tutora?"),
-    _cap(r"apoderad[oa]"), _cap(r"cuidador(?:a)?"),
-])
-# Parentesco seguido de palabras con cualquier mayúscula ("su madre isabel flores"): el detector
-# sólo lo toma como nombre si la primera palabra es un nombre de pila conocido (GIVEN_NAMES) y
-# corta en la primera palabra funcional o verbo de la frase (KIN_NAME_STOP).
-KINSHIP_LOWER_RE = re.compile(
-    rf"(?<![\w])(?:{_KINSHIP_WORDS})[ \t]*:?[ \t]+(?P<rest>[{LETTER}]+(?:[ \t]+[{LETTER}'’\-]+){{1,3}})")
+# Contexto fuerte de una persona que no es el profesional: parentescos y frases como «acompañado
+# por», «contacto de emergencia», «representante legal», «identificado como». Tras él, el detector
+# toma las palabras siguientes como nombre aunque estén en minúscula o no sean nombres conocidos
+# («su madre renata flores»), y corta en palabras funcionales, verbos y estados habituales
+# (PERSON_CONTEXT_STOP) o en términos clínicos (data/clinical_terms.txt). Ver
+# detector._context_person_name.
+PERSON_CONTEXT_RE = re.compile(
+    r"(?<![\w])(?i:"
+    r"hij[oa]s?|espos[oa]|madre|padre|herman[oa]|pareja|c[óo]nyuge|niet[oa]|sobrin[oa]|abuel[oa]"
+    r"|t[íi][oa]|prim[oa]|suegr[oa]|yerno|nuera|tutor(?:a)?(?:[ \t]+legal)?|apoderad[oa]"
+    r"|cuidador(?:a)?(?:[ \t]+principal)?|familiar(?:[ \t]+responsable)?"
+    r"|acompa[ñn]ad[oa][ \t]+(?:por|de)|en[ \t]+compa[ñn][íi]a[ \t]+de|se[ \t]+informa[ \t]+a"
+    r"|se[ \t]+conversa[ \t]+con|se[ \t]+explica[ \t]+a"
+    r"|responsable(?:[ \t]+(?:del?|de[ \t]+la)[ \t]+paciente|[ \t]+legal)?"
+    r"|contacto[ \t]+de[ \t]+emergencia|representante(?:[ \t]+legal)?|identificad[oa][ \t]+como"
+    r"|derivad[oa][ \t]+por|a[ \t]+cargo[ \t]+de"
+    r")(?![\w])")
 
-# Nombres de pila frecuentes (sin tildes, en minúscula). Lista corta escrita a mano: sólo sirve
-# para aceptar un nombre escrito en minúscula tras un parentesco; no es un padrón de personas.
-GIVEN_NAMES = frozenset("""
-adriana agustin agustina alberto alejandra alejandro alexis alfredo alicia alonso alvaro amanda
-ana andrea andres angel angela angelica antonia antonio ariel armando arturo barbara beatriz
-benjamin bernardita blanca bruno camila carla carlos carmen carolina catalina cecilia cesar
-claudia claudio constanza cristian cristina cristobal daniel daniela david diana diego dolores
-eduardo elena elisa eliana elizabeth emilia emilio enrique ernesto esteban eugenia eva fabian
-fernanda fernando florencia francisca francisco gabriel gabriela gaspar gerardo gloria gonzalo
-graciela guillermo gustavo hector hernan hilda hugo ignacio ines irene isabel isidora ivan jaime
-javier javiera jessica jorge jose josefa josefina juan juana julia julian julio karen laura leonardo
-leticia lidia lorena lucas lucia luis luisa magdalena manuel manuela marcela marcelo marco marcos
-margarita maria mariana mario marisol marta martin martina matias mauricio maximiliano mercedes
-miguel mirta monica nadia natalia nelson nicolas nora norma octavio olga oscar pablo paola patricia
-patricio paula paulina pedro pilar rafael ramon raquel raul rebeca ricardo roberto rocio rodrigo
-rosa rosario ruben ruth samuel sandra santiago sara sebastian sergio silvia sofia sonia susana
-teresa tomas valentina valeria vanessa veronica vicente victor victoria violeta ximena yolanda
+# Palabras que se saltan entre el contexto y el nombre ("se informa a su hija, renata flores").
+PERSON_CONTEXT_LEAD = frozenset("""
+su sus el la los las al a un una mi del de como por con sr sra srta don dona senor senora
+hijo hija hijos hijas esposo esposa madre padre hermano hermana pareja conyuge nieto nieta sobrino
+sobrina abuelo abuela tio tia primo prima suegro suegra yerno nuera tutor tutora legal apoderado
+apoderada cuidador cuidadora principal familiar responsable paciente representante contacto
+emergencia
 """.split())
 
-# Fin del nombre: palabras funcionales y verbos habituales justo después de un familiar.
-KIN_NAME_STOP = frozenset("""
+# Fin del nombre: palabras funcionales, verbos y estados habituales tras un familiar.
+PERSON_CONTEXT_STOP = frozenset("""
 a al con de del el en es esta este fue ha la las le lo los para pero por que quien quienes se sin
-su sus un una y o e u refiere refieren presenta acude acompana trae indica senala comenta relata
-viene llega consulta informa solicita firma autoriza niega tiene estuvo esta murio fallecio vive
+su sus un una y o e u ni sobre durante desde hasta segun tras ante bajo hacia mediante porque
+cuando donde como cual ya no si tambien mas muy bien mal hoy ayer manana luego antes despues
+refiere refieren refirio presenta presento acude acudio acompana acompano trae indica senala
+comenta relata viene llega consulta informa solicita firma autoriza niega tiene tuvo estuvo esta
+estan era son murio fallecio fallecido fallecida fallece vivo viva vive sano sana sanos sanas
+menor mayor adulto adulta joven edad anos meses dias telefono telefonico fono celular numero
+correo domicilio direccion personal equipo turno ambos ambas otro otra otros otras mismo misma
+actual actualmente previo previa conocido conocida materno materna paterno paterna informado
+informada notificado notificada contactado contactada presente ausente disponible acompanante
+quien cuyo cuya algun alguna ningun ninguna todo toda todos todas cada varios varias
 """.split())
 
 PERSON_PATTERNS = [

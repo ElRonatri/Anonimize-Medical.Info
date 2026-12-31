@@ -198,42 +198,74 @@ def test_every_export_format_hides_the_annotated_values(tmp_path, monkeypatch, f
 
 # --------------------------------------------------------------------------- familiar en minúscula
 
-@pytest.mark.parametrize("sentence", [
-    "Acude con su madre isabel Flores para control de salud.",
-    "Acude con su madre isabel flores para control de salud.",
-    "Acude con su madre Isabel Flores para control de salud.",
-])
-def test_a_lowercase_relative_is_hidden_in_the_final_pdf(sentence):
-    """Reportado por la revisión: «isabel Flores»/«isabel flores» quedaban en el PDF exportado."""
+def _pdf_text(data: bytes) -> str:
     import pypdfium2 as pdfium
 
+    document = pdfium.PdfDocument(data)
+    try:
+        return "\n".join(p.get_textpage().get_text_range() for p in document)
+    finally:
+        document.close()
+
+
+def _exported_pdf(text: str) -> tuple[str, str]:
+    """(texto del PDF original, texto del PDF reconstruido), releídos con PDFium."""
     from anonymizer import load_bytes
     from anonymizer.pipeline import anonymize_with_redactor
     from anonymizer.rebuild_pdf import rebuild_pdf
 
-    original = _text_pdf([sentence + "\nDiagnostico: Neumonia adquirida en la comunidad."])
-    doc = load_bytes("familiar.pdf", original, ocr_mode="off")
+    original = _text_pdf([text])
+    doc = load_bytes("caso.pdf", original, ocr_mode="off")
     result, redactor = anonymize_with_redactor(doc, {"region": "CL"})
     pdf, _ = rebuild_pdf([doc], result, redactor)
+    return _pdf_text(original), _pdf_text(pdf)
 
-    def text(data: bytes) -> str:
-        document = pdfium.PdfDocument(data)
-        try:
-            return "\n".join(p.get_textpage().get_text_range() for p in document).lower()
-        finally:
-            document.close()
 
-    assert "flores" in text(original)  # control: el original sí lo tiene
-    final = text(pdf)
-    assert "isabel" not in final and "flores" not in final, final
-    assert "neumonia" in final and "control de salud" in final
+# Revisión de Codex (75d131f): nombres fuera de toda lista y en minúscula, y RUT con la etiqueta
+# deteriorada. Cada caso: (línea, fragmentos que no deben quedar en el PDF exportado).
+FINAL_PDF_LEAKS = [
+    ("Acude con su madre isabel Flores para control de salud.", ["isabel", "flores"]),
+    ("Acude con su madre renata Flores para control de salud.", ["renata", "flores"]),
+    ("Acude con su madre renata flores para control de salud.", ["renata", "flores"]),
+    ("Acude con su madre Renata Flores para control de salud.", ["renata", "flores"]),
+    ("Acompanado por kwame mensah boateng, vecino.", ["kwame", "mensah", "boateng"]),
+    ("Contacto de emergencia: hermano jurgen muller", ["jurgen", "muller"]),
+    ("Representante legal: aurelio sandoval", ["aurelio", "sandoval"]),
+    ("Paciente identificado como facundo nancupil", ["facundo", "nancupil"]),
+    ("AUT: 137755130", ["137755130"]),
+    ("AUT: 1377S513O", ["1377s513o"]),
+    ("RU7 13 775 513-0", ["13 775 513"]),
+    ("Ficha 4521. 13775513 0. Cama 2", ["13775513"]),
+]
+
+
+@pytest.mark.parametrize(("line", "leaks"), FINAL_PDF_LEAKS)
+def test_the_final_pdf_hides_unknown_names_and_damaged_ruts(line, leaks):
+    before, after = _exported_pdf(line + "\nDiagnostico: Neumonia adquirida en la comunidad.")
+    before, after = before.lower(), after.lower()
+    for leak in leaks:
+        assert leak in before  # control: el original sí lo tiene
+        assert leak not in after, after
+    assert "neumonia adquirida en la comunidad" in after
 
 
 @pytest.mark.parametrize("sentence", [
     "Su madre refiere dolor abdominal.", "Hija acompaña y trae exámenes.",
     "su madre isabel refiere dolor", "Madre con diabetes tipo 2 e hipertensión.",
     "Padre fallecido por infarto agudo al miocardio.", "Hermano rosa tiene asma.",
+    "Antecedentes familiares: madre diabetes mellitus tipo 2, padre hipertensión arterial.",
+    "Derivado por dolor torácico atípico.", "Derivado por cardiología para ecocardiograma.",
+    "Acompañado por personal de enfermería.", "Se informa a familiar sobre evolución favorable.",
+    "Madre con cáncer de mama a los 50 años.", "Contacto de emergencia: no informado.",
+    "Madre usuaria de insulina NPH 20 UI.", "Abuela materna con enfermedad de Parkinson.",
+    "Hijo menor de 5 años.", "Representante legal ausente.",
+    "Paciente identificado como portador de marcapasos.",
+    "Tía con artritis reumatoide en tratamiento con metotrexato 15 mg semanal.",
+    "Responsable del paciente informado de la indicación de alta.",
+    # números clínicos con 8-9 dígitos y dígito verificador «válido»
+    "Hb 137755130 mg", "Leucocitos 13.775.513 0 /uL", "Carga viral 137755130 copias/mL.",
+    "PA 120/80, FC 72, presión 120 80 72 36", "Valor 1377551,30",
 ])
 def test_kinship_followed_by_clinical_text_is_kept(sentence):
     out = anonymize_document(load_text(sentence, "x.txt"), {"region": "CL"})["text"]
-    assert out.strip() == sentence
+    assert out.replace("- **", "").replace(":**", ":").strip() == sentence  # sólo cambia el formato Markdown

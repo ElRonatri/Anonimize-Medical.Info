@@ -37,6 +37,23 @@ fn unlabelled_identifiers_are_hidden() {
         ("Acude con su madre isabel Flores para control de salud.", "Flores"),
         ("Acude con su madre isabel flores para control de salud.", "flores"),
         ("Acude con su madre Isabel Flores para control de salud.", "Flores"),
+        // nombres que no están en ninguna lista, extranjeros, compuestos o en minúscula
+        ("Acude con su madre renata Flores para control de salud.", "renata"),
+        ("Acude con su madre renata flores para control de salud.", "flores"),
+        ("Acompañado por kwame mensah boateng, vecino.", "mensah"),
+        ("Se informa a su hija, maría de los ángeles soto.", "ángeles"),
+        ("Se conversa con familiar responsable: ignacio errázuriz", "errázuriz"),
+        ("Cuidador principal: esposa yolanda pérez-cotapos", "cotapos"),
+        ("Contacto de emergencia: hermano jürgen müller (+56 9 1234 5678)", "müller"),
+        ("Representante legal: aurelio sandoval", "sandoval"),
+        ("Paciente identificado como facundo ñancupil", "ñancupil"),
+        ("Derivado por su tía edelmira cárcamo", "cárcamo"),
+        // RUT con la etiqueta deteriorada, confusiones de OCR, Unicode y saltos de línea
+        ("AUT: 137755130", "137755130"),
+        ("AUT: 1377S513O", "1377S513O"),
+        ("RUN １３７７５５１３０", "１３７７５５"),
+        ("RUT 13.775.\n513-0", "513-0"),
+        ("Paciente Ana. 13775513 0 cama 2", "13775513"),
     ] {
         let got = out(text);
         assert!(!got.contains(leak), "{text:?} -> {got:?}");
@@ -54,6 +71,18 @@ fn clinical_text_and_professionals_are_kept() {
         ("su madre isabel refiere dolor", "su madre isabel refiere dolor"),
         ("Madre con diabetes tipo 2 e hipertensión.", "Madre con diabetes tipo 2 e hipertensión."),
         ("Hermano rosa tiene asma.", "Hermano rosa tiene asma."),
+        ("Antecedentes familiares: madre diabetes mellitus tipo 2, padre hipertensión arterial.", "diabetes mellitus tipo 2"),
+        ("Padre fallecido por infarto agudo al miocardio.", "Padre fallecido por infarto agudo al miocardio."),
+        ("Derivado por dolor torácico atípico.", "Derivado por dolor torácico atípico."),
+        ("Derivado por cardiología para ecocardiograma.", "Derivado por cardiología para ecocardiograma."),
+        ("Acompañado por personal de enfermería.", "Acompañado por personal de enfermería."),
+        ("Madre usuaria de insulina NPH 20 UI.", "Madre usuaria de insulina NPH 20 UI."),
+        ("Abuela materna con enfermedad de Parkinson.", "Abuela materna con enfermedad de Parkinson."),
+        ("Paciente identificado como portador de marcapasos.", "Paciente identificado como portador de marcapasos."),
+        ("Tía con artritis reumatoide en tratamiento con metotrexato 15 mg semanal.", "metotrexato 15 mg semanal"),
+        ("Hb 137755130 mg", "137755130"),
+        ("Leucocitos 13.775.513 0 /uL", "13.775.513 0"),
+        ("presión 120 80 72 36", "120 80 72 36"),
     ] {
         let got = out(text);
         assert!(got.contains(kept), "{text:?} -> {got:?}");
@@ -63,7 +92,7 @@ fn clinical_text_and_professionals_are_kept() {
 #[test]
 fn name_lists_match_python() {
     let py = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../backend/anonymizer/rules.py")).unwrap();
-    for (name, rust) in [("GIVEN_NAMES", anonimizer_core::rules::GIVEN_NAMES), ("KIN_NAME_STOP", anonimizer_core::rules::KIN_NAME_STOP)] {
+    for (name, rust) in [("PERSON_CONTEXT_LEAD", anonimizer_core::rules::PERSON_CONTEXT_LEAD), ("PERSON_CONTEXT_STOP", anonimizer_core::rules::PERSON_CONTEXT_STOP)] {
         let start = py.find(&format!("{name} = frozenset(\"\"\"")).unwrap() + name.len() + 16;
         let body = &py[start..start + py[start..].find("\"\"\"").unwrap()];
         assert_eq!(body.split_whitespace().collect::<Vec<_>>().join(" "), rust, "{name}");
