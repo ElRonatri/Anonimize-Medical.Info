@@ -35,6 +35,11 @@ NON_NAME_WORDS = {
     "chileno", "examen", "exámenes", "resultado", "resultados", "informe", "epicrisis",
     "ingreso", "egreso", "alta", "unidad", "hospital", "clínico", "desconocido",
     "ninguno", "ninguna", "anónimo", "anonimo", "n/a", "na", "s/i", "si", "sí",
+    # descriptores clínicos que pueden ir con mayúscula tras «Paciente» ("Paciente Diabético Tipo 2")
+    "diabético", "diabética", "hipertenso", "hipertensa", "tipo", "crónico", "crónica", "portador",
+    "portadora", "usuario", "usuaria", "postrado", "postrada", "adulto", "adulta", "pediátrico",
+    "pediátrica", "obeso", "obesa", "embarazada", "oncológico", "oncológica", "hospitalizado",
+    "hospitalizada", "ambulatorio", "ambulatoria", "grave", "estable", "conocido", "conocida",
     # inglés
     "age", "sex", "gender", "male", "female", "man", "woman", "date", "time", "dob",
     "mrn", "id", "ssn", "record", "number", "chart", "patient", "name", "physician",
@@ -293,6 +298,10 @@ ID_PATTERNS = [
 PHONE_PATTERNS = [
     re.compile(r"(?<![\w+])\+\d{1,3}[\s.\-]?(?:\(?\d{1,4}\)?[\s.\-]?){2,5}\d{2,4}(?![\w])"),
     re.compile(r"(?<![\w])\(\d{3}\)\s?\d{3}[\-.\s]\d{4}(?![\w])"),
+    # Fijo con código de área entre paréntesis ("(2) 2333 1430", "(41) 221 3344") y celular
+    # chileno sin prefijo ("9 8765 4321"; sólo con espacios, para no tomar otros números).
+    re.compile(r"(?<![\w])\(\d{1,3}\)[ \t]?\d{3,5}[\-. \t]\d{4}(?![\w])"),
+    re.compile(r"(?<![\w.,])9[ \t]\d{4}[ \t]\d{4}(?![\w.,])"),
     re.compile(r"(?<![\w.\-])\d{3}[\-.]\d{3}[\-.]\d{4}(?![\w.\-])"),
 ]
 
@@ -351,9 +360,26 @@ _ROLE_WORDS = (r"m[ée]dic[oa]|enfermer[oa]|kinesi[oó]log[oa]|nutricionista|mat
 PROFESSION_LINE_RE = re.compile(
     rf"^[ \t]*(?i:{_ROLE_WORDS})(?:[ \t]*[-–,/]?[ \t]+(?:[{UPPER}][{LETTER}.]*|de|en|y|del|la)){{0,5}}[ \t.]*$")
 
+_CONTEXT_WORDS = "|".join([
+    _cap("paciente"), _cap("patient"), _cap(r"deriv(?:o|a|amos)[ \t]+a"),
+    _cap(r"hij[oa]"), _cap(r"espos[oa]"), _cap("madre"), _cap("padre"), _cap(r"herman[oa]"),
+    _cap("pareja"), _cap(r"c[óo]nyuge"), _cap(r"niet[oa]"), _cap(r"sobrin[oa]"), _cap(r"tutora?"),
+    _cap(r"apoderad[oa]"), _cap(r"cuidador(?:a)?"), _cap("daughter"), _cap("wife"), _cap("husband"),
+    _cap("mother"), _cap("father"), _cap("sister"), _cap("brother"),
+])
+_ID_WORDS = r"RUT|RUN|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula"
+
 PERSON_PATTERNS = [
     re.compile(rf"(?<![\w])(?:Sr|Sra|Srta|Sres|Mr|Mrs|Ms|Mx)\.?[ \t]+(?P<name>{_NAME_SEQ})"),
     re.compile(rf"(?<![\w])(?:Don|Doña|Miss|Señora?)[ \t]+(?P<name>{_NAME_SEQ})"),
     re.compile(rf"(?<![\w])(?:[Pp]aciente\s+de\s+nombre|[Pp]atient\s+named|[Ss]e\s+llama|[Ll]lamad[oa])"
                rf"[ \t]+(?P<name>{_NAME_SEQ})"),
+]
+
+CONTEXT_PERSON_PATTERNS = [
+    # Sin etiqueta: nombre (dos palabras o más) tras "paciente", una derivación o un parentesco
+    # ("derivo a Pedro Álvarez", "su hija Ana Rojas"), o justo antes de un documento de identidad
+    # ("Cama 2: Juan Pérez Soto, RUT ...": listados con varios pacientes).
+    re.compile(rf"(?<![\w])(?:{_CONTEXT_WORDS})[ \t]+(?P<name>{_NAME_SEQ_2})"),
+    re.compile(rf"(?<![\w])(?P<name>{_NAME_SEQ_2})[ \t]*[,(\-–]?[ \t]*(?:{_ID_WORDS})(?![\w])"),
 ]

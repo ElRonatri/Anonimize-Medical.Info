@@ -11,8 +11,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Release de la versión Rust (experimental): workflow manual `release-rust.yml` que compila y
   prueba las variantes `rust` y `rust-ocr` y las publica como prerelease `rust-vX.Y.Z` con
   `SHA256SUMS.txt`, sin reemplazar al release de Python. Ver `docs/release.md`.
+- Corpus sintético anotado (`scripts/synth_corpus.py`, 80 casos inventados: epicrisis, laboratorio,
+  listados con varios pacientes e interconsultas) y medición por categoría
+  (`scripts/eval_corpus.py`): sensibilidad, precisión, falsos negativos e información clínica
+  perdida. Pruebas en `tests/test_corpus_eval.py`, con un control que demuestra que el evaluador
+  detecta una fuga.
 
 ### Seguridad
+- Detección (Python y Rust, mismo comportamiento): nombres sin etiqueta tras «paciente», una
+  derivación («derivo a ...») o un parentesco («su hija ...»), y nombres justo antes de un RUT/DNI
+  (listados con varios pacientes); teléfonos fijos con código de área entre paréntesis
+  («(2) 2333 1430») y celulares chilenos sin prefijo («9 8765 4321»). Los profesionales
+  reconocidos y descriptores clínicos («Paciente Diabético Tipo 2») no se ocultan. En el corpus
+  sintético la sensibilidad global pasó de 71,7 % a 99,6 % sin perder información clínica.
+  13 casos de `rust/golden` (campo esperado) se actualizaron: antes mostraban esas fugas.
 - Publicación de releases (`scripts/publish_release.sh`, Python y Rust): un error transitorio al
   consultar el tag (p. ej. HTTP 503) se tomaba como «el tag no existe» y podía publicar con un tag
   de otro commit; ahora el tag y el release se consultan una vez, cualquier error aborta sin

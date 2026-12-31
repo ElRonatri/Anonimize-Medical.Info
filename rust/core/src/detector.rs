@@ -649,6 +649,23 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
             knowledge.add_name("PERSON", caps.name("name").unwrap().as_str());
         }
     }
+    // Nombres sin etiqueta (por contexto): nunca un profesional ya reconocido.
+    let sig_of = |raw: &str| -> HashSet<String> {
+        parse_name(raw).iter().filter(|t| significant_token(t)).map(|t| norm(t)).collect()
+    };
+    let pro_tokens: Vec<HashSet<String>> =
+        professionals.iter().map(|n| sig_of(n)).filter(|s| !s.is_empty()).collect();
+    for pattern in rules::CONTEXT_PERSON_PATTERNS.iter() {
+        for caps in pattern.captures_iter(text).map_while(Result::ok) {
+            let name = caps.name("name").unwrap().as_str();
+            let sig = sig_of(name);
+            if !sig.is_empty()
+                && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2)
+            {
+                knowledge.add_name("PERSON", name);
+            }
+        }
+    }
     if identifiers::resolver_region(&opts.region).is_some() {
         for hit in identifiers::contextuales(text) {
             let (category, label) = identifier_category(&hit.etiqueta);

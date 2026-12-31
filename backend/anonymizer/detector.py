@@ -579,6 +579,14 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
     for pattern in rules.PERSON_PATTERNS:
         for m in pattern.finditer(text):
             knowledge.add_name("PERSON", m.group("name"))
+    # Nombres sin etiqueta (por contexto): nunca un profesional ya reconocido ("Médico tratante:
+    # Dr. Andrés Valenzuela Ortiz RUT ..."), aunque esté junto a un RUT.
+    pro_tokens = [{norm(t) for t in parse_name(n) if _significant(t)} for n in professionals]
+    for pattern in rules.CONTEXT_PERSON_PATTERNS:
+        for m in pattern.finditer(text):
+            sig = {norm(t) for t in parse_name(m.group("name")) if _significant(t)}
+            if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
+                knowledge.add_name("PERSON", m.group("name"))
 
     if identifiers.resolver_region(opts.region) is not None:
         for hit in identifiers.contextuales(text):

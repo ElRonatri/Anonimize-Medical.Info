@@ -38,6 +38,11 @@ pub const NON_NAME_WORDS: &[&str] = &[
     "chileno", "examen", "exámenes", "resultado", "resultados", "informe", "epicrisis", "ingreso",
     "egreso", "alta", "unidad", "hospital", "clínico", "desconocido", "ninguno", "ninguna",
     "anónimo", "anonimo", "n/a", "na", "s/i", "si", "sí",
+    // descriptores clínicos que pueden ir con mayúscula tras «Paciente» ("Paciente Diabético Tipo 2")
+    "diabético", "diabética", "hipertenso", "hipertensa", "tipo", "crónico", "crónica", "portador",
+    "portadora", "usuario", "usuaria", "postrado", "postrada", "adulto", "adulta", "pediátrico",
+    "pediátrica", "obeso", "obesa", "embarazada", "oncológico", "oncológica", "hospitalizado",
+    "hospitalizada", "ambulatorio", "ambulatoria", "grave", "estable", "conocido", "conocida",
     // inglés
     "age", "sex", "gender", "male", "female", "man", "woman", "date", "time", "dob", "mrn", "id",
     "ssn", "record", "number", "chart", "patient", "name", "physician", "provider", "unit", "room",
@@ -302,6 +307,9 @@ pub static PHONE_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     vec![
         re(r"(?<![\w+])\+\d{1,3}[\s.\-]?(?:\(?\d{1,4}\)?[\s.\-]?){2,5}\d{2,4}(?![\w])"),
         re(r"(?<![\w])\(\d{3}\)\s?\d{3}[\-.\s]\d{4}(?![\w])"),
+        // Fijo con código de área entre paréntesis y celular chileno sin prefijo (con espacios).
+        re(r"(?<![\w])\(\d{1,3}\)[ \t]?\d{3,5}[\-. \t]\d{4}(?![\w])"),
+        re(r"(?<![\w.,])9[ \t]\d{4}[ \t]\d{4}(?![\w.,])"),
         re(r"(?<![\w.\-])\d{3}[\-.]\d{3}[\-.]\d{4}(?![\w.\-])"),
     ]
 });
@@ -394,6 +402,19 @@ pub static PROFESSION_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+fn context_words() -> String {
+    [
+        cap("paciente"), cap("patient"), cap(r"deriv(?:o|a|amos)[ \t]+a"),
+        cap(r"hij[oa]"), cap(r"espos[oa]"), cap("madre"), cap("padre"), cap(r"herman[oa]"),
+        cap("pareja"), cap(r"c[óo]nyuge"), cap(r"niet[oa]"), cap(r"sobrin[oa]"), cap(r"tutora?"),
+        cap(r"apoderad[oa]"), cap(r"cuidador(?:a)?"), cap("daughter"), cap("wife"), cap("husband"),
+        cap("mother"), cap("father"), cap("sister"), cap("brother"),
+    ]
+    .join("|")
+}
+
+const ID_WORDS: &str = r"RUT|RUN|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula";
+
 pub static PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let seq = name_seq();
     vec![
@@ -402,6 +423,15 @@ pub static PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         re(&format!(
             r"(?<![\w])(?:[Pp]aciente\s+de\s+nombre|[Pp]atient\s+named|[Ss]e\s+llama|[Ll]lamad[oa])[ \t]+(?P<name>{seq})"
         )),
+    ]
+});
+
+pub static CONTEXT_PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    let seq2 = name_seq_2();
+    vec![
+        // Sin etiqueta: tras «paciente», una derivación o un parentesco, o antes de un RUT/DNI.
+        re(&format!(r"(?<![\w])(?:{})[ \t]+(?P<name>{seq2})", context_words())),
+        re(&format!(r"(?<![\w])(?P<name>{seq2})[ \t]*[,(\-–]?[ \t]*(?:{ID_WORDS})(?![\w])")),
     ]
 });
 
@@ -420,6 +450,7 @@ mod tests {
         LazyLock::force(&PROFESSIONAL_PATTERNS);
         LazyLock::force(&PROFESSION_LINE_RE);
         LazyLock::force(&PERSON_PATTERNS);
+        LazyLock::force(&CONTEXT_PERSON_PATTERNS);
         LazyLock::force(&EMAIL_RE);
         LazyLock::force(&URL_RE);
         LazyLock::force(&IP_RE);
