@@ -2,7 +2,11 @@ ESTADO: NO_FUSIONAR
 
 # Revisión acumulativa de los PR #20 a #24
 
-El estado global corresponde a las ramas que incluyen el bloqueo pendiente. Los cuatro PR abiertos tienen diez checks exitosos y dos compilaciones de Windows omitidas por PR.
+Última comprobación sobre main 4e0ad8f tras fusionar #22 y #23. Solo siguen abiertos #20 y #21, sin cambios desde la revisión anterior. Los diez checks activos de cada rama pasaron y se omitieron dos compilaciones Windows. Los checks corresponden a la base anterior.
+
+- [ ] CHANGELOG.md:10 — Ambos PR tienen conflicto en la sección Agregado. Conservar las entradas de las fases integradas y repetir CI tras sincronizar con main.
+
+Probé por separado los árboles de integración local de cada PR con main. Solo hubo conflicto en CHANGELOG.md. En cada rama las 16 combinaciones descritas abajo entregaron cinco nombres sintéticos por archivo. En #21 las cuatro variantes indicaron verde. Pasaron 118 pruebas locales de verificación, semáforo y métricas en el árbol combinado de #21. No se modificaron las ramas de implementación.
 
 ## PR #20 · Segunda capa de privacidad
 
