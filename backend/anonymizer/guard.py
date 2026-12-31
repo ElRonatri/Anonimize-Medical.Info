@@ -302,9 +302,17 @@ def _rec_key_ok(key: str, num: str, sep: str) -> bool:
     strong = k in _REC_STRONG or (len(k) >= 4 and _edit1(k, "cama"))
     if not (strong or k in _REC_WEAK):
         return False
-    if not any(ch.isdigit() for ch in num) and not strong:
-        return False  # «l» u «O» por 1 y 0 sólo tras una clave clara
+    if not any(ch.isdigit() for ch in num) and not (strong and any(ch in sep for ch in ":-–—|·;=")):
+        return False  # «l» u «O» por 1 y 0 sólo tras una clave clara y con signo de campo («Carna l:»)
     return strong or any(ch in sep for ch in ":-–—|·;=")
+
+
+_REC_BEFORE_KEY = frozenset("|—–-·•;,")
+
+
+def _rec_demographic(w: str) -> bool:
+    return (w.isdigit() or _plain(w) in _REC_DEMOGRAPHIC
+            or (w[:-1].isdigit() and _plain(w[-1]) in _REC_DEMOGRAPHIC))
 
 
 def _rec_candidate(text: str, start: int, end: int) -> tuple[int, int, int] | None:
@@ -323,10 +331,15 @@ def _rec_candidate(text: str, start: int, end: int) -> tuple[int, int, int] | No
         if len(words) == 1 and _plain(words[0]) in _REC_LABELS:
             index += 1
             continue
-        if all(w.isdigit() or _plain(w) in _REC_DEMOGRAPHIC
-               or (w[:-1].isdigit() and _plain(w[-1]) in _REC_DEMOGRAPHIC) for w in words):
+        lead_words = 0
+        while lead_words < len(words) and _rec_demographic(words[lead_words]):
+            lead_words += 1
+        if lead_words == len(words):
             index += 1  # edad o sexo: el nombre puede venir en el campo siguiente
             continue
+        if lead_words:  # «54 años nombre», «M 54a nombre»: el nombre empieza tras la edad
+            cut = [m.start() for m in re.finditer(r"\S+", field)][lead_words]
+            fs, field, words = fs + cut, field[cut:], words[lead_words:]
         if not 2 <= len(words) <= 6 or not all(_REC_WORD_RE.fullmatch(w) for w in words):
             return None
         plain = [_plain(w) for w in words]
@@ -359,6 +372,13 @@ def _records(c: _Collector, text: str) -> None:
     for i, (ls, le) in enumerate(lines):
         heads = _rec_heads(text, ls, le)
         found = False
+        if heads:
+            # «nombre | Cama 1 | Dg»: el nombre antes de la clave, separado por un signo (no por «.»)
+            before = text[ls:heads[0].start()]
+            if not _REC_PREFIX_RE.fullmatch(before) and before.rstrip()[-1:] in _REC_BEFORE_KEY:
+                cand = _rec_candidate(text, ls, heads[0].start())
+                if cand:
+                    c.add("NAME", "record_name", CRITICAL, cand[0], cand[1])
         for h, head in enumerate(heads):
             seg_end = heads[h + 1].start() if h + 1 < len(heads) else le
             seg_start = head.end()
@@ -616,10 +636,12 @@ def scan(text: str, source: str | None = None, *, where: str = "text",
         _context_ocr(c, text)
         _honorifics(c, text)
         _bed_lines(c, text)
+        if source:
+            # antes de las listas a revisar: un nombre crítico del original no queda tapado por una
+            # alerta «a revisar» sobre el mismo texto unido en un párrafo
+            _source_names(c, text, source)
         _records(c, text)
         _numbers(c, text)
-        if source:
-            _source_names(c, text, source)
         _capitalized_names(c, text)
         out = sorted((f for f in c.findings if not (spans and _allowed(text, f.start, f.end, spans))),
                      key=lambda f: f.start)
