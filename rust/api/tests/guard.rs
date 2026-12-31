@@ -728,3 +728,60 @@ fn a_shift_handover_with_residual_names_is_never_green() {
     assert_eq!(st, json!("green"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_shift_handover_is_blocked_in_any_column_order() {
+    // Revisión de Codex 4b70ee3: 24 permutaciones de cama, nombre, diagnóstico y edad con « | ».
+    use anonimizer_core::file_guard::text_parts;
+    let names = ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+                 "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"];
+    let dx = ["Colecistitis aguda litiásica", "Insuficiencia cardíaca", "Fractura de radio distal",
+              "Infección urinaria baja", "Neumonía adquirida en la comunidad"];
+    let leaked = |t: &str| {
+        let low = t.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+        names.iter().any(|n| low.contains(n))
+    };
+    let mut orders: Vec<Vec<char>> = vec![];
+    let base = ['C', 'N', 'D', 'E'];
+    for a in 0..4 { for b in 0..4 { for c in 0..4 { for d in 0..4 {
+        let idx = [a, b, c, d];
+        if (0..4).all(|k| idx.contains(&k)) { orders.push(idx.iter().map(|&k| base[k]).collect()); }
+    }}}}
+    assert_eq!(orders.len(), 24);
+    let dir = temp_dir("shift-orders");
+    let copied = Arc::new(Mutex::new(vec![]));
+    let api = api_in(&dir, Some(Clip(copied.clone())));
+    for order in orders {
+        let mut source = String::from("entrega de turno · Sala 3\n");
+        for i in 0..5 {
+            let cells: Vec<String> = order.iter().map(|k| match k {
+                'C' => format!("Cama {}", i + 1),
+                'N' => names[i].to_string(),
+                'D' => dx[i].to_string(),
+                _ => "54 años".to_string(),
+            }).collect();
+            source.push_str(&format!("{}\n", cells.join(" | ")));
+        }
+        let o: String = order.iter().collect();
+        let result = api.process_text(&source, json!({"region": "CL"}))["result"].clone();
+        let text = result["text"].as_str().unwrap().to_string();
+        let doc = json!({"id": result["id"], "name": "x", "text": text, "edited": false, "meta": result});
+        for fmt in ["txt", "md", "json", "docx"] {
+            let target = dir.join(format!("turno.{fmt}"));
+            let _ = std::fs::remove_file(&target);
+            if api.export_document(&target, &doc, fmt, &json!({}))["ok"] == json!(true) {
+                let (parts, _) = text_parts(fmt, &std::fs::read(&target).unwrap()).unwrap();
+                let all: Vec<String> = parts.into_iter().map(|(_, t)| t).collect();
+                assert!(!leaked(&all.join("\n")), "{o} {fmt}");
+            }
+        }
+        copied.lock().unwrap().clear();
+        let out = api.copy_to_clipboard_with(&text, &json!({"document": {"id": result["id"]}}));
+        assert!(!(out["ok"] == json!(true) && leaked(&text)), "{o} copia");
+    }
+    let clean = "Cama 3: Neumonía adquirida, en tratamiento.\nCama 4 | Fractura de cadera | control radiográfico\n\
+Cama 5 | Asma | paciente estable\nCama 6 | Colecistitis aguda | [PACIENTE_1] | 54 años\nCama 7: Infección urinaria, sin cambios\n\
+Cama 8 | Neumonía grave | Insuficiencia cardíaca | hemodinamia estable\nCama 9 | Asma | control en policlínico\n";
+    assert!(!anonimizer_core::guard::scan(clean, None, "text", &[]).iter().any(|f| f.rule.starts_with("record")));
+    let _ = std::fs::remove_dir_all(dir);
+}

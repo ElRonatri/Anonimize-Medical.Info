@@ -617,7 +617,7 @@ fn rec_candidate(s: &str, start: usize, end: usize) -> Option<(usize, usize, usi
         })
         .collect();
     bounds.push((end, end));
-    let (mut pos, mut index) = (start, 0);
+    let (mut pos, mut index, mut clinical) = (start, 0, 0);
     for (a, b) in bounds {
         let raw = &s[pos..a];
         let fs = pos + (raw.len() - raw.trim_start().len());
@@ -643,12 +643,21 @@ fn rec_candidate(s: &str, start: usize, end: usize) -> Option<(usize, usize, usi
         } else {
             (fs, field, words)
         };
+        if CLINICAL.contains(&plain(words[0])) && clinical < 2 {
+            // un diagnóstico antes del nombre se salta (hasta dos), como Python
+            clinical += 1;
+            index += 1;
+            continue;
+        }
         if !(2..=6).contains(&words.len()) || !words.iter().all(|w| REC_WORD_FULL_RE.is_match(w).unwrap_or(false)) {
             return None;
         }
         let p: Vec<String> = words.iter().map(|w| plain(w)).collect();
         if BED_REJECT.contains(&p[0]) || p.iter().all(|w| BED_REJECT.contains(w)) {
             return None;
+        }
+        if clinical > 0 && p.iter().any(|w| BED_REJECT.contains(w)) {
+            return None; // tras un diagnóstico, más estricto
         }
         if p.iter().any(|w| REC_STRONG.contains(&w.as_str()) || REC_WEAK.contains(&w.as_str())) {
             return None;

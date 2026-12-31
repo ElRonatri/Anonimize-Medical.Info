@@ -317,7 +317,7 @@ def _rec_demographic(w: str) -> bool:
 
 def _rec_candidate(text: str, start: int, end: int) -> tuple[int, int, int] | None:
     """(inicio, fin, índice del campo) del primer campo de palabras entre start y end, o None."""
-    pos, index = start, 0
+    pos, index, clinical = start, 0, 0
     bounds = [(m.start(), m.end()) for m in _REC_FIELD_SEP_RE.finditer(text, start, end)] + [(end, end)]
     for a, b in bounds:
         raw = text[pos:a]
@@ -340,11 +340,19 @@ def _rec_candidate(text: str, start: int, end: int) -> tuple[int, int, int] | No
         if lead_words:  # «54 años nombre», «M 54a nombre»: el nombre empieza tras la edad
             cut = [m.start() for m in re.finditer(r"\S+", field)][lead_words]
             fs, field, words = fs + cut, field[cut:], words[lead_words:]
+        if _plain(words[0]) in _CLINICAL and clinical < 2:
+            # «Cama 1 | Colecistitis aguda | nombre»: un diagnóstico antes del nombre se salta (hasta
+            # dos); el registro sigue siendo el mismo, porque el segmento termina en la cama siguiente
+            clinical += 1
+            index += 1
+            continue
         if not 2 <= len(words) <= 6 or not all(_REC_WORD_RE.fullmatch(w) for w in words):
             return None
         plain = [_plain(w) for w in words]
         if plain[0] in _BED_REJECT or all(w in _BED_REJECT for w in plain):
             return None
+        if clinical and any(w in _BED_REJECT for w in plain):
+            return None  # tras un diagnóstico, más estricto: «hemodinamia estable» no es un nombre
         if any(w in _REC_STRONG or w in _REC_WEAK for w in plain):
             return None
         return fs, fs + len(field), index
