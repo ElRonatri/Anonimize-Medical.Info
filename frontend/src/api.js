@@ -77,18 +77,26 @@ export const backend = {
   exportFile: (document, fmt, options) => call('export_file', document, fmt, options),
   exportBatch: (documents, fmt, options, genericNames) =>
     call('export_batch', documents, fmt, options, genericNames),
-  copy: (text) => call('copy_to_clipboard', text),
+  copy: (text, options) => call('copy_to_clipboard', text, options),
 }
 
-export async function copyText(text) {
+// Copiar también es una salida: primero el backend verifica el texto (misma segunda capa que al
+// exportar). Sólo si lo aprueba se copia: lo hace el backend o, si no tiene portapapeles nativo
+// (Tauri), la interfaz copia ese mismo texto. Bloqueo, alerta pendiente o error: no se copia nada.
+export async function copyText(text, options) {
+  let res
   try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
+    res = await backend.copy(text, options)
   } catch {
-    /* se intenta con el backend */
+    return { ok: false, error: 'clipboard_error' }
   }
-  const res = await backend.copy(text)
-  return Boolean(res?.ok)
+  if (!res?.ok) return { ok: false, error: res?.error || 'clipboard_error' }
+  if (res.copied) return { ok: true }
+  if (!res.approved || !navigator.clipboard?.writeText) return { ok: false, error: 'clipboard_error' }
+  try {
+    await navigator.clipboard.writeText(text)
+    return { ok: true }
+  } catch {
+    return { ok: false, error: 'clipboard_error' }
+  }
 }

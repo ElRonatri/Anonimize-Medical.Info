@@ -444,7 +444,7 @@ impl Api {
                 // Nombres genéricos salvo que se pidan los originales (suelen llevar datos).
                 args.get(3).is_none_or(|v| v.is_null() || truthy(Some(v))),
             ),
-            "copy_to_clipboard" => self.copy_to_clipboard(arg(0).as_str().unwrap_or("")),
+            "copy_to_clipboard" => self.copy_to_clipboard_with(arg(0).as_str().unwrap_or(""), &arg(1)),
             _ => error("unknown_method", method),
         }
     }
@@ -1186,7 +1186,7 @@ impl Api {
     fn guard_pdf(target: &Path, pdf: &[u8], report: &mut Value, rebuilt: bool, source: &str, options: &Value) -> Result<(), Value> {
         let g = verify_output("pdf", pdf, &Value::Null, Some(source), target, &whitelist_of(options), rebuilt);
         report["guard"] = g.clone();
-        if g["verdict"] == json!("block") {
+        if g["verdict"] != json!("pass") {
             let mut out = guard_blocked(g);
             report["privacy_check"] = json!("failed");
             out["report"] = report.clone();
@@ -1274,15 +1274,23 @@ impl Api {
     }
 
     pub fn copy_to_clipboard(&self, text: &str) -> Value {
-        // El portapapeles también es una salida: la misma verificación independiente.
-        let findings = guard::scan(text, None, "clipboard", &[]);
-        if guard::verdict(&findings) == "block" {
+        self.copy_to_clipboard_with(text, &Value::Null)
+    }
+
+    /// El portapapeles también es una salida: la misma verificación, y sólo si pasa se copia.
+    /// `copied`: se copió aquí. `approved` sin `copied`: no hay portapapeles nativo y la interfaz puede
+    /// copiar ese mismo texto. Bloqueo, alerta pendiente o error: no se copia nada.
+    pub fn copy_to_clipboard_with(&self, text: &str, options: &Value) -> Value {
+        let findings = guard::scan(text, None, "clipboard", &whitelist_of(options));
+        if guard::verdict(&findings) != "pass" {
             let mut report = guard::summary(&findings);
             report["where"] = json!(["clipboard"]);
+            report["alerts"] = json!(findings.iter().map(guard::Finding::public).collect::<Vec<_>>());
             return guard_blocked(report);
         }
         match self.inner.window.as_ref().map(|w| w.copy_text(text)) {
-            Some(Ok(())) => json!({"ok": true}),
+            Some(Ok(())) => json!({"ok": true, "approved": true, "copied": true}),
+            Some(Err(e)) if e == "no_clipboard" => json!({"ok": true, "approved": true, "copied": false}),
             Some(Err(e)) => error("clipboard_error", &e),
             None => error("clipboard_error", "no_window"),
         }
@@ -1390,8 +1398,13 @@ pub fn verify_output(fmt: &str, data: &[u8], meta: &Value, source: Option<&str>,
     report
 }
 
+/// Error de una salida que no se entrega: «privacy_check_failed» (bloqueo) o
+/// «privacy_review_required» (alertas pendientes: ocultarlas o conservar ese valor concreto).
+pub const REVIEW_REQUIRED: &str = "privacy_review_required";
+
 fn guard_blocked(report: Value) -> Value {
-    let mut out = error(PRIVACY_CHECK_FAILED, "");
+    let code = if report["verdict"] == json!("review") { REVIEW_REQUIRED } else { PRIVACY_CHECK_FAILED };
+    let mut out = error(code, "");
     out["guard"] = report;
     out
 }
@@ -1407,7 +1420,7 @@ fn serialize(target: &Path, fmt: &str, text: &str, meta: &Value, options: &Value
     let data = export_bytes(fmt, text, &meta);
     // Control final: valores ocultados (p. ej. reescritos al editar) y detector independiente.
     let report = verify_output(fmt, &data, &meta, source, target, &whitelist_of(options), true);
-    if report["verdict"] == json!("block") {
+    if report["verdict"] != json!("pass") {
         return Err(guard_blocked(report));
     }
     Ok((data, json!({"ok": true, "guard": report})))

@@ -50,11 +50,16 @@ class Inspection:
 
     @property
     def verdict(self) -> str:
+        """«block»: no se entrega. «review»: alerta de identidad pendiente; tampoco se entrega hasta que
+        el usuario la resuelva (ocultarla o conservar ese valor concreto). «pass»: se entrega.
+        Los avisos (`notices`, p. ej. páginas como imagen ya censuradas) no son alertas de identidad."""
         if self.leaked or any(f.severity == guard.CRITICAL for f in self.findings) or self.blocking_unverified:
             return "block"
-        if self.findings or self.unverified:
-            return "review"
-        return "pass"
+        return "review" if self.findings else "pass"
+
+    @property
+    def notices(self) -> list[str]:
+        return [u for u in self.unverified if not u.startswith("block:")]
 
     @property
     def blocking_unverified(self) -> bool:
@@ -66,7 +71,9 @@ class Inspection:
         return {"format": self.fmt, "verdict": self.verdict, "leaked": self.leaked, "critical": s["critical"],
                 "review": s["review"], "by_category": s["by_category"], "pages": s["pages"],
                 "where": sorted({f.where for f in self.findings}), "unverified": list(self.unverified),
-                "images": self.images}
+                "notices": self.notices, "images": self.images,
+                # alertas sin valores (categoría, regla, dónde, página y posición para resaltar localmente)
+                "alerts": [f.public() for f in self.findings]}
 
 
 def _xml_text(xml: str) -> str:

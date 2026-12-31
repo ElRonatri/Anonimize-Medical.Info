@@ -298,6 +298,14 @@ def _numbers(c: _Collector, text: str) -> None:
             c.add("ID", "long_number", REVIEW, m.start(), m.end())
 
 
+# Primera palabra de un término clínico o de una institución («Síndrome de Guillain Barré»,
+# «Hospital Padre Hurtado», «Bloqueo de Rama Derecha»): la secuencia no es una persona.
+_TERM_HEADS = frozenset(_plain(w) for w in """
+hospital clínica centro servicio cesfam cecosf sapu consultorio policlínico universidad unidad
+departamento instituto fundación síndrome enfermedad signo maniobra escala test prueba bloqueo
+reflejo fenómeno ley técnica método criterios clasificación índice score puntaje tumor linfoma
+""".split())
+
 _ID_AFTER_RE = re.compile(
     r"^[ \t]*[,.(\-–]?[ \t]*(?:r\.?[ \t]?u\.?[ \t]?[tn]\b|c[ée]dula|c\.i\.|dni|\d{1,2}\.?\d{3}\.?\d{3}-?[\dkK])",
     re.IGNORECASE)
@@ -307,7 +315,7 @@ _PATIENT_BEFORE_RE = re.compile(r"(?i)(?:\b(?:la|el|al|del)[ \t]+paciente|\bsr\.
 def _capitalized_names(c: _Collector, text: str) -> None:
     for m in _CAP_SEQ_RE.finditer(text):
         words = [w for w in m.group(0).split() if w.lower() not in ("de", "del", "la", "los", "las", "y", "van", "von")]
-        if sum(_plain(w) not in _COMMON for w in words) < 2:
+        if sum(_plain(w) not in _COMMON for w in words) < 2 or _plain(words[0]) in _TERM_HEADS:
             continue
         before = text[max(0, m.start() - 24):m.start()]
         if _PRO_BEFORE_RE.search(before):

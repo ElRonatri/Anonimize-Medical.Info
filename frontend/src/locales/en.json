@@ -217,7 +217,8 @@
     "missing_dependency": "A component required for export is missing (python-docx).",
     "no_window": "The application window is not available.",
     "generic": "An unexpected error occurred.",
-    "privacy_check_failed": "The PDF was blocked: the privacy check found an item that could not be hidden. Nothing was saved. Use the rebuilt PDF or review the document."
+    "privacy_check_failed": "The output was blocked: the privacy check found personal data or a part that cannot be reviewed. Nothing was saved or copied.",
+    "privacy_review_required": "There are pending privacy alerts. Nothing was saved or copied. Hide each flagged item or, if it really must stay, add it to the exceptions list."
   },
   "showOriginal": "Show original",
   "showOriginalHint": "Shows the original values instead of the placeholders, to review what was hidden. Copy and export always use the anonymized text.",

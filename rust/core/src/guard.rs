@@ -78,6 +78,16 @@ recibe queda permanece describe encuentra presento refirio consulto"
         .collect()
 });
 
+/// Primera palabra de un término clínico o de una institución: la secuencia no es una persona.
+static TERM_HEADS: LazyLock<HashSet<String>> = LazyLock::new(|| {
+    "hospital clínica centro servicio cesfam cecosf sapu consultorio policlínico universidad unidad
+departamento instituto fundación síndrome enfermedad signo maniobra escala test prueba bloqueo
+reflejo fenómeno ley técnica método criterios clasificación índice score puntaje tumor linfoma"
+        .split_whitespace()
+        .map(plain)
+        .collect()
+});
+
 static GENERIC_NAME_WORDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     "documento documentos anonimizado anonimizada anonimo todo junto agrupado copia final nuevo nueva
 resultado resultados informe archivo export exportado salida pdf txt md json docx version"
@@ -569,13 +579,10 @@ const CONNECTORS: [&str; 8] = ["de", "del", "la", "los", "las", "y", "van", "von
 
 fn capitalized_names(c: &mut Collector, t: &Text) {
     for m in find_all(&CAP_SEQ_RE, t.s) {
-        let uncommon = m
-            .as_str()
-            .split_whitespace()
-            .filter(|w| !CONNECTORS.contains(&w.to_lowercase().as_str()))
-            .filter(|w| !COMMON.contains(&plain(w)))
-            .count();
-        if uncommon < 2 {
+        let words: Vec<&str> =
+            m.as_str().split_whitespace().filter(|w| !CONNECTORS.contains(&w.to_lowercase().as_str())).collect();
+        let uncommon = words.iter().filter(|w| !COMMON.contains(&plain(w))).count();
+        if uncommon < 2 || words.first().is_some_and(|w| TERM_HEADS.contains(&plain(w))) {
             continue;
         }
         let (s, e) = (t.ch(m.start()), t.ch(m.end()));
@@ -784,6 +791,14 @@ mod tests {
         let clinical =
             "Leucocitos 11.200 /mm3 (4.500 - 11.000). PA 120/80 mmHg. Paciente: [PACIENTE_1]";
         assert_ne!(verdict(&scan(clinical, None, "text", &[])), "block");
+    }
+
+    #[test]
+    fn clinical_terms_and_institutions_are_not_alerts() {
+        for t in ["Bloqueo de Rama Derecha.", "Hospital Padre Hurtado.", "Síndrome de Guillain Barré descartado."] {
+            assert_eq!(verdict(&scan(t, None, "text", &[])), "pass", "{t}");
+        }
+        assert_ne!(verdict(&scan("Se conversa con Francisco Silva.", None, "text", &[])), "pass");
     }
 
     #[test]

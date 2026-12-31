@@ -55,11 +55,17 @@ impl Inspection {
             || self.blocking_unverified()
         {
             "block"
-        } else if !self.findings.is_empty() || !self.unverified.is_empty() {
+        } else if !self.findings.is_empty() {
+            // alerta de identidad pendiente: tampoco se entrega hasta que el usuario la resuelva
             "review"
         } else {
             "pass"
         }
+    }
+
+    /// Avisos que no son alertas de identidad (p. ej. páginas como imagen ya censuradas).
+    pub fn notices(&self) -> Vec<&str> {
+        self.unverified.iter().filter(|u| !u.starts_with("block:")).map(String::as_str).collect()
     }
 
     /// Informe sin valores (para la interfaz y los logs), con las mismas claves que Python.
@@ -68,7 +74,8 @@ impl Inspection {
         let wheres: BTreeSet<&str> = self.findings.iter().map(|f| f.r#where.as_str()).collect();
         json!({"format": self.fmt, "verdict": self.verdict(), "leaked": self.leaked, "critical": s["critical"],
                "review": s["review"], "by_category": s["by_category"], "pages": s["pages"], "where": wheres,
-               "unverified": self.unverified, "images": self.images})
+               "unverified": self.unverified, "notices": self.notices(), "images": self.images,
+               "alerts": self.findings.iter().map(Finding::public).collect::<Vec<_>>()})
     }
 }
 

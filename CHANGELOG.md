@@ -19,7 +19,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - nombre del archivo y portapapeles.
 
   Un hallazgo crítico, una parte que no se puede revisar o un error bloquean la exportación
-  (`privacy_check_failed`, con un informe sin valores). Los lotes se verifican completos antes de
+  (`privacy_check_failed`, con un informe sin valores). Una alerta ambigua también la detiene
+  (`privacy_review_required`) hasta que el usuario la resuelva valor por valor. La copia al
+  portapapeles pasa siempre por esa verificación en el backend. Los lotes se verifican completos antes de
   escribir el primer archivo. La escritura es atómica (temporal y renombrado). Ver
   `docs/verificacion-independiente.md`.
 - Release de la versión Rust (experimental): workflow manual `release-rust.yml` que compila y

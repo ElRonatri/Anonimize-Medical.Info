@@ -144,6 +144,9 @@ fn the_clipboard_is_checked_too() {
         json!(true)
     );
     assert_eq!(copied.lock().unwrap().len(), 1);
+    // una alerta pendiente tampoco se copia
+    assert_eq!(api.copy_to_clipboard("Se adjunta 137755130")["error"], json!("privacy_review_required"));
+    assert_eq!(copied.lock().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -250,4 +253,37 @@ fn pdf_hidden_content_blocks() {
         assert_eq!(v["verdict"], json!("block"), "{what} {v}");
     }
     assert_eq!(verdict(b"%PDF-1.4 basura")["verdict"], json!("block"));
+}
+
+#[test]
+fn a_pending_alert_writes_nothing_and_keeps_existing_files() {
+    // Revisión de Codex e99d13c: un RUT válido sin formato (alerta «review») no debe escribirse.
+    let dir = temp_dir("review");
+    let api = api_in(&dir, None);
+    let item = api.process_text("Diagnóstico: neumonía.", json!({}))["result"].clone();
+    let mut doc = json!({"id": item["id"], "name": "x", "edited": true, "meta": {}, "text": "137755130"});
+    let target = dir.join("documento_anonimizado.txt");
+    std::fs::write(&target, "contenido anterior").unwrap();
+    let r = api.export_document(&target, &doc, "txt", &json!({}));
+    assert_eq!(r["error"], json!("privacy_review_required"), "{r}");
+    assert_eq!(r["guard"]["by_category"], json!({"ID": 1}));
+    assert!(!r.to_string().contains("137755130"));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "contenido anterior");
+    assert!(residue(&dir).is_empty());
+    // Resolver la alerta: conservar ese valor concreto, u ocultarlo.
+    assert_eq!(api.export_document(&target, &doc, "txt", &json!({"whitelist": ["137755130"]}))["ok"], json!(true));
+    doc["text"] = json!("[RUN_CL_1]");
+    assert_eq!(api.export_document(&target, &doc, "txt", &json!({}))["ok"], json!(true));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn page_images_are_a_notice_not_an_identity_alert() {
+    use anonimizer_core::file_guard::inspect_sections;
+    let notice = vec!["pdf_page_images".to_string()];
+    let clean = Ok((vec![("text".to_string(), "Paciente: [PACIENTE_1].".to_string())], notice.clone(), 2));
+    let i = inspect_sections("pdf", clean, None, None, &[], &|_| 0);
+    assert_eq!((i.verdict(), i.notices()), ("pass", vec!["pdf_page_images"]));
+    let ambiguous = Ok((vec![("text".to_string(), "Se adjunta 137755130".to_string())], notice, 2));
+    assert_eq!(inspect_sections("pdf", ambiguous, None, None, &[], &|_| 0).verdict(), "review");
 }

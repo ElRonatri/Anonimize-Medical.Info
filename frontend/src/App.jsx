@@ -379,13 +379,14 @@ export default function App() {
 
   const copy = async () => {
     if (!draft) return
-    if (await copyText(draft.text)) {
+    const res = await copyText(draft.text, requestOptions)
+    if (res.ok) {
       const reminder = takeReminder()
       if (reminder) setMessage({ kind: 'info', text: reminder })
       setCopied(true)
       setTimeout(() => setCopied(false), 1800)
     } else {
-      setMessage({ kind: 'error', text: t('errors.clipboard_error') })
+      setMessage({ kind: 'error', text: errorText(res.error) })
     }
   }
 

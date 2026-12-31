@@ -25,7 +25,8 @@ export function mockBackend(fixture, { prefs = null, tauri = false } = {}) {
       combine_items: async (ids) => ({ ok: true, result: { ...JSON.parse(JSON.stringify(D.process.result)),
         id: 'combined', ids, documents: ids.length,
         text: ids.map((_, i) => '# Documento ' + (i + 1) + ' de ' + ids.length + '\\n\\n' + D.process.result.text).join('\\n') } }),
-      copy_to_clipboard: async () => ({ ok: true }),
+      // Copia: lo que responda el backend (window.__copyResult permite simular bloqueos).
+      copy_to_clipboard: async () => window.__copyResult || ({ ok: true, approved: true, copied: true }),
       export_file: async () => ({ ok: true }),
       export_batch: async () => ({ ok: true, count: 1, folder: 'C:/tmp' }),
     };

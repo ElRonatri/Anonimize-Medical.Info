@@ -19,8 +19,17 @@ original → extracción / OCR → motor principal → resultado provisional
    temporal oculto `.nombre.xxxx.partial` en la misma carpeta y luego un renombrado. Ante un error,
    el temporal se borra.
 
-Si la verificación falla, se interrumpe o no puede leer el archivo, la exportación se bloquea
-(`privacy_check_failed`). La respuesta incluye un informe `guard` sin valores: veredicto, conteos
+Solo se entrega con veredicto «pass».
+- **Bloqueo** (`privacy_check_failed`): un hallazgo crítico, una parte que no se puede revisar o un
+  error.
+- **Alerta pendiente** (`privacy_review_required`): un hallazgo ambiguo, como un RUT válido sin
+  formato o un nombre sin contexto. Tampoco se escribe ni se copia nada, ni se sobrescribe un archivo
+  existente, hasta que el usuario resuelva cada alerta: ocultar el dato o conservar ese valor
+  concreto con la lista de excepciones. Corrige la revisión de Codex `e99d13c`.
+- **Avisos** (`notices`): por ejemplo, las páginas como imagen del modo «apariencia original». No son
+  alertas de identidad y no detienen la exportación.
+
+En todos los casos se detiene si la verificación falla, se interrumpe o no puede leer el archivo. La respuesta incluye un informe `guard` sin valores: veredicto, conteos
 por categoría y severidad, páginas y partes que no se pudieron revisar.
 
 ## Qué revisa el detector independiente (`backend/anonymizer/guard.py`, `rust/core/src/guard.rs`)
@@ -62,7 +71,10 @@ que desactive la verificación.
   - Modo «apariencia original»: las páginas son imágenes ya censuradas y quedan como «revisión»,
     porque aquí no se vuelven a pasar por OCR.
 - **Nombre del archivo**: dos palabras no genéricas o 7 dígitos o más bloquean.
-- **Portapapeles**: el mismo detector, antes de copiar.
+- **Portapapeles**: la copia siempre pasa por el backend, que aplica el mismo detector. Si el backend
+  tiene portapapeles nativo (Python), copia él. Si no (Tauri), solo aprueba y la interfaz copia ese
+  mismo texto. Ante un rechazo o un error no se copia nada. Antes, la interfaz escribía directo con
+  `navigator.clipboard` (revisión de Codex `e99d13c`).
 - **Lote y «todo junto»**: todos los archivos se generan y se verifican en memoria antes de escribir
   el primero. Si uno no pasa, no se escribe ninguno y la respuesta indica cuál (`failed_index`). Un
   error de escritura deshace los ya escritos.
@@ -79,7 +91,7 @@ Corpus de texto (`scripts/synth_corpus.py`, 300 documentos, 1.800 valores person
 | Valores del original sin hallazgo crítico (sí quedan en «revisión» o en el mismo documento bloqueado) | 78, todos `PATIENT` en frases sin etiqueta («Francisco Silva no presenta…») |
 | Documentos originales bloqueados | 300 / 300 |
 | Salidas correctas bloqueadas (falsos positivos) | 0 / 300 |
-| Salidas correctas marcadas «revisión» | 26 / 300 |
+| Salidas correctas con alerta pendiente (no se exportan hasta resolverla) | 13 / 300: todas son un médico con el mismo nombre que el paciente («Dr. Luis Flores») |
 | Exportaciones TXT/MD/JSON/DOCX del original sin censurar bloqueadas (80 × 4) | 320 / 320 |
 | Exportaciones correctas bloqueadas (80 × 4) | 0 / 320 |
 
@@ -115,14 +127,15 @@ máquina libre.
   Díaz») quedan bloqueadas. Una de ellas era además un teléfono deformado por el OCR
   (`+56962069555` → `156962060555`) que el motor principal no vio.
 - **Pendiente:** las 2 de «inclinado» siguen. La inclinación separa el nombre de su contexto
-  («derivo a por colecistitis … ⏎ Pedro Álvarez Díaz»), así que sólo queda como «revisión».
+  («derivo a por colecistitis … ⏎ Pedro Álvarez Díaz»), así que sólo queda como alerta pendiente y no se exporta sin resolverla.
 - Muestra pequeña (8 casos). No sirve para estimar tasas con intervalos de confianza útiles.
 
 ## Limitaciones conocidas
 
 - Es un detector de reglas: un nombre sin etiqueta, sin contexto y fuera del original («Constanza
-  tolera la dieta») sólo produce «revisión», no bloqueo. La interfaz de revisión (fase siguiente)
-  debe impedir exportar en «revisión» sin una decisión explícita por hallazgo.
+  tolera la dieta») sólo produce una alerta pendiente. Se resuelve valor por valor, nunca con una
+  confirmación genérica. La interfaz para revisar y resolver cada alerta es la fase siguiente; hasta
+  entonces, la vía es editar el texto o usar la lista de excepciones.
 - Con el modo «apariencia original», el texto que queda dentro de la imagen de la página no se
   relee aquí. Ese modo ya tiene su propio control (`unlocated`) y se informa como «revisión».
 - pdfium no expone los metadatos XMP. Los PDF que genera la app no los incluyen.

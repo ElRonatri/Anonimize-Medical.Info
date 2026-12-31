@@ -210,9 +210,19 @@ def test_pdf_hidden_content_blocks(kwargs):
     assert inspection.verdict == "block", inspection.public()
 
 
-def test_original_look_pdf_reports_page_images_for_review():
+def test_original_look_pdf_page_images_are_a_notice_not_an_identity_alert():
     inspection = file_guard.inspect("pdf", _pdf(CLEAN_LINES, image=True), pdf_mode="original")
-    assert inspection.verdict == "review" and "pdf_page_images" in inspection.unverified
+    assert inspection.verdict == "pass" and inspection.notices == ["pdf_page_images"]
+    # control: un dato ambiguo en el texto sí es una alerta pendiente
+    ambiguous = _pdf(CLEAN_LINES + ["Se adjunta 137755130"], image=True)
+    assert file_guard.inspect("pdf", ambiguous, pdf_mode="original").verdict == "review"
+
+
+@pytest.mark.parametrize("text", ["Bloqueo de Rama Derecha.", "Hospital Padre Hurtado.",
+                                  "Síndrome de Guillain Barré descartado."])
+def test_clinical_terms_and_institutions_are_not_alerts(text):
+    assert guard.verdict(guard.scan(text)) == "pass"
+    assert guard.verdict(guard.scan("Se conversa con Francisco Silva.")) != "pass"  # control
 
 
 def test_hidden_values_from_the_main_engine_are_counted():
@@ -285,6 +295,21 @@ def test_a_failed_write_leaves_no_partial_file(api, tmp_path, monkeypatch):
     assert res["error"] == "write_error" and not target.exists() and not _residue(tmp_path)
 
 
+def test_a_pending_alert_writes_nothing_and_keeps_existing_files(tmp_path):
+    """Revisión de Codex e99d13c: un RUT válido sin formato (alerta «review») no se escribía."""
+    import api as api_mod
+
+    target = tmp_path / "documento_anonimizado.txt"
+    target.write_text("contenido anterior", encoding="utf-8")
+    res = api_mod.Api._write(target, "txt", "137755130", None)
+    assert res["error"] == "privacy_review_required" and res["guard"]["verdict"] == "review"
+    assert res["guard"]["by_category"] == {"ID": 1} and "137755130" not in repr(res)
+    assert target.read_text(encoding="utf-8") == "contenido anterior" and not _residue(tmp_path)
+    # Resolver la alerta (conservar ese valor concreto) permite guardar; ocultarla también.
+    assert api_mod.Api._write(target, "txt", "137755130", None, {"whitelist": ["137755130"]})["ok"]
+    assert api_mod.Api._write(target, "txt", "[RUN_CL_1]", None)["ok"]
+
+
 def test_the_clipboard_is_checked_too(api, monkeypatch):
     import sys
     import types
@@ -294,6 +319,18 @@ def test_the_clipboard_is_checked_too(api, monkeypatch):
     assert api.copy_to_clipboard("Paciente: Ignatius Okonkwo-Prieto")["error"] == "privacy_check_failed"
     assert copied == []
     assert api.copy_to_clipboard("Paciente: [PACIENTE_1]")["ok"] and copied
+    # una alerta pendiente tampoco se copia
+    copied.clear()
+    assert api.copy_to_clipboard("Se adjunta 137755130")["error"] == "privacy_review_required"
+    assert copied == []
+
+
+def test_without_native_clipboard_the_backend_only_approves(api, monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "pyperclip", None)  # import falla
+    assert api.copy_to_clipboard("Paciente: [PACIENTE_1]") == {"ok": True, "approved": True, "copied": False}
+    assert not api.copy_to_clipboard("RUT: 13.775.513-0")["ok"]
 
 
 @pytest.mark.parametrize("text", ["Estimado colega: detivo a Pedro Álvarez Díaz por colecistitis.",

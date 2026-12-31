@@ -192,10 +192,22 @@ def verify_output(fmt: str, data: bytes, meta: JSONDict | None, *, source: str |
     return report
 
 
+REVIEW_REQUIRED = "privacy_review_required"
+
+
 def _guard_blocked(report: JSONDict) -> JSONDict:
+    """Error de una salida que no se entrega: «privacy_check_failed» (bloqueo) o
+    «privacy_review_required» (alertas pendientes: el usuario debe ocultarlas o conservar ese valor)."""
+    if report.get("verdict") == "review":
+        log.warning("Exportación detenida: %s alertas de privacidad pendientes de revisión", report.get("review"))
+        return {**_error(REVIEW_REQUIRED), "guard": report}
     log.warning("La verificación independiente bloqueó una exportación (%s críticos, %s sin revisar)",
                 report.get("critical"), len(report.get("unverified") or []))
     return {**_error("privacy_check_failed"), "guard": report}
+
+
+def _delivers(report: JSONDict) -> bool:
+    return report.get("verdict") == "pass"
 
 
 def safe_stem(name: str | None, fallback: str = "documento") -> str:
@@ -901,7 +913,7 @@ class Api:
         guard_report = verify_output("pdf", pdf, None, source=source, target=target,
                                      whitelist=opts.get("whitelist"), pdf_mode="rebuilt" if rebuilt else "original")
         report["guard"] = guard_report
-        if guard_report["verdict"] == "block":
+        if not _delivers(guard_report):
             return {**_guard_blocked(guard_report), "report": {**report, "privacy_check": "failed"}}
         return None
 
@@ -992,7 +1004,7 @@ class Api:
             return None, _error("missing_dependency", str(exc))
         report = verify_output(fmt, data, meta, source=source, target=target,
                                whitelist=(options or {}).get("whitelist"))
-        if report["verdict"] == "block":
+        if not _delivers(report):
             return None, _guard_blocked(report)
         return data, {"ok": True, "guard": report}
 
@@ -1001,15 +1013,21 @@ class Api:
                options: JSONDict | None = None, source: str | None = None) -> JSONDict:
         return Api._commit(target, *Api._serialize(target, fmt, content, meta, options, source))
 
-    def copy_to_clipboard(self, text: str) -> JSONDict:
-        # El portapapeles también es una salida: la misma verificación independiente.
-        findings = guard.scan(text or "")
-        if guard.verdict(findings) == "block":
-            return _guard_blocked({**guard.summary(findings), "where": ["clipboard"]})
+    def copy_to_clipboard(self, text: str, options: JSONDict | None = None) -> JSONDict:
+        """El portapapeles también es una salida: la misma verificación, y sólo si pasa se copia.
+
+        `copied`: el backend lo copió. `approved` sin `copied`: no hay portapapeles nativo y la interfaz
+        puede copiar ese mismo texto. Bloqueo, alerta pendiente o error: no se copia nada."""
+        findings = guard.scan(text or "", whitelist=(options or {}).get("whitelist"))
+        if guard.verdict(findings) != "pass":
+            return _guard_blocked({**guard.summary(findings), "where": ["clipboard"],
+                                   "alerts": [f.public() for f in findings]})
         try:
             import pyperclip
-
+        except ImportError:
+            return {"ok": True, "approved": True, "copied": False}
+        try:
             pyperclip.copy(text)
-            return {"ok": True}
+            return {"ok": True, "approved": True, "copied": True}
         except Exception as exc:
             return _error("clipboard_error", str(exc))
