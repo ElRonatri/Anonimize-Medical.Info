@@ -410,6 +410,40 @@ fn is_initial(token: &str) -> bool {
     rules::INITIAL_RE.is_match(token).unwrap_or(false)
 }
 
+static GIVEN_NAMES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| rules::GIVEN_NAMES.split(' ').collect());
+static KIN_NAME_STOP: LazyLock<HashSet<&'static str>> = LazyLock::new(|| rules::KIN_NAME_STOP.split(' ').collect());
+
+fn capitalize_first(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Nombre tras un parentesco con alguna palabra en minúscula, o "" si no lo parece (`_kin_lower_name`).
+fn kin_lower_name(rest: &str) -> String {
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    if words.is_empty() || !GIVEN_NAMES.contains(norm(words[0]).as_str()) {
+        return String::new();
+    }
+    let mut kept: Vec<&str> = vec![];
+    for w in words {
+        let key = norm(w);
+        if KIN_NAME_STOP.contains(key.as_str())
+            || rules::NON_NAME_WORDS.contains(&w.to_lowercase().as_str())
+            || rules::NON_NAME_WORDS.contains(&key.as_str())
+        {
+            break;
+        }
+        kept.push(w);
+    }
+    if kept.len() < 2 || kept.iter().all(|w| w.chars().next().is_some_and(char::is_uppercase)) {
+        return String::new();
+    }
+    kept.join(" ")
+}
+
 pub fn significant_token(token: &str) -> bool {
     let plain = token.trim_matches(['.', ',', '\'', '’', '-']);
     chars(plain) >= 3 && !is_particle(plain) && !NON_NAME_NORM.contains(&norm(plain)) && !is_initial(token)
@@ -714,6 +748,21 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
             {
                 knowledge.add_name("PERSON", name);
             }
+        }
+    }
+    // Familiar con el nombre en minúscula («su madre isabel flores»): el texto tal cual y el
+    // nombre con mayúsculas, como en una etiqueta (igual que Python).
+    for caps in rules::KINSHIP_LOWER_RE.captures_iter(text).map_while(Result::ok) {
+        let rest = caps.name("rest").unwrap();
+        let name = kin_lower_name(rest.as_str());
+        if name.is_empty() || labeled_names.iter().any(|(a, b)| *a <= rest.start() && rest.start() < *b) {
+            continue;
+        }
+        let fixed = name.split_whitespace().map(capitalize_first).collect::<Vec<_>>().join(" ");
+        let sig = sig_of(&fixed);
+        if !sig.is_empty() && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2) {
+            knowledge.add_value("PERSON", &name, None);
+            knowledge.add_name("PERSON", &fixed);
         }
     }
     if identifiers::resolver_region(&opts.region).is_some() {

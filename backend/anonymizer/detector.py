@@ -592,6 +592,22 @@ def _ner_pass(knowledge: Knowledge, text: str, opts: Options, lang: str) -> dict
     return summary
 
 
+def _kin_lower_name(rest: str) -> str:
+    """Nombre tras un parentesco con alguna palabra en minúscula, o "" si no lo parece."""
+    words = rest.split()
+    if not words or norm(words[0]) not in rules.GIVEN_NAMES:
+        return ""
+    kept: list[str] = []
+    for w in words:
+        key = norm(w)
+        if key in rules.KIN_NAME_STOP or w.lower() in rules.NON_NAME_WORDS or key in rules.NON_NAME_WORDS:
+            break
+        kept.append(w)
+    if len(kept) < 2 or all(w[:1].isupper() for w in kept):
+        return ""  # un nombre suelto no basta; con mayúsculas lo toma CONTEXT_PERSON_PATTERNS
+    return " ".join(kept)
+
+
 def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowledge:
     excluded = {norm(v) for v in opts.exclude} | {norm_digits(v) for v in opts.exclude if norm_digits(v)}
     knowledge = Knowledge(excluded, opts.whitelist)
@@ -623,6 +639,18 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
             sig = {norm(t) for t in parse_name(m.group("name")) if _significant(t)}
             if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
                 knowledge.add_name("PERSON", m.group("name"))
+
+    # Familiar con el nombre en minúscula (OCR o tipeo: "su madre isabel flores"): el texto tal
+    # cual se oculta en cualquier forma, y el nombre con mayúsculas también, como en una etiqueta.
+    for m in rules.KINSHIP_LOWER_RE.finditer(text):
+        name = _kin_lower_name(m.group("rest"))
+        if not name or any(a <= m.start("rest") < b for a, b in labeled_names):
+            continue
+        fixed = " ".join(t[:1].upper() + t[1:] for t in name.split())
+        sig = {norm(t) for t in parse_name(fixed) if _significant(t)}
+        if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
+            knowledge.add_value("PERSON", name)
+            knowledge.add_name("PERSON", fixed)
 
     if identifiers.resolver_region(opts.region) is not None:
         for hit in identifiers.contextuales(text):

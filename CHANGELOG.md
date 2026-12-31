@@ -19,7 +19,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   revisa el archivo final.
 - `scripts/eval_ocr_degraded.py`: el corpus como escaneo (sin capa de texto) con baja
   resolución, inclinación, ruido, bajo contraste o todo junto; mide fugas exactas y aproximadas
-  tras OCR + anonimización + PDF reconstruido. Ver `docs/validacion-privacidad.md`.
+  por separado en la detección (texto intermedio) y en el PDF exportado releído con PDFium (los
+  bloqueados no cuentan como fuga). Ver `docs/validacion-privacidad.md`.
 - `tests/test_cancel_residue.py`: cancelar un lote con OCR en curso (procesos en paralelo) no deja
   el dato centinela en las carpetas temporales ni en la de datos (con control positivo).
 - CI de Windows (Rust): la variante `rust` prueba el OCR con el Tesseract del sistema (instalado
@@ -44,7 +45,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   la primera letra en minúscula («isabel Soto Núñez») y un correo con espacios
   («ana. rojas@salud. cl»). En `rust/golden` dos casos de OCR reales dejaban visible un correo
   roto («mf.rojas' correo.cl»); ahora se oculta. Etiquetas de nacimiento mal leídas («nacímiento», «denacimiento») y
-  «RUt» también se reconocen.
+  «RUt» también se reconocen. Un familiar con el nombre en minúscula («su madre isabel flores») se oculta en
+  el texto y en el PDF exportado, si la primera palabra es un nombre de pila conocido.
 - Publicación de releases (`scripts/publish_release.sh`, Python y Rust): un error transitorio al
   consultar el tag (p. ej. HTTP 503) se tomaba como «el tag no existe» y podía publicar con un tag
   de otro commit; ahora el tag y el release se consultan una vez, cualquier error aborta sin

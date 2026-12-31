@@ -194,3 +194,46 @@ def test_every_export_format_hides_the_annotated_values(tmp_path, monkeypatch, f
             assert not lost or fmt == "pdf" and all(len(v) > 60 for v in lost), (case["id"], fmt, lost)
     finally:
         api.shutdown()
+
+
+# --------------------------------------------------------------------------- familiar en minúscula
+
+@pytest.mark.parametrize("sentence", [
+    "Acude con su madre isabel Flores para control de salud.",
+    "Acude con su madre isabel flores para control de salud.",
+    "Acude con su madre Isabel Flores para control de salud.",
+])
+def test_a_lowercase_relative_is_hidden_in_the_final_pdf(sentence):
+    """Reportado por la revisión: «isabel Flores»/«isabel flores» quedaban en el PDF exportado."""
+    import pypdfium2 as pdfium
+
+    from anonymizer import load_bytes
+    from anonymizer.pipeline import anonymize_with_redactor
+    from anonymizer.rebuild_pdf import rebuild_pdf
+
+    original = _text_pdf([sentence + "\nDiagnostico: Neumonia adquirida en la comunidad."])
+    doc = load_bytes("familiar.pdf", original, ocr_mode="off")
+    result, redactor = anonymize_with_redactor(doc, {"region": "CL"})
+    pdf, _ = rebuild_pdf([doc], result, redactor)
+
+    def text(data: bytes) -> str:
+        document = pdfium.PdfDocument(data)
+        try:
+            return "\n".join(p.get_textpage().get_text_range() for p in document).lower()
+        finally:
+            document.close()
+
+    assert "flores" in text(original)  # control: el original sí lo tiene
+    final = text(pdf)
+    assert "isabel" not in final and "flores" not in final, final
+    assert "neumonia" in final and "control de salud" in final
+
+
+@pytest.mark.parametrize("sentence", [
+    "Su madre refiere dolor abdominal.", "Hija acompaña y trae exámenes.",
+    "su madre isabel refiere dolor", "Madre con diabetes tipo 2 e hipertensión.",
+    "Padre fallecido por infarto agudo al miocardio.", "Hermano rosa tiene asma.",
+])
+def test_kinship_followed_by_clinical_text_is_kept(sentence):
+    out = anonymize_document(load_text(sentence, "x.txt"), {"region": "CL"})["text"]
+    assert out.strip() == sentence

@@ -3,8 +3,10 @@
 Para cada caso, dibuja cada página como imagen (sin capa de texto), la degrada (baja resolución,
 inclinación, ruido, bajo contraste o todo junto), la guarda como PDF escaneado y la procesa como
 la aplicación: OCR -> anonimización -> PDF reconstruido. Mide, por degradación:
-- fugas exactas: un dato anotado aparece tal cual en el texto final (o en el PDF reconstruido),
-- fugas aproximadas: una palabra del texto final está a distancia de edición 1 de un nombre o
+- fugas de detección: un dato anotado sigue en el texto intermedio (lo que decidió el detector),
+- fugas exportadas: el dato aparece en el PDF entregado, releído con PDFium; si el control final
+  bloquea la exportación no hay archivo y el caso cuenta como bloqueado, no como fuga,
+- fugas aproximadas: una palabra del texto está a distancia de edición 1 de un nombre o
   apellido anotado (el OCR lo leyó mal en un lugar y bien en otro),
 - páginas sin texto leído (el PDF reconstruido muestra el aviso; nunca la imagen).
 
@@ -92,37 +94,70 @@ def near_leaks(case: dict[str, Any], text: str) -> list[str]:
     return found
 
 
-def evaluate(engine: str, n: int) -> dict[str, Any]:
+def pdf_text(data: bytes) -> str:
+    """Texto del PDF entregado, releído con PDFium (lo que vería quien lo reciba)."""
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(data)
+    try:
+        return "\n".join(page.get_textpage().get_text_range() for page in pdf)
+    finally:
+        pdf.close()
+
+
+def evaluate_case(case: dict[str, Any], data: bytes, engine: str) -> dict[str, Any]:
+    """Un caso: fugas en la detección (texto intermedio) y en el PDF exportado, por separado.
+
+    Si el control final bloquea la exportación no se entrega archivo: el caso cuenta como
+    bloqueado y no suma fugas exportadas (sí cuenta lo que la detección dejó pasar).
+    """
     from anonymizer import load_bytes
     from anonymizer.pipeline import anonymize_with_redactor
     from anonymizer.rebuild_pdf import PrivacyCheckError, rebuild_pdf
 
+    doc = load_bytes(f"{case['id']}.pdf", data, ocr_mode="auto", ocr_engine=engine)
+    result, redactor = anonymize_with_redactor(doc, {"region": "CL"})
+    out: dict[str, Any] = {"pages_without_text": 0, "blocked": False, "ocr_pages": sum(p.ocr for p in doc.pages),
+                           "detection_leaks": [], "export_leaks": [], "near_detection": 0, "near_export": 0}
+    exported = None
+    try:
+        pdf, report = rebuild_pdf([doc], result, redactor)
+        exported = pdf_text(pdf)
+        out["pages_without_text"] = len(report.get("pages_without_text") or [])
+    except PrivacyCheckError:
+        out["blocked"] = True
+    for item in case["pii"]:
+        if present(item["value"], item["category"], result["text"]):
+            out["detection_leaks"].append(item["category"])
+        if exported is not None and present(item["value"], item["category"], exported):
+            out["export_leaks"].append(item["category"])
+    out["near_detection"] = len(near_leaks(case, result["text"]))
+    out["near_export"] = len(near_leaks(case, exported)) if exported is not None else 0
+    return out
+
+
+def evaluate(engine: str, n: int) -> dict[str, Any]:
     cases = corpus(n)
     out: dict[str, Any] = {"engine": engine, "cases": len(cases), "by_degradation": {}}
     for degradation in DEGRADATIONS:
-        stats = {"pages": 0, "pages_without_text": 0, "values": 0, "exact_leaks": 0, "near_leaks": 0,
-                 "blocked": 0, "seconds": 0.0, "leaks": []}
+        stats: dict[str, Any] = {"pages": 0, "pages_without_text": 0, "ocr_pages": 0, "values": 0,
+                                 "detection_leaks": 0, "export_leaks": 0, "near_detection": 0,
+                                 "near_export": 0, "blocked": 0, "seconds": 0.0, "leaks": []}
         for k, case in enumerate(cases):
             data = scanned_pdf(case["pages"], degradation, 1000 + k)
             start = time.perf_counter()
-            doc = load_bytes(f"{case['id']}.pdf", data, ocr_mode="auto", ocr_engine=engine)
-            result, redactor = anonymize_with_redactor(doc, {"region": "CL"})
-            try:
-                _, report = rebuild_pdf([doc], result, redactor)
-            except PrivacyCheckError:
-                stats["blocked"] += 1  # el control final bloqueó la exportación: no hay fuga
-                report = {}
+            r = evaluate_case(case, data, engine)
             stats["seconds"] += time.perf_counter() - start
             stats["pages"] += len(case["pages"])
-            stats["pages_without_text"] += len(report.get("pages_without_text") or [])
-            stats["ocr_pages"] = stats.get("ocr_pages", 0) + sum(p.ocr for p in doc.pages)
-            final = result["text"]
-            for item in case["pii"]:
-                stats["values"] += 1
-                if present(item["value"], item["category"], final):
-                    stats["exact_leaks"] += 1
-                    stats["leaks"].append({"case": case["id"], "category": item["category"]})
-            stats["near_leaks"] += len(near_leaks(case, final))
+            stats["values"] += len(case["pii"])
+            stats["blocked"] += r["blocked"]
+            for key in ("pages_without_text", "ocr_pages", "near_detection", "near_export"):
+                stats[key] += r[key]
+            stats["detection_leaks"] += len(r["detection_leaks"])
+            stats["export_leaks"] += len(r["export_leaks"])
+            stats["leaks"] += [{"case": case["id"], "category": c, "where": "export"} for c in r["export_leaks"]]
+            stats["leaks"] += [{"case": case["id"], "category": c, "where": "detection"}
+                               for c in r["detection_leaks"]]
         stats["seconds"] = round(stats["seconds"], 1)
         out["by_degradation"][degradation] = stats
     return out
@@ -136,11 +171,13 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     m = evaluate(args.engine, args.n)
     print(f"Motor {m['engine']} · {m['cases']} casos")
-    print(f"{'Degradación':<16} {'Págs':>5} {'SinTexto':>9} {'Datos':>6} {'Fugas':>6} {'Aprox':>6} "
-          f"{'Bloq':>5} {'s':>6}")
+    print("Detección = texto intermedio; Exportado = PDF entregado releído con PDFium (sin los bloqueados).")
+    print(f"{'Degradación':<16} {'Págs':>5} {'SinTexto':>9} {'Datos':>6} {'Detección':>10} {'Exportado':>10} "
+          f"{'Aprox.exp':>10} {'Bloq':>5} {'s':>6}")
     for name, s in m["by_degradation"].items():
-        print(f"{name:<16} {s['pages']:>5} {s['pages_without_text']:>9} {s['values']:>6} {s['exact_leaks']:>6} "
-              f"{s['near_leaks']:>6} {s['blocked']:>5} {s['seconds']:>6}")
+        print(f"{name:<16} {s['pages']:>5} {s['pages_without_text']:>9} {s['values']:>6} "
+              f"{s['detection_leaks']:>10} {s['export_leaks']:>10} {s['near_export']:>10} {s['blocked']:>5} "
+              f"{s['seconds']:>6}")
     if args.json:
         Path(args.json).write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0

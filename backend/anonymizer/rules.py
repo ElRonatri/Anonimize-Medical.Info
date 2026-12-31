@@ -369,6 +369,43 @@ _CONTEXT_WORDS = "|".join([
 ])
 _ID_WORDS = r"R[Uu][TtNn]|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula"
 
+_KINSHIP_WORDS = "|".join([
+    _cap(r"hij[oa]"), _cap(r"espos[oa]"), _cap("madre"), _cap("padre"), _cap(r"herman[oa]"),
+    _cap("pareja"), _cap(r"c[óo]nyuge"), _cap(r"niet[oa]"), _cap(r"sobrin[oa]"), _cap(r"tutora?"),
+    _cap(r"apoderad[oa]"), _cap(r"cuidador(?:a)?"),
+])
+# Parentesco seguido de palabras con cualquier mayúscula ("su madre isabel flores"): el detector
+# sólo lo toma como nombre si la primera palabra es un nombre de pila conocido (GIVEN_NAMES) y
+# corta en la primera palabra funcional o verbo de la frase (KIN_NAME_STOP).
+KINSHIP_LOWER_RE = re.compile(
+    rf"(?<![\w])(?:{_KINSHIP_WORDS})[ \t]*:?[ \t]+(?P<rest>[{LETTER}]+(?:[ \t]+[{LETTER}'’\-]+){{1,3}})")
+
+# Nombres de pila frecuentes (sin tildes, en minúscula). Lista corta escrita a mano: sólo sirve
+# para aceptar un nombre escrito en minúscula tras un parentesco; no es un padrón de personas.
+GIVEN_NAMES = frozenset("""
+adriana agustin agustina alberto alejandra alejandro alexis alfredo alicia alonso alvaro amanda
+ana andrea andres angel angela angelica antonia antonio ariel armando arturo barbara beatriz
+benjamin bernardita blanca bruno camila carla carlos carmen carolina catalina cecilia cesar
+claudia claudio constanza cristian cristina cristobal daniel daniela david diana diego dolores
+eduardo elena elisa eliana elizabeth emilia emilio enrique ernesto esteban eugenia eva fabian
+fernanda fernando florencia francisca francisco gabriel gabriela gaspar gerardo gloria gonzalo
+graciela guillermo gustavo hector hernan hilda hugo ignacio ines irene isabel isidora ivan jaime
+javier javiera jessica jorge jose josefa josefina juan juana julia julian julio karen laura leonardo
+leticia lidia lorena lucas lucia luis luisa magdalena manuel manuela marcela marcelo marco marcos
+margarita maria mariana mario marisol marta martin martina matias mauricio maximiliano mercedes
+miguel mirta monica nadia natalia nelson nicolas nora norma octavio olga oscar pablo paola patricia
+patricio paula paulina pedro pilar rafael ramon raquel raul rebeca ricardo roberto rocio rodrigo
+rosa rosario ruben ruth samuel sandra santiago sara sebastian sergio silvia sofia sonia susana
+teresa tomas valentina valeria vanessa veronica vicente victor victoria violeta ximena yolanda
+""".split())
+
+# Fin del nombre: palabras funcionales y verbos habituales justo después de un familiar.
+KIN_NAME_STOP = frozenset("""
+a al con de del el en es esta este fue ha la las le lo los para pero por que quien quienes se sin
+su sus un una y o e u refiere refieren presenta acude acompana trae indica senala comenta relata
+viene llega consulta informa solicita firma autoriza niega tiene estuvo esta murio fallecio vive
+""".split())
+
 PERSON_PATTERNS = [
     re.compile(rf"(?<![\w])(?:Sr|Sra|Srta|Sres|Mr|Mrs|Ms|Mx)\.?[ \t]+(?P<name>{_NAME_SEQ})"),
     re.compile(rf"(?<![\w])(?:Don|Doña|Miss|Señora?)[ \t]+(?P<name>{_NAME_SEQ})"),

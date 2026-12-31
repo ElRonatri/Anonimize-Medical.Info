@@ -52,49 +52,56 @@ de otros formatos.
 **Método.** `python scripts/eval_ocr_degraded.py --engine tesseract -n 8`:
 - dibuja los casos como escaneos sin capa de texto;
 - los degrada y los procesa como la aplicación: OCR, anonimización y PDF reconstruido;
-- cuenta las fugas exactas (el dato tal cual en el resultado) y las aproximadas (un nombre con un
-  error de OCR).
+- mide por separado:
+  - **detección:** el dato sigue en el texto intermedio, es decir, lo que decidió el detector;
+  - **exportación:** el dato está en el PDF entregado, releído con PDFium. Un caso bloqueado por el
+    control final no entrega archivo: cuenta como bloqueado, no como fuga exportada;
+- cuenta también las fugas aproximadas en el PDF: un nombre con un error de OCR.
 
-**Resultados.** Tesseract 5, 8 casos y 14 páginas; 48 datos por degradación:
+`tests/test_eval_ocr_degraded.py` comprueba la medición con controles:
+- una salida sin censurar cuenta todas las fugas, tanto de detección como de exportación;
+- un bloqueo forzado no cuenta como fuga exportada;
+- una página vacía y otra leída en parte no exportan datos.
 
-| Degradación | Fugas antes | Fugas ahora | Páginas sin texto | Tiempo |
-|---|---|---|---|---|
-| Limpio | 0 | 0 | 0 | 9 s |
-| Baja resolución (~50 ppp) | 4 | 2 | 0 | 9 s |
-| Inclinado (2–3°) | 2 | 2 | 0 | 8 s |
-| Ruido | 7 | 2 | 2 | 17 s |
-| Bajo contraste | 0 | 0 | 0 | 9 s |
-| Todo junto | 0 | 0 | 10 | 290 s |
+**Resultados.** 8 casos, 14 páginas y 48 datos por degradación. Medición final de esta rama:
 
-**RapidOCR.** Mismos casos (`--engine rapidocr`), después de las correcciones:
+| Degradación | Tesseract: detección | Tesseract: exportado | RapidOCR: detección | RapidOCR: exportado | Páginas sin texto (Tesseract) |
+|---|---|---|---|---|---|
+| Limpio | 0 | 0 | 0 | 0 | 0 |
+| Baja resolución (~50 ppp) | 1 | 1 | 0 | 0 | 0 |
+| Inclinado (2–3°) | 2 | 2 | 0 | 0 | 0 |
+| Ruido | 2 | 2 | 0 | 0 | 2 |
+| Bajo contraste | 0 | 0 | 0 | 0 | 0 |
+| Todo junto | 0 | 0 | 0 | 0 | 10 |
 
-| Degradación | Fugas | Fugas aproximadas | Páginas sin texto | Tiempo |
-|---|---|---|---|---|
-| Limpio | 0 | 2 | 0 | 24 s |
-| Baja resolución | 0 | 0 | 0 | 18 s |
-| Inclinado | 0 | 1 | 0 | 17 s |
-| Ruido | 1 → 0 | 0 | 0 | 17 s |
-| Bajo contraste | 1 → 0 | 2 | 0 | 17 s |
-| Todo junto | 2 → 1 | 0 | 0 | 17 s |
+**Evolución.** Las cifras anteriores contaban el texto intermedio:
+- con Tesseract se pasó de 13 a 5 fugas en 288 datos;
+- con RapidOCR, de 4 a 0;
+- no hubo exportaciones bloqueadas.
 
-- **Fugas corregidas:** dos fechas de nacimiento con la etiqueta mal leída («nacímiento»,
-  «denacimiento») y un «RUt».
-- **Fuga que queda:** el familiar en minúscula («su madre isabel Flores»).
-- **Fugas aproximadas:** el nombre aparece con un error de OCR, por ejemplo una letra cambiada.
+**Fugas aproximadas en el PDF exportado:**
+- Tesseract: 1, con ruido;
+- RapidOCR: 2 en limpio, 1 inclinado y 2 con bajo contraste.
+
+**Tiempos.** Con Tesseract, 9–30 s por degradación y 270 s con todo junto; con RapidOCR, unos
+17 s. Los tiempos se midieron en un contenedor compartido y solo sirven de referencia.
 
 **Correcciones de esta rama.** Un valor rotulado que el OCR deja ilegible ahora se oculta igual:
 - un RUT con los grupos separados («14. 029. 171-4») o partido («14.782. 574-3»);
 - «RUT,» en lugar de «RUT:»;
 - un correo sin arroba o con espacios;
 - un nombre con la primera letra en minúscula;
+- un familiar con el nombre en minúscula («su madre isabel flores»), si la primera palabra es un
+  nombre de pila de la lista corta de `rules.py`. El nombre termina en la primera palabra funcional
+  o en un verbo común, así que «su madre refiere dolor» se conserva;
 - una etiqueta de nacimiento sin tilde o sin espacio;
 - «RUt» por «RUT».
 
 **Fugas que siguen (limitaciones conocidas):**
 - **Etiqueta mal leída y RUT sin separadores** («AUT: 137755130»). Sin etiqueta y sin guion, el
   número no se reconoce como RUT.
-- **Familiar en minúscula** («su madre isabel Flores»). Las reglas sin etiqueta exigen mayúscula
-  inicial.
+- **Familiar en minúscula con un nombre de pila poco común**, que no está en la lista. Lo mismo un
+  nombre suelto («su madre isabel»): no se oculta.
 - **Inclinación que separa la frase en columnas.** «derivo a» queda en una línea y el nombre en
   otra, más abajo.
 - **Errores de OCR en la palabra de contexto** («detivo a» en lugar de «derivo a»).
@@ -119,7 +126,13 @@ La variante `rust` ahora:
 - prueba el OCR con el Tesseract del sistema, instalado solo en el runner y sin empaquetarlo;
 - corre las sondas de una sola copia y de memoria, igual que `rust-ocr`.
 
-**Pendiente:** este cambio solo se verifica al ejecutar el workflow en Windows.
+**Verificado** en la ejecución manual 52894916660: las dos variantes pasaron todos los pasos.
+Resultados en la variante `rust`:
+- Tesseract 5.5 del sistema;
+- OCR en 2,4 s;
+- pico de memoria de 804 MB en modo normal y 540 MB en modo ahorro;
+- centinela no encontrado;
+- una sola copia abierta.
 
 ## Pendiente
 

@@ -34,6 +34,9 @@ fn unlabelled_identifiers_are_hidden() {
         ("Fecha de nacímiento: 28/05/1942", "1942"),
         ("Fecha denacimiento: 28/05/1942", "1942"),
         ("Cama 3: Cristóbal Morales Núñez. RUt 14.567.890-2. Dg: Fractura", "Morales"),
+        ("Acude con su madre isabel Flores para control de salud.", "Flores"),
+        ("Acude con su madre isabel flores para control de salud.", "flores"),
+        ("Acude con su madre Isabel Flores para control de salud.", "Flores"),
     ] {
         let got = out(text);
         assert!(!got.contains(leak), "{text:?} -> {got:?}");
@@ -47,8 +50,22 @@ fn clinical_text_and_professionals_are_kept() {
         ("Paciente Diabético Tipo 2 insulinorrequiriente.", "Diabético Tipo 2"),
         ("Signo de Murphy positivo. Escala de Glasgow 15.", "Murphy"),
         ("Plaquetas 245.000 /uL, leucocitos 7.200 /uL.", "245.000"),
+        ("Su madre refiere dolor abdominal.", "Su madre refiere dolor abdominal."),
+        ("su madre isabel refiere dolor", "su madre isabel refiere dolor"),
+        ("Madre con diabetes tipo 2 e hipertensión.", "Madre con diabetes tipo 2 e hipertensión."),
+        ("Hermano rosa tiene asma.", "Hermano rosa tiene asma."),
     ] {
         let got = out(text);
         assert!(got.contains(kept), "{text:?} -> {got:?}");
+    }
+}
+
+#[test]
+fn name_lists_match_python() {
+    let py = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../backend/anonymizer/rules.py")).unwrap();
+    for (name, rust) in [("GIVEN_NAMES", anonimizer_core::rules::GIVEN_NAMES), ("KIN_NAME_STOP", anonimizer_core::rules::KIN_NAME_STOP)] {
+        let start = py.find(&format!("{name} = frozenset(\"\"\"")).unwrap() + name.len() + 16;
+        let body = &py[start..start + py[start..].find("\"\"\"").unwrap()];
+        assert_eq!(body.split_whitespace().collect::<Vec<_>>().join(" "), rust, "{name}");
     }
 }

@@ -415,6 +415,28 @@ fn context_words() -> String {
 
 const ID_WORDS: &str = r"R[Uu][TtNn]|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula";
 
+fn kinship_words() -> String {
+    [
+        cap(r"hij[oa]"), cap(r"espos[oa]"), cap("madre"), cap("padre"), cap(r"herman[oa]"),
+        cap("pareja"), cap(r"c[óo]nyuge"), cap(r"niet[oa]"), cap(r"sobrin[oa]"), cap(r"tutora?"),
+        cap(r"apoderad[oa]"), cap(r"cuidador(?:a)?"),
+    ]
+    .join("|")
+}
+
+/// Parentesco seguido de palabras con cualquier mayúscula («su madre isabel flores»): sólo vale
+/// como nombre si la primera palabra está en `GIVEN_NAMES` y se corta en `KIN_NAME_STOP`.
+pub static KINSHIP_LOWER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    let l = letter();
+    re(&format!(r"(?<![\w])(?:{})[ \t]*:?[ \t]+(?P<rest>[{l}]+(?:[ \t]+[{l}'’\-]+){{1,3}})", kinship_words()))
+});
+
+/// Nombres de pila frecuentes (los mismos de `rules.py`; lo comprueba un test).
+pub const GIVEN_NAMES: &str = "adriana agustin agustina alberto alejandra alejandro alexis alfredo alicia alonso alvaro amanda ana andrea andres angel angela angelica antonia antonio ariel armando arturo barbara beatriz benjamin bernardita blanca bruno camila carla carlos carmen carolina catalina cecilia cesar claudia claudio constanza cristian cristina cristobal daniel daniela david diana diego dolores eduardo elena elisa eliana elizabeth emilia emilio enrique ernesto esteban eugenia eva fabian fernanda fernando florencia francisca francisco gabriel gabriela gaspar gerardo gloria gonzalo graciela guillermo gustavo hector hernan hilda hugo ignacio ines irene isabel isidora ivan jaime javier javiera jessica jorge jose josefa josefina juan juana julia julian julio karen laura leonardo leticia lidia lorena lucas lucia luis luisa magdalena manuel manuela marcela marcelo marco marcos margarita maria mariana mario marisol marta martin martina matias mauricio maximiliano mercedes miguel mirta monica nadia natalia nelson nicolas nora norma octavio olga oscar pablo paola patricia patricio paula paulina pedro pilar rafael ramon raquel raul rebeca ricardo roberto rocio rodrigo rosa rosario ruben ruth samuel sandra santiago sara sebastian sergio silvia sofia sonia susana teresa tomas valentina valeria vanessa veronica vicente victor victoria violeta ximena yolanda";
+
+/// Palabras funcionales y verbos que terminan el nombre de un familiar (los mismos de `rules.py`).
+pub const KIN_NAME_STOP: &str = "a al con de del el en es esta este fue ha la las le lo los para pero por que quien quienes se sin su sus un una y o e u refiere refieren presenta acude acompana trae indica senala comenta relata viene llega consulta informa solicita firma autoriza niega tiene estuvo esta murio fallecio vive";
+
 pub static PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let seq = name_seq();
     vec![
@@ -451,6 +473,7 @@ mod tests {
         LazyLock::force(&PROFESSION_LINE_RE);
         LazyLock::force(&PERSON_PATTERNS);
         LazyLock::force(&CONTEXT_PERSON_PATTERNS);
+        LazyLock::force(&KINSHIP_LOWER_RE);
         LazyLock::force(&EMAIL_RE);
         LazyLock::force(&URL_RE);
         LazyLock::force(&IP_RE);
