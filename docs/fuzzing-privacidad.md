@@ -84,17 +84,33 @@ Demuestran que la métrica detectaría un problema:
 | Valor en dos líneas | 82,8 % |
 | **Minúsculas** | **66,0 %** |
 
-### Con la segunda capa (rama del PR #20)
+### Con la segunda capa (rama del PR #21, que incluye #20)
 
-| | Documentos |
+Dos cifras distintas (revisión de Codex `4ee02d7`):
+
+- **Estimación sobre el texto:** `guard.scan` sobre la salida, sin escribir archivos.
+- **Entrega verificada:** el TXT se escribe con `Api._write`, la misma vía de la aplicación, en una
+  carpeta temporal que se borra. Se relee y se buscan las fugas en el archivo.
+
+| Documentos con fuga (2 881) | Cantidad |
 |---|---|
-| Con fuga | 2 881 |
-| Detenidos por la segunda capa | 1 909 (66 %): 1 149 bloqueo, 760 alerta |
-| Entregados con fuga | 972 (9,7 % del total) |
-| Limpios detenidos | 2 538 de 7 119 (36 %), todos como alerta; ninguno bloqueado |
+| Bloqueados (`privacy_check_failed`, hallazgo crítico) | 1 525 |
+| Detenidos por alerta pendiente (`privacy_review_required`) | 702 |
+| Errores del verificador | 0 |
+| **TXT escritos y releídos con fuga** | **654 (6,5 % del total)** |
 
-Las alertas en documentos limpios vienen casi todas de un profesional que se conserva («Validado
-por | Constanza Yáñez») y de números largos («Lote 202405123»).
+La estimación sobre el texto da la misma cifra (654).
+
+| Documentos limpios (7 119) | Cantidad |
+|---|---|
+| Escritos | 4 581 |
+| Detenidos por alerta pendiente | 2 538 (36 %) |
+| Bloqueados | 0 |
+
+- Antes de la regla `bed_line` (entrega de turno), los TXT con fuga eran 972.
+- Las alertas en documentos limpios vienen casi todas de un profesional que se conserva
+  («Validado por | Constanza Yáñez») y de números largos («Lote 202405123»).
+- Solo se verificó TXT. Los demás formatos pasan por el mismo verificador, pero no se midieron aquí.
 
 ## Fallas principales encontradas
 
