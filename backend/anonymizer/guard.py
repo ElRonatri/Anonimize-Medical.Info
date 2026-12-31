@@ -321,7 +321,7 @@ _REC_TITLES = frozenset("dr dra doctor doctora enf eu tens kine klgo nut mat mat
 def _rec_candidate(text: str, start: int, end: int, *, skip_clinical: bool = False) -> tuple[int, int, int] | None:
     """(inicio, fin, índice del campo) del primer campo de palabras entre start y end, o None.
 
-    `skip_clinical`: en un registro de cama, salta hasta tres campos que no son un nombre."""
+    `skip_clinical`: en un registro de cama, salta los campos que no son un nombre (todo el registro)."""
     pos, index, skipped = start, 0, 0
     bounds = [(m.start(), m.end()) for m in _REC_FIELD_SEP_RE.finditer(text, start, end)] + [(end, end)]
     for a, b in bounds:
@@ -355,9 +355,9 @@ def _rec_candidate(text: str, start: int, end: int, *, skip_clinical: bool = Fal
             or (skipped and any(w in _BED_REJECT for w in plain))  # tras saltar, más estricto
             or any(w in _REC_STRONG or w in _REC_WEAK for w in plain))
         if rejected:
-            if skip_clinical and skipped < 3:
-                # en un registro de cama se revisan todos sus campos (diagnóstico escrito o codificado,
-                # «J18.9», marcadores, números…): el segmento termina en la cama siguiente
+            if skip_clinical:
+                # en un registro de cama se revisan todos sus campos (diagnósticos escritos o codificados,
+                # «J18.9 | I10 | E11.9», marcadores, números…): el segmento termina en la cama siguiente
                 skipped += 1
                 index += 1
                 continue
@@ -492,6 +492,20 @@ def _context_ocr(c: _Collector, text: str) -> None:
         after = _AFTER_CONTEXT_RE.match(text[m.end():])
         if after and sum(_plain(w) not in _COMMON for w in after.group("name").split()) >= 2:
             c.add("NAME", "context_ocr", CRITICAL, m.end() + after.start("name"), m.end() + after.end("name"))
+
+
+# Palabras con mayúscula entre un marcador de persona y un identificador («[PACIENTE_1] Núñez· RUT …»):
+# el resto de un nombre que la detección cortó (el OCR pegó un signo al apellido).
+_MARKER_RESIDUE_RE = re.compile(
+    rf"\[(?:PACIENTE|PERSONA|PROFESIONAL|PATIENT|PERSON|PROVIDER)_\d+\][ \t]*"
+    rf"(?P<name>[{_UP}][{_LO}'’\-]+(?:[ \t]+[{_UP}][{_LO}'’\-]+){{0,2}})[ \t]*[·•|,;:.\-–—]*[ \t]*"
+    rf"(?=(?:R\.?U\.?[TN]|C\.?I|C[ée]dula|DNI|Ficha|\[(?:RUN|RUT|ID|DNI|CI|FICHA|NHC))(?![{_LO}]))")
+
+
+def _marker_residue(c: _Collector, text: str) -> None:
+    for m in _MARKER_RESIDUE_RE.finditer(text):
+        if any(_plain(w) not in _COMMON and _plain(w) not in _CLINICAL for w in m.group("name").split()):
+            c.add("NAME", "marker_residue", CRITICAL, m.start("name"), m.end("name"))
 
 
 def _honorifics(c: _Collector, text: str) -> None:
@@ -650,6 +664,7 @@ def scan(text: str, source: str | None = None, *, where: str = "text",
         _context_names(c, text)
         _context_ocr(c, text)
         _honorifics(c, text)
+        _marker_residue(c, text)
         _bed_lines(c, text)
         if source:
             # antes de las listas a revisar: un nombre crítico del original no queda tapado por una

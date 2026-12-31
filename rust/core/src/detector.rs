@@ -521,7 +521,8 @@ pub fn significant_token(token: &str) -> bool {
 
 /// Secuencia de palabras que forman un nombre propio al inicio de `raw`.
 pub fn parse_name(raw: &str) -> Vec<String> {
-    let replaced = raw.replace(',', " , ");
+    // «Núñez·RUT», «Núñez•RUT»: el OCR pegó el signo (y la palabra siguiente) al apellido (como Python)
+    let replaced = raw.replace(',', " , ").replace('·', "· ").replace('•', "• ").replace('|', "| ");
     let mut tokens: Vec<&str> = replaced.split_whitespace().collect();
     let mut out: Vec<String> = vec![];
     let mut comma_used = false;
@@ -536,7 +537,7 @@ pub fn parse_name(raw: &str) -> Vec<String> {
             }
             break;
         }
-        let bare = tok.trim_end_matches(['.', ':', ';']);
+        let bare = tok.trim_end_matches(['.', ':', ';', '·', '•', '|']);
         if bare.is_empty() {
             break;
         }

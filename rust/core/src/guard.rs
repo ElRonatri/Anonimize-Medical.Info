@@ -218,6 +218,12 @@ static HONORIFIC_RE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?<![\w])(?:Sr|Sra|Srta|Don|Doña|Mr|Mrs|Ms)\.?[ \t]+(?P<name>[{UP}][{LO}'’\-]+(?:[ \t]+[{UP}][{LO}'’\-]+){{0,3}})"
     ))
 });
+/// Resto de un nombre entre un marcador de persona y un identificador (como Python).
+static MARKER_RESIDUE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(&format!(
+        r"\[(?:PACIENTE|PERSONA|PROFESIONAL|PATIENT|PERSON|PROVIDER)_\d+\][ \t]*(?P<name>[{UP}][{LO}'’\-]+(?:[ \t]+[{UP}][{LO}'’\-]+){{0,2}})[ \t]*[·•|,;:.\-–—]*[ \t]*(?=(?:R\.?U\.?[TN]|C\.?I|C[ée]dula|DNI|Ficha|\[(?:RUN|RUT|ID|DNI|CI|FICHA|NHC))(?![{LO}]))"
+    ))
+});
 static ID_AFTER_RE: LazyLock<Regex> = LazyLock::new(|| {
     rx(
         r"(?i)^[ \t]*[,.(\-–]?[ \t]*(?:r\.?[ \t]?u\.?[ \t]?[tn]\b|c[ée]dula|c\.i\.|dni|\d{1,2}\.?\d{3}\.?\d{3}-?[\dkK])",
@@ -610,7 +616,7 @@ fn rec_key_ok(key: &str, num: &str, sep: &str) -> bool {
 /// (inicio, fin, índice del campo) en bytes del primer campo de palabras de `s[start..end]`.
 const REC_TITLES: &[&str] = &["dr", "dra", "doctor", "doctora", "enf", "eu", "tens", "kine", "klgo", "nut", "mat", "matrona", "prof", "sr", "sra", "srta", "don", "dona"];
 
-/// `skip_clinical`: en un registro de cama, salta hasta tres campos que no son un nombre.
+/// `skip_clinical`: en un registro de cama, salta los campos que no son un nombre (todo el registro).
 fn rec_candidate(s: &str, start: usize, end: usize, skip_clinical: bool) -> Option<(usize, usize, usize)> {
     let mut bounds: Vec<(usize, usize)> = matches_in(&REC_FIELD_SEP_RE, s, start, end)
         .iter()
@@ -658,7 +664,7 @@ fn rec_candidate(s: &str, start: usize, end: usize, skip_clinical: bool) -> Opti
             || (skipped > 0 && p.iter().any(|w| BED_REJECT.contains(w)))
             || p.iter().any(|w| REC_STRONG.contains(&w.as_str()) || REC_WEAK.contains(&w.as_str()));
         if rejected {
-            if skip_clinical && skipped < 3 {
+            if skip_clinical {
                 // en un registro de cama se revisan todos sus campos (como Python)
                 skipped += 1;
                 index += 1;
@@ -823,6 +829,18 @@ fn is_identifier(v: &str) -> bool {
     let body = v.strip_suffix('k').unwrap_or(v);
     body.chars().any(|c| c.is_ascii_digit())
         && body.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || ".-/()+".contains(c))
+}
+
+fn marker_residue(c: &mut Collector, t: &Text) {
+    for caps in captures_all(&MARKER_RESIDUE_RE, t.s) {
+        let Some(n) = caps.name("name") else { continue };
+        if n.as_str().split_whitespace().any(|w| {
+            let p = plain(w);
+            !COMMON.contains(&p) && !CLINICAL.contains(&p)
+        }) {
+            c.add("NAME", "marker_residue", CRITICAL, t.ch(n.start()), t.ch(n.end()));
+        }
+    }
 }
 
 fn honorifics(c: &mut Collector, t: &Text) {
@@ -1027,6 +1045,7 @@ pub fn scan(text: &str, source: Option<&str>, r#where: &str, whitelist: &[String
         context_names(&mut c, &t);
         context_ocr(&mut c, &t);
         honorifics(&mut c, &t);
+        marker_residue(&mut c, &t);
         bed_lines(&mut c, &t);
         // antes de las listas a revisar (como Python)
         if let Some(src) = source.filter(|s| !s.is_empty()) {
