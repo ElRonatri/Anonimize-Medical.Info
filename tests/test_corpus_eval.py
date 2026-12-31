@@ -97,3 +97,92 @@ def test_a_patient_repeated_across_pages_and_documents():
     out = anonymize_document(document(case), {"region": "CL"})["text"]
     for item in case["pii"]:
         assert not present(item["value"], item["category"], out), item["category"]
+
+
+# --------------------------------------------------------------------------- formatos exportados
+
+def _text_pdf(pages: list[str]) -> bytes:
+    """PDF con capa de texto (una página por página del caso)."""
+    import io
+
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    for page in pages:
+        c.setFont("Helvetica", 10)
+        y = 800
+        for line in page.split("\n"):
+            c.drawString(50, y, line)
+            y -= 14
+        c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def _final(fmt: str, data: bytes) -> str:
+    """Todo el texto del archivo final, legible: el JSON también con su campo «text» decodificado
+    (en crudo los saltos van como \\n) y el .docx con un salto por párrafo y por salto de línea."""
+    import html
+    import io
+    import json
+    import re
+    import zipfile
+
+    from tests.test_privacy_battery import _text
+
+    if fmt == "pdf":
+        return _text(data)
+    if fmt == "docx":
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            xml = "\n".join(z.read(n).decode("utf-8", "replace") for n in z.namelist() if n.endswith(".xml"))
+        return html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</w:p>|<w:br/>", "\n", xml)))
+    raw = data.decode("utf-8")
+    return raw + "\n" + json.loads(raw)["text"] if fmt == "json" else raw
+
+
+@pytest.mark.parametrize("fmt", ["md", "txt", "json", "docx", "pdf"])
+def test_every_export_format_hides_the_annotated_values(tmp_path, monkeypatch, fmt):
+    """Cada caso del corpus (incluye varios pacientes y nombres repetidos entre páginas), exportado
+    a cada formato por la API: ningún dato anotado en el archivo final y lo clínico se conserva."""
+    import base64
+    import time
+
+    import appdata
+    from api import Api
+
+    cases = corpus(8)
+    monkeypatch.setenv(appdata.ENV_DATA_DIR, str(tmp_path / "datos"))
+    api = Api()
+    try:
+        # El PDF censurado se rehace desde un PDF; el resto, desde el .txt.
+        files = [{"name": f"{c['id']}.pdf", "data": base64.b64encode(_text_pdf(c["pages"])).decode()} if fmt == "pdf"
+                 else {"name": f"{c['id']}.txt", "data": base64.b64encode("\f".join(c["pages"]).encode()).decode()}
+                 for c in cases]
+        job = api.start_batch(files, {"region": "CL"})
+        state = api.get_job(job["job_id"])
+        while not state["done"]:
+            time.sleep(0.05)
+            state = api.get_job(job["job_id"])
+        docs = [{"id": i["id"], "name": i["name"], "text": state["results"][i["id"]]["text"], "edited": False,
+                 "meta": state["results"][i["id"]]} for i in state["items"]]
+        out = tmp_path / "salida"
+        out.mkdir()
+        res = api.export_to_folder(str(out), docs, fmt, {"region": "CL"})
+        assert res["ok"] and len(res["written"]) == len(cases), res
+        for case, path in zip(cases, res["written"]):
+            data = Path(path).read_bytes()
+            final = _final(fmt, data)
+            # control: el original sí los tiene todos
+            assert all(present(i["value"], i["category"], "\n".join(case["pages"])) for i in case["pii"])
+            leaks = [i["category"] for i in case["pii"] if present(i["value"], i["category"], final)]
+            # Única excepción conocida: un nombre de pila del paciente igual al del médico tratante
+            # (los profesionales se conservan por defecto); el valor completo nunca queda.
+            assert all(c == "PATIENT" for c in leaks), (case["id"], leaks)
+            full = [i for i in case["pii"] if i["category"] == "PATIENT" and " " in i["value"]]
+            assert not [i for i in full if present(i["value"], "PATIENT", final)], case["id"]
+            lost = [v for v in case["clinical"] if not present(v, "CLINICAL", final)]
+            assert not lost or fmt == "pdf" and all(len(v) > 60 for v in lost), (case["id"], fmt, lost)
+    finally:
+        api.shutdown()
