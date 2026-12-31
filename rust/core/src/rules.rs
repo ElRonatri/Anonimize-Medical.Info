@@ -38,6 +38,11 @@ pub const NON_NAME_WORDS: &[&str] = &[
     "chileno", "examen", "exámenes", "resultado", "resultados", "informe", "epicrisis", "ingreso",
     "egreso", "alta", "unidad", "hospital", "clínico", "desconocido", "ninguno", "ninguna",
     "anónimo", "anonimo", "n/a", "na", "s/i", "si", "sí",
+    // descriptores clínicos que pueden ir con mayúscula tras «Paciente» ("Paciente Diabético Tipo 2")
+    "diabético", "diabética", "hipertenso", "hipertensa", "tipo", "crónico", "crónica", "portador",
+    "portadora", "usuario", "usuaria", "postrado", "postrada", "adulto", "adulta", "pediátrico",
+    "pediátrica", "obeso", "obesa", "embarazada", "oncológico", "oncológica", "hospitalizado",
+    "hospitalizada", "ambulatorio", "ambulatoria", "grave", "estable", "conocido", "conocida",
     // inglés
     "age", "sex", "gender", "male", "female", "man", "woman", "date", "time", "dob", "mrn", "id",
     "ssn", "record", "number", "chart", "patient", "name", "physician", "provider", "unit", "room",
@@ -146,8 +151,8 @@ pub const ID_LABELS_STRONG: &[&str] = &[
 pub const ID_LABELS_WEAK: &[&str] = &[r"run", r"c\.?\s?i\.?", r"c\.?\s?c\.?", r"id", r"doc\.?", r"dni\s*/\s*nie"];
 
 pub const BIRTH_LABELS: &[&str] = &[
-    r"fecha\s+de\s+nacimiento", r"f(?:ec(?:ha)?)?\.?\s*(?:de\s+)?nac(?:imiento|\.)?",
-    r"nacimiento", r"f\.\s*n\.", r"nacid[oa]\s+el", r"date\s+of\s+birth", r"birth\s*date",
+    r"fecha\s*de\s*nac[ií]miento", r"f(?:ec(?:ha)?)?\.?\s*(?:de\s*)?nac(?:[ií]miento|\.)?",
+    r"nac[ií]miento", r"f\.\s*n\.", r"nacid[oa]\s+el", r"date\s+of\s+birth", r"birth\s*date",
     r"d\.?o\.?b\.?", r"born(?:\s+on)?",
 ];
 
@@ -200,7 +205,7 @@ pub fn sep_required() -> String {
 }
 
 pub fn sep_optional() -> String {
-    format!(r"{NUMBER_MARK}\s*(?:[:：#](?:\s*\|)?|\||-\s|\s)\s*")
+    format!(r"{NUMBER_MARK}\s*(?:[:：#,](?:\s*\|)?|\||-\s|\s)\s*") // ",": OCR de ":"
 }
 
 /// Alternativas ordenadas de la más larga a la más corta (orden estable, como `sorted` de Python).
@@ -302,6 +307,9 @@ pub static PHONE_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     vec![
         re(r"(?<![\w+])\+\d{1,3}[\s.\-]?(?:\(?\d{1,4}\)?[\s.\-]?){2,5}\d{2,4}(?![\w])"),
         re(r"(?<![\w])\(\d{3}\)\s?\d{3}[\-.\s]\d{4}(?![\w])"),
+        // Fijo con código de área entre paréntesis y celular chileno sin prefijo (con espacios).
+        re(r"(?<![\w])\(\d{1,3}\)[ \t]?\d{3,5}[\-. \t]\d{4}(?![\w])"),
+        re(r"(?<![\w.,])9[ \t]\d{4}[ \t]\d{4}(?![\w.,])"),
         re(r"(?<![\w.\-])\d{3}[\-.]\d{3}[\-.]\d{4}(?![\w.\-])"),
     ]
 });
@@ -394,6 +402,41 @@ pub static PROFESSION_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+fn context_words() -> String {
+    [
+        cap("paciente"), cap("patient"), cap(r"deriv(?:o|a|amos)[ \t]+a"),
+        cap(r"hij[oa]"), cap(r"espos[oa]"), cap("madre"), cap("padre"), cap(r"herman[oa]"),
+        cap("pareja"), cap(r"c[óo]nyuge"), cap(r"niet[oa]"), cap(r"sobrin[oa]"), cap(r"tutora?"),
+        cap(r"apoderad[oa]"), cap(r"cuidador(?:a)?"), cap("daughter"), cap("wife"), cap("husband"),
+        cap("mother"), cap("father"), cap("sister"), cap("brother"),
+    ]
+    .join("|")
+}
+
+const ID_WORDS: &str = r"R[Uu][TtNn]|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula";
+
+/// Contexto fuerte de una persona que no es el profesional (`PERSON_CONTEXT_RE` de Python): tras
+/// él, el detector toma el nombre aunque esté en minúscula o no sea conocido.
+pub static PERSON_CONTEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"(?<![\w])(?i:",
+        r"hij[oa]s?|espos[oa]|madre|padre|herman[oa]|pareja|c[óo]nyuge|niet[oa]|sobrin[oa]|abuel[oa]",
+        r"|t[íi][oa]|prim[oa]|suegr[oa]|yerno|nuera|tutor(?:a)?(?:[ \t]+legal)?|apoderad[oa]",
+        r"|cuidador(?:a)?(?:[ \t]+principal)?|familiar(?:[ \t]+responsable)?",
+        r"|acompa[ñn]ad[oa][ \t]+(?:por|de)|en[ \t]+compa[ñn][íi]a[ \t]+de|se[ \t]+informa[ \t]+a",
+        r"|se[ \t]+conversa[ \t]+con|se[ \t]+explica[ \t]+a|responsable(?:[ \t]+(?:del?|de[ \t]+la)[ \t]+paciente|[ \t]+legal)?",
+        r"|contacto[ \t]+de[ \t]+emergencia|representante(?:[ \t]+legal)?|identificad[oa][ \t]+como",
+        r"|derivad[oa][ \t]+por|a[ \t]+cargo[ \t]+de",
+        r")(?![\w])"
+    ))
+});
+
+/// Palabras entre el contexto y el nombre (las mismas de `rules.py`; lo comprueba un test).
+pub const PERSON_CONTEXT_LEAD: &str = "su sus el la los las al a un una mi del de como por con sr sra srta don dona senor senora hijo hija hijos hijas esposo esposa madre padre hermano hermana pareja conyuge nieto nieta sobrino sobrina abuelo abuela tio tia primo prima suegro suegra yerno nuera tutor tutora legal apoderado apoderada cuidador cuidadora principal familiar responsable paciente representante contacto emergencia";
+
+/// Fin del nombre tras un contexto de persona (las mismas de `rules.py`).
+pub const PERSON_CONTEXT_STOP: &str = "a al con de del el en es esta este fue ha la las le lo los para pero por que quien quienes se sin su sus un una y o e u ni sobre durante desde hasta segun tras ante bajo hacia mediante porque cuando donde como cual ya no si tambien mas muy bien mal hoy ayer manana luego antes despues refiere refieren refirio presenta presento acude acudio acompana acompano trae indica senala comenta relata viene llega consulta informa solicita firma autoriza niega tiene tuvo estuvo esta estan era son murio fallecio fallecido fallecida fallece vivo viva vive sano sana sanos sanas menor mayor adulto adulta joven edad anos meses dias telefono telefonico fono celular numero correo domicilio direccion personal equipo turno ambos ambas otro otra otros otras mismo misma actual actualmente previo previa conocido conocida materno materna paterno paterna informado informada notificado notificada contactado contactada presente ausente disponible acompanante quien cuyo cuya algun alguna ningun ninguna todo toda todos todas cada varios varias";
+
 pub static PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let seq = name_seq();
     vec![
@@ -402,6 +445,15 @@ pub static PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         re(&format!(
             r"(?<![\w])(?:[Pp]aciente\s+de\s+nombre|[Pp]atient\s+named|[Ss]e\s+llama|[Ll]lamad[oa])[ \t]+(?P<name>{seq})"
         )),
+    ]
+});
+
+pub static CONTEXT_PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    let seq2 = name_seq_2();
+    vec![
+        // Sin etiqueta: tras «paciente», una derivación o un parentesco, o antes de un RUT/DNI.
+        re(&format!(r"(?<![\w])(?:{})(?:[ \t]+|[ \t]*\n[ \t]*)(?P<name>{seq2})", context_words())),
+        re(&format!(r"(?<![\w])(?P<name>{seq2})[ \t]*[,.(\-–]?[ \t]*(?:{ID_WORDS})(?![\w])")),
     ]
 });
 
@@ -420,6 +472,8 @@ mod tests {
         LazyLock::force(&PROFESSIONAL_PATTERNS);
         LazyLock::force(&PROFESSION_LINE_RE);
         LazyLock::force(&PERSON_PATTERNS);
+        LazyLock::force(&CONTEXT_PERSON_PATTERNS);
+        LazyLock::force(&PERSON_CONTEXT_RE);
         LazyLock::force(&EMAIL_RE);
         LazyLock::force(&URL_RE);
         LazyLock::force(&IP_RE);

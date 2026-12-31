@@ -68,7 +68,7 @@ def fold_key(value: str) -> str:
 # Modo texto: secuencias de espacios/comas que NO son exactamente un espacio -> " ".
 _TEXT_GAP_RE = re.compile(r"[ ,]*,[ ,]*| {2,}")
 # Modo dígitos: separadores dentro de identificadores (ya plegados: "." y "-" son "/") -> "".
-_DIGIT_GAP_RE = re.compile(r"[ /()]+")
+_DIGIT_GAP_RE = re.compile(r"[ /():]+")
 _NON_ALNUM_RE = re.compile(r"[^0-9a-z]")
 
 

@@ -74,7 +74,8 @@ def test_ner_off_by_default():
 
 # --------------------------------------------------------------------------- con el modelo
 
-UNLABELED = ("Paciente estable.\nAyer se conversó con su hija Bernardita Quiroga sobre el control.\n"
+# Sin etiqueta ni palabra de contexto («su hija ...» ya lo detectan las reglas): sólo el NER lo ve.
+UNLABELED = ("Paciente estable.\nAyer se conversó con Bernardita Quiroga sobre el control.\n"
              "Médico tratante: Dra. Carolina Ibáñez Reyes\n"
              "Antecedentes de Diabetes Mellitus y Enfermedad de Parkinson.\n"
              "Derivada desde el Servicio de Urgencia del Hospital del Salvador.")

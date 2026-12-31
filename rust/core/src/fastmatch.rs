@@ -105,7 +105,7 @@ impl TermMatcher {
         while i < folded.len() {
             let c = folded[i];
             if self.digits {
-                if !matches!(c, ' ' | '/' | '(' | ')') {
+                if !matches!(c, ' ' | '/' | '(' | ')' | ':') {
                     compressed.push(c);
                     source.push(i);
                 }
