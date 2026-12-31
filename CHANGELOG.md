@@ -11,6 +11,21 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Release de la versión Rust (experimental): workflow manual `release-rust.yml` que compila y
   prueba las variantes `rust` y `rust-ocr` y las publica como prerelease `rust-vX.Y.Z` con
   `SHA256SUMS.txt`, sin reemplazar al release de Python. Ver `docs/release.md`.
+- Corpus sintético anotado (`scripts/synth_corpus.py`, 80 casos inventados: epicrisis, laboratorio,
+  listados con varios pacientes e interconsultas) y medición por categoría
+  (`scripts/eval_corpus.py`): sensibilidad, precisión, falsos negativos e información clínica
+  perdida. Pruebas en `tests/test_corpus_eval.py`, con un control que demuestra que el evaluador
+  detecta una fuga. La misma prueba exporta el corpus por la API a MD, TXT, JSON, DOCX y PDF y
+  revisa el archivo final.
+- `scripts/eval_ocr_degraded.py`: el corpus como escaneo (sin capa de texto) con baja
+  resolución, inclinación, ruido, bajo contraste o todo junto; mide fugas exactas y aproximadas
+  por separado en la detección (texto intermedio) y en el PDF exportado releído con PDFium (los
+  bloqueados no cuentan como fuga). Ver `docs/validacion-privacidad.md`.
+- `tests/test_cancel_residue.py`: cancelar un lote con OCR en curso (procesos en paralelo) no deja
+  el dato centinela en las carpetas temporales ni en la de datos (con control positivo).
+- CI de Windows (Rust): la variante `rust` prueba el OCR con el Tesseract del sistema (instalado
+  sólo en el runner, no se empaqueta) y las sondas de una sola copia y de memoria corren en las
+  dos variantes.
 
 ### Rendimiento
 - Rust con OCR (RapidOCR): sin el «memory pattern» de ONNX Runtime, el pico de memoria baja unos
@@ -19,6 +34,37 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   exactas). Medición reproducible con `scripts/bench_ocr_rust.py`; ver `docs/rendimiento-rust.md`.
 
 ### Seguridad
+- Detección (Python y Rust, mismo comportamiento): nombres sin etiqueta tras «paciente», una
+  derivación («derivo a ...») o un parentesco («su hija ...»), y nombres justo antes de un RUT/DNI
+  (listados con varios pacientes); teléfonos fijos con código de área entre paréntesis
+  («(2) 2333 1430») y celulares chilenos sin prefijo («9 8765 4321»). Los profesionales
+  reconocidos y descriptores clínicos («Paciente Diabético Tipo 2») no se ocultan. En el corpus
+  sintético la sensibilidad global pasó de 71,7 % a 99,6 % sin perder información clínica.
+  Dentro del valor de una etiqueta de nombre manda la etiqueta. Un caso de `rust/golden` (campo
+  esperado) se actualizó: antes dejaba visible «su hija Bernardita Quiroga».
+- Valores rotulados que el OCR deja ilegibles se ocultan igual (falla cerrado): RUT con los grupos
+  separados («14. 029. 171-4», «452: 4») y correos sin arroba («ana.rojasSsalud cl»). Los dos
+  motores de búsqueda (regex y Aho-Corasick) toleran ahora los mismos separadores dentro de un
+  identificador, incluidos «:» y varios seguidos. Un nombre que el OCR deja en la línea siguiente
+  a «derivo a» / «su hija» también se detecta. También, tras su etiqueta: un número de documento
+  partido por el OCR se toma completo («14.782. 574-3»), «RUT,» vale como «RUT:», un nombre con
+  la primera letra en minúscula («isabel Soto Núñez») y un correo con espacios
+  («ana. rojas@salud. cl»). En `rust/golden` dos casos de OCR reales dejaban visible un correo
+  roto («mf.rojas' correo.cl»); ahora se oculta. Etiquetas de nacimiento mal leídas («nacímiento», «denacimiento») y
+  «RUt» también se reconocen.
+- Nombres tras un contexto de persona, con o sin mayúsculas y aunque no sean conocidos:
+  - parentesco, «acompañado por», «contacto de emergencia», «representante legal», «identificado
+    como», «derivado por», etc.;
+  - ejemplos: «su madre renata flores», «Acompañado por kwame mensah boateng»;
+  - el nombre termina en una palabra funcional, un verbo habitual o un término clínico, así que los
+    antecedentes familiares («madre diabetes mellitus») se conservan.
+- RUT deteriorado por el OCR (`rut_ocr.py` / `rut_ocr.rs`):
+  - el dígito verificador se valida con módulo 11 y además se exige contexto;
+  - con etiqueta, aunque esté deteriorada («AUT: 137755130», «RU7 13 775 513-0»), se toleran
+    confusiones O/0, I/1, S/5, B/8 y Z/2, separadores irregulares y saltos de línea;
+  - sin etiqueta, solo con forma de RUT y sin unidad clínica a continuación;
+  - se normalizan los dígitos Unicode.
+- `scripts/check_engine_parity.py`: compara Python y Rust en 1.418 casos fuera del corpus dorado.
 - Publicación de releases (`scripts/publish_release.sh`, Python y Rust): un error transitorio al
   consultar el tag (p. ej. HTTP 503) se tomaba como «el tag no existe» y podía publicar con un tag
   de otro commit; ahora el tag y el release se consultan una vez, cualquier error aborta sin

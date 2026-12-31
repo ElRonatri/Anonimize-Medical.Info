@@ -13,6 +13,7 @@ pub mod normalize;
 pub mod pipeline;
 pub mod render;
 pub mod rules;
+pub mod rut_ocr;
 pub mod rx;
 pub mod validators;
 

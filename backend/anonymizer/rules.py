@@ -35,6 +35,11 @@ NON_NAME_WORDS = {
     "chileno", "examen", "exámenes", "resultado", "resultados", "informe", "epicrisis",
     "ingreso", "egreso", "alta", "unidad", "hospital", "clínico", "desconocido",
     "ninguno", "ninguna", "anónimo", "anonimo", "n/a", "na", "s/i", "si", "sí",
+    # descriptores clínicos que pueden ir con mayúscula tras «Paciente» ("Paciente Diabético Tipo 2")
+    "diabético", "diabética", "hipertenso", "hipertensa", "tipo", "crónico", "crónica", "portador",
+    "portadora", "usuario", "usuaria", "postrado", "postrada", "adulto", "adulta", "pediátrico",
+    "pediátrica", "obeso", "obesa", "embarazada", "oncológico", "oncológica", "hospitalizado",
+    "hospitalizada", "ambulatorio", "ambulatoria", "grave", "estable", "conocido", "conocida",
     # inglés
     "age", "sex", "gender", "male", "female", "man", "woman", "date", "time", "dob",
     "mrn", "id", "ssn", "record", "number", "chart", "patient", "name", "physician",
@@ -140,8 +145,8 @@ ID_LABELS_STRONG = (
 ID_LABELS_WEAK = (r"run", r"c\.?\s?i\.?", r"c\.?\s?c\.?", r"id", r"doc\.?", r"dni\s*/\s*nie")
 
 BIRTH_LABELS = (
-    r"fecha\s+de\s+nacimiento", r"f(?:ec(?:ha)?)?\.?\s*(?:de\s+)?nac(?:imiento|\.)?",
-    r"nacimiento", r"f\.\s*n\.", r"nacid[oa]\s+el", r"date\s+of\s+birth", r"birth\s*date",
+    r"fecha\s*de\s*nac[ií]miento", r"f(?:ec(?:ha)?)?\.?\s*(?:de\s*)?nac(?:[ií]miento|\.)?",
+    r"nac[ií]miento", r"f\.\s*n\.", r"nacid[oa]\s+el", r"date\s+of\s+birth", r"birth\s*date",
     r"d\.?o\.?b\.?", r"born(?:\s+on)?",
 )
 
@@ -190,7 +195,7 @@ LABEL_RULES: tuple[LabelRule, ...] = (
 
 _NUMBER_MARK = r"(?:\s*(?:n[°º]|no\.|nro\.?|núm\.?|num\.?|#))?"
 _SEP_REQUIRED = _NUMBER_MARK + r"\s*(?:[:：](?:\s*\|)?|\|)\s*"
-_SEP_OPTIONAL = _NUMBER_MARK + r"\s*(?:[:：#](?:\s*\|)?|\||-\s|\s)\s*"
+_SEP_OPTIONAL = _NUMBER_MARK + r"\s*(?:[:：#,](?:\s*\|)?|\||-\s|\s)\s*"  # "," : OCR de ":"
 
 
 def _alternation(labels: Iterable[str]) -> str:
@@ -293,6 +298,10 @@ ID_PATTERNS = [
 PHONE_PATTERNS = [
     re.compile(r"(?<![\w+])\+\d{1,3}[\s.\-]?(?:\(?\d{1,4}\)?[\s.\-]?){2,5}\d{2,4}(?![\w])"),
     re.compile(r"(?<![\w])\(\d{3}\)\s?\d{3}[\-.\s]\d{4}(?![\w])"),
+    # Fijo con código de área entre paréntesis ("(2) 2333 1430", "(41) 221 3344") y celular
+    # chileno sin prefijo ("9 8765 4321"; sólo con espacios, para no tomar otros números).
+    re.compile(r"(?<![\w])\(\d{1,3}\)[ \t]?\d{3,5}[\-. \t]\d{4}(?![\w])"),
+    re.compile(r"(?<![\w.,])9[ \t]\d{4}[ \t]\d{4}(?![\w.,])"),
     re.compile(r"(?<![\w.\-])\d{3}[\-.]\d{3}[\-.]\d{4}(?![\w.\-])"),
 ]
 
@@ -351,9 +360,69 @@ _ROLE_WORDS = (r"m[ée]dic[oa]|enfermer[oa]|kinesi[oó]log[oa]|nutricionista|mat
 PROFESSION_LINE_RE = re.compile(
     rf"^[ \t]*(?i:{_ROLE_WORDS})(?:[ \t]*[-–,/]?[ \t]+(?:[{UPPER}][{LETTER}.]*|de|en|y|del|la)){{0,5}}[ \t.]*$")
 
+_CONTEXT_WORDS = "|".join([
+    _cap("paciente"), _cap("patient"), _cap(r"deriv(?:o|a|amos)[ \t]+a"),
+    _cap(r"hij[oa]"), _cap(r"espos[oa]"), _cap("madre"), _cap("padre"), _cap(r"herman[oa]"),
+    _cap("pareja"), _cap(r"c[óo]nyuge"), _cap(r"niet[oa]"), _cap(r"sobrin[oa]"), _cap(r"tutora?"),
+    _cap(r"apoderad[oa]"), _cap(r"cuidador(?:a)?"), _cap("daughter"), _cap("wife"), _cap("husband"),
+    _cap("mother"), _cap("father"), _cap("sister"), _cap("brother"),
+])
+_ID_WORDS = r"R[Uu][TtNn]|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula"
+
+# Contexto fuerte de una persona que no es el profesional: parentescos y frases como «acompañado
+# por», «contacto de emergencia», «representante legal», «identificado como». Tras él, el detector
+# toma las palabras siguientes como nombre aunque estén en minúscula o no sean nombres conocidos
+# («su madre renata flores»), y corta en palabras funcionales, verbos y estados habituales
+# (PERSON_CONTEXT_STOP) o en términos clínicos (data/clinical_terms.txt). Ver
+# detector._context_person_name.
+PERSON_CONTEXT_RE = re.compile(
+    r"(?<![\w])(?i:"
+    r"hij[oa]s?|espos[oa]|madre|padre|herman[oa]|pareja|c[óo]nyuge|niet[oa]|sobrin[oa]|abuel[oa]"
+    r"|t[íi][oa]|prim[oa]|suegr[oa]|yerno|nuera|tutor(?:a)?(?:[ \t]+legal)?|apoderad[oa]"
+    r"|cuidador(?:a)?(?:[ \t]+principal)?|familiar(?:[ \t]+responsable)?"
+    r"|acompa[ñn]ad[oa][ \t]+(?:por|de)|en[ \t]+compa[ñn][íi]a[ \t]+de|se[ \t]+informa[ \t]+a"
+    r"|se[ \t]+conversa[ \t]+con|se[ \t]+explica[ \t]+a"
+    r"|responsable(?:[ \t]+(?:del?|de[ \t]+la)[ \t]+paciente|[ \t]+legal)?"
+    r"|contacto[ \t]+de[ \t]+emergencia|representante(?:[ \t]+legal)?|identificad[oa][ \t]+como"
+    r"|derivad[oa][ \t]+por|a[ \t]+cargo[ \t]+de"
+    r")(?![\w])")
+
+# Palabras que se saltan entre el contexto y el nombre ("se informa a su hija, renata flores").
+PERSON_CONTEXT_LEAD = frozenset("""
+su sus el la los las al a un una mi del de como por con sr sra srta don dona senor senora
+hijo hija hijos hijas esposo esposa madre padre hermano hermana pareja conyuge nieto nieta sobrino
+sobrina abuelo abuela tio tia primo prima suegro suegra yerno nuera tutor tutora legal apoderado
+apoderada cuidador cuidadora principal familiar responsable paciente representante contacto
+emergencia
+""".split())
+
+# Fin del nombre: palabras funcionales, verbos y estados habituales tras un familiar.
+PERSON_CONTEXT_STOP = frozenset("""
+a al con de del el en es esta este fue ha la las le lo los para pero por que quien quienes se sin
+su sus un una y o e u ni sobre durante desde hasta segun tras ante bajo hacia mediante porque
+cuando donde como cual ya no si tambien mas muy bien mal hoy ayer manana luego antes despues
+refiere refieren refirio presenta presento acude acudio acompana acompano trae indica senala
+comenta relata viene llega consulta informa solicita firma autoriza niega tiene tuvo estuvo esta
+estan era son murio fallecio fallecido fallecida fallece vivo viva vive sano sana sanos sanas
+menor mayor adulto adulta joven edad anos meses dias telefono telefonico fono celular numero
+correo domicilio direccion personal equipo turno ambos ambas otro otra otros otras mismo misma
+actual actualmente previo previa conocido conocida materno materna paterno paterna informado
+informada notificado notificada contactado contactada presente ausente disponible acompanante
+quien cuyo cuya algun alguna ningun ninguna todo toda todos todas cada varios varias
+""".split())
+
 PERSON_PATTERNS = [
     re.compile(rf"(?<![\w])(?:Sr|Sra|Srta|Sres|Mr|Mrs|Ms|Mx)\.?[ \t]+(?P<name>{_NAME_SEQ})"),
     re.compile(rf"(?<![\w])(?:Don|Doña|Miss|Señora?)[ \t]+(?P<name>{_NAME_SEQ})"),
     re.compile(rf"(?<![\w])(?:[Pp]aciente\s+de\s+nombre|[Pp]atient\s+named|[Ss]e\s+llama|[Ll]lamad[oa])"
                rf"[ \t]+(?P<name>{_NAME_SEQ})"),
+]
+
+CONTEXT_PERSON_PATTERNS = [
+    # Sin etiqueta: nombre (dos palabras o más) tras "paciente", una derivación o un parentesco
+    # ("derivo a Pedro Álvarez", "su hija Ana Rojas"), o justo antes de un documento de identidad
+    # ("Cama 2: Juan Pérez Soto, RUT ...": listados con varios pacientes).
+    # (el OCR puede dejar el nombre en la línea siguiente: "derivo a" / "Pedro Álvarez Díaz")
+    re.compile(rf"(?<![\w])(?:{_CONTEXT_WORDS})(?:[ \t]+|[ \t]*\n[ \t]*)(?P<name>{_NAME_SEQ_2})"),
+    re.compile(rf"(?<![\w])(?P<name>{_NAME_SEQ_2})[ \t]*[,.(\-–]?[ \t]*(?:{_ID_WORDS})(?![\w])"),
 ]

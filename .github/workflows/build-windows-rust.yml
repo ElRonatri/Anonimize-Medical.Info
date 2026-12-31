@@ -2,7 +2,8 @@ name: Build Windows (Rust)
 
 # Workflow reutilizable de la versión Rust + Tauri (rust/app). Compila el ejecutable, arma la
 # carpeta con pdfium (y onnxruntime + modelos en la variante OCR), corre la autoprueba, la sonda de
-# privacidad con la ventana real, la de memoria (variante OCR) y publica el ZIP con su SHA-256.
+# privacidad con la ventana real, la de una sola copia y la de memoria (las dos variantes: «rust»
+# con el Tesseract del sistema, instalado sólo en el runner) y publica el ZIP con su SHA-256.
 # Todo lo que se descarga (pdfium, onnxruntime, modelos) se baja aquí, al compilar; la app nunca
 # descarga nada.
 
@@ -67,13 +68,19 @@ jobs:
             if (Test-Path $shared) { Copy-Item $shared $env:DIST }
           }
           Get-ChildItem -Recurse $env:DIST | Select-Object FullName, Length | Format-Table -AutoSize
+      - name: Tesseract del sistema (sólo para probar el OCR de «rust»; no se empaqueta)
+        # La variante «rust» usa el Tesseract que el usuario tenga instalado. Aquí se instala en el
+        # runner (tiempo de CI, no en la aplicación) para probar ese camino; el ZIP no lo incluye.
+        if: inputs.variant == 'rust'
+        run: choco install tesseract -y --no-progress
       - name: Autoprueba del ejecutable (sin ventana ni red)
         shell: pwsh
         run: |
           $report = Join-Path $env:RUNNER_TEMP "self-test.json"
           $env:ANONIMIZE_DATA_DIR = Join-Path $env:RUNNER_TEMP "selftest-data"
           $cliArgs = @("--self-test", "--self-test-report", "`"$report`"")
-          if ("${{ inputs.variant }}" -eq "rust-ocr") { $cliArgs += @("--expect-ocr", "rapidocr") }
+          $engine = if ("${{ inputs.variant }}" -eq "rust-ocr") { "rapidocr" } else { "tesseract" }
+          $cliArgs += @("--expect-ocr", $engine)
           $p = Start-Process -FilePath "$env:DIST\AnonimizeMedical.exe" -ArgumentList $cliArgs -PassThru
           $null = $p.Handle
           if (-not $p.WaitForExit(300000)) { & taskkill /PID $p.Id /T /F | Out-Null; throw "La autoprueba no terminó" }
@@ -83,6 +90,12 @@ jobs:
           $v = (Get-Item "$env:DIST\AnonimizeMedical.exe").VersionInfo.ProductVersion
           Write-Host "Versión del ejecutable: $v"
           if (-not $v) { throw "El ejecutable no tiene información de versión" }
+          $data = Get-Content $report -Raw | ConvertFrom-Json
+          if ("${{ inputs.variant }}" -eq "rust" -and $data.tesseract_cmd -notlike "*Tesseract-OCR*") {
+            throw "La variante rust no encontró el Tesseract del sistema: $($data.tesseract_cmd)"
+          }
+          $files = @(Get-ChildItem -Recurse $env:DIST | ForEach-Object Name)
+          if ($files -match "tesseract") { throw "Tesseract quedó dentro de la carpeta de la aplicación" }
       - name: Privacidad en disco (ventana real, dato centinela)
         shell: pwsh
         timeout-minutes: 25
@@ -160,7 +173,7 @@ jobs:
           Get-ChildItem -Force -Recurse $appDirs -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table
           "### Privacidad en disco (${{ inputs.variant }})`nCentinela no encontrado; perfil borrado; crashpad-handler: $crashpad" >> $env:GITHUB_STEP_SUMMARY
       - name: Una sola copia abierta (la segunda se cierra sin tocar el perfil)
-        if: inputs.variant == 'rust-ocr' # la primera copia es la sonda de memoria (usa OCR)
+        # La primera copia es la sonda de memoria (usa OCR: RapidOCR o el Tesseract del sistema).
         shell: pwsh
         timeout-minutes: 10
         run: |
@@ -187,7 +200,6 @@ jobs:
           if ($first.ExitCode -ne 0 -or -not $data.ok) { throw "La primera copia falló tras abrir la segunda" }
           "### Una sola copia (${{ inputs.variant }})`nLa segunda copia se cerró sola y el perfil de la primera siguió intacto." >> $env:GITHUB_STEP_SUMMARY
       - name: Memoria (ventana real + OCR; normal y «Ahorro de recursos»)
-        if: inputs.variant == 'rust-ocr'
         shell: pwsh
         timeout-minutes: 15
         run: |
