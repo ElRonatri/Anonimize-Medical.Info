@@ -201,11 +201,11 @@ pub const LABEL_RULES: &[LabelRule] = &[
 pub const NUMBER_MARK: &str = r"(?:\s*(?:n[°º]|no\.|nro\.?|núm\.?|num\.?|#))?";
 
 pub fn sep_required() -> String {
-    format!(r"{NUMBER_MARK}\s*(?:[:：](?:\s*\|)?|\|)\s*")
+    format!(r"{NUMBER_MARK}\s*(?:[:：=](?:\s*\|)?|\|)\s*")
 }
 
 pub fn sep_optional() -> String {
-    format!(r"{NUMBER_MARK}\s*(?:[:：#,](?:\s*\|)?|\||-\s|\s)\s*") // ",": OCR de ":"
+    format!(r"{NUMBER_MARK}\s*(?:[:：=#,](?:\s*\|)?|\||-\s|\s)\s*") // ",": OCR de ":"
 }
 
 /// Alternativas ordenadas de la más larga a la más corta (orden estable, como `sorted` de Python).
@@ -257,9 +257,9 @@ fn all_labels() -> Vec<&'static str> {
         .concat()
 }
 
-/// Corta el valor al comenzar otra etiqueta "Etiqueta:" en la misma línea.
+/// Corta el valor al comenzar otra etiqueta "Etiqueta:" o "Etiqueta=" en la misma línea.
 pub static NEXT_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(r"(?i)(?<![\w])(?:{})(?![\w]){NUMBER_MARK}\s*[:：]", alternation(&all_labels())))
+    re(&format!(r"(?i)(?<![\w])(?:{})(?![\w]){NUMBER_MARK}\s*[:：=]", alternation(&all_labels())))
 });
 pub static VALUE_STOP_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\s{3,}|\t|\||;|\s+-\s+"));
 
@@ -496,6 +496,13 @@ mod tests {
         let text = "Nombre: Ana Pérez RUT: 1-9";
         let found: Vec<usize> = NEXT_LABEL_RE.find_iter(text).map(|m| m.unwrap().start()).collect();
         assert_eq!(found, vec![0, 19]); // bytes: "é" ocupa 2
+        let eq_text = "Nombre= Ana Pérez Edad= 40";
+        let eq_found: Vec<usize> = NEXT_LABEL_RE.find_iter(eq_text).map(|m| m.unwrap().start()).collect();
+        assert_eq!(eq_found, vec![0, 19]);
+        let (re_eq, _) = combined_rules(false, true);
+        assert!(re_eq.is_match("fecha de nacimiento= 21/08/1985").unwrap());
+        assert!(re_eq.is_match("nombre = paula").unwrap());
+        assert!(!re_eq.is_match("ph = 7.35").unwrap());
         assert!(DATE_PATTERNS[0].is_match("nació el 01/02/1970.").unwrap());
         assert!(DATE_PATTERNS[2].is_match("12 de Marzo de 2020").unwrap());
     }

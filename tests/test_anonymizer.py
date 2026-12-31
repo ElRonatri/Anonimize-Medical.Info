@@ -209,3 +209,22 @@ def test_only_custom_respects_restored_values():
         "custom_terms": ["Juan", "Juanita"], "only_custom": True, "exclude": ["Juanita"],
         "output_format": "text"})["text"]
     assert "Juanita" in out and "Juan visitó" not in out
+
+
+def test_equals_separator_for_labels_preserves_clinical_equations():
+    text = (
+        "Nombre= Paula Catalina González\n"
+        "RUT= 13.775.513-0\n"
+        "Fecha de nacimiento= 21/08/1985\n"
+        "Paciente = Luis Soto Edad = 45 años\n"
+        "Teléfono= +56 9 7123 4567\n"
+        "Dirección= Av. Los Leones 1234\n"
+        "pH = 7.35 · PaCO2 = 40 · Hb = 13.2 · Na= 139 · K= 4.1\n"
+    )
+    out = anonymize_document(load_text(text), {"output_format": "text", "region": "CL"})["text"]
+    for leaked in ("Paula", "Catalina", "González", "13.775.513-0", "21/08/1985",
+                   "Luis", "Soto", "7123 4567", "Los Leones 1234"):
+        assert leaked not in out, f"Fugó {leaked!r} en:\n{out}"
+    for clinical in ("45 años", "pH = 7.35", "PaCO2 = 40", "Hb = 13.2", "Na= 139", "K= 4.1"):
+        assert clinical in out, f"Se perdió valor clínico {clinical!r} en:\n{out}"
+
