@@ -321,8 +321,8 @@ _REC_TITLES = frozenset("dr dra doctor doctora enf eu tens kine klgo nut mat mat
 def _rec_candidate(text: str, start: int, end: int, *, skip_clinical: bool = False) -> tuple[int, int, int] | None:
     """(inicio, fin, índice del campo) del primer campo de palabras entre start y end, o None.
 
-    `skip_clinical`: en un registro de cama, salta hasta dos diagnósticos antes del nombre."""
-    pos, index, clinical = start, 0, 0
+    `skip_clinical`: en un registro de cama, salta hasta tres campos que no son un nombre."""
+    pos, index, skipped = start, 0, 0
     bounds = [(m.start(), m.end()) for m in _REC_FIELD_SEP_RE.finditer(text, start, end)] + [(end, end)]
     for a, b in bounds:
         raw = text[pos:a]
@@ -333,8 +333,8 @@ def _rec_candidate(text: str, start: int, end: int, *, skip_clinical: bool = Fal
         if not field or not any(ch.isalpha() for ch in field):
             continue
         words = field.split()
-        if len(words) == 1 and _plain(words[0]) in _REC_LABELS:
-            index += 1
+        if _plain(words[-1]) in _REC_LABELS and len(words) <= 3:
+            index += 1  # «Nombre», «epicrisis pcte», «datos del paciente»: es la etiqueta del campo siguiente
             continue
         lead_words = 0
         while lead_words < len(words) and _rec_demographic(words[lead_words]):
@@ -347,20 +347,20 @@ def _rec_candidate(text: str, start: int, end: int, *, skip_clinical: bool = Fal
             fs, field, words = fs + cut, field[cut:], words[lead_words:]
         if len(words) == 1 and _plain(words[0]) in _REC_TITLES:
             return None  # «Dr. …», «Sra. …»: lo revisan las reglas de profesionales y tratamientos
-        if skip_clinical and _plain(words[0]) in _CLINICAL and clinical < 2:
-            # «Cama 1 | Colecistitis aguda | nombre»: un diagnóstico antes del nombre se salta (hasta
-            # dos); el registro sigue siendo el mismo, porque el segmento termina en la cama siguiente
-            clinical += 1
-            index += 1
-            continue
-        if not 2 <= len(words) <= 6 or not all(_REC_WORD_RE.fullmatch(w) for w in words):
-            return None
         plain = [_plain(w) for w in words]
-        if plain[0] in _BED_REJECT or all(w in _BED_REJECT for w in plain):
-            return None
-        if clinical and any(w in _BED_REJECT for w in plain):
-            return None  # tras un diagnóstico, más estricto: «hemodinamia estable» no es un nombre
-        if any(w in _REC_STRONG or w in _REC_WEAK for w in plain):
+        rejected = (
+            (skip_clinical and plain[0] in _CLINICAL)  # «Cama 1 | Colecistitis aguda | nombre»
+            or not 2 <= len(words) <= 6 or not all(_REC_WORD_RE.fullmatch(w) for w in words)
+            or plain[0] in _BED_REJECT or all(w in _BED_REJECT for w in plain)
+            or (skipped and any(w in _BED_REJECT for w in plain))  # tras saltar, más estricto
+            or any(w in _REC_STRONG or w in _REC_WEAK for w in plain))
+        if rejected:
+            if skip_clinical and skipped < 3:
+                # en un registro de cama se revisan todos sus campos (diagnóstico escrito o codificado,
+                # «J18.9», marcadores, números…): el segmento termina en la cama siguiente
+                skipped += 1
+                index += 1
+                continue
             return None
         return fs, fs + len(field), index
     return None
