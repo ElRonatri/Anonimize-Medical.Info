@@ -389,3 +389,54 @@ def test_keeping_a_whole_name_covers_only_that_name():
     alone = guard.scan("Consulta con Ignacio Vadremkuz Lefebre. Vadremkuz refiere dolor.", src,
                        whitelist=["Ignacio Vadremkuz Lefebre"])
     assert guard.verdict(alone) != "pass"
+
+
+@pytest.mark.parametrize("kept", ["REF137755130", "137755130@example.org", "Ficha 137755130"])
+def test_an_alphanumeric_exception_does_not_authorize_the_bare_number(api, tmp_path, monkeypatch, kept):
+    """Revisión de Codex f627fa0: una referencia o un correo con esos dígitos no autoriza el RUT."""
+    import sys
+
+    import api as api_mod
+
+    target = tmp_path / "salida.txt"
+    target.write_text("anterior", encoding="utf-8")
+    options = {"whitelist": [kept]}
+    res = api_mod.Api._write(target, "txt", "RUT: 13.775.513-0", None, options)
+    assert res["error"] == "privacy_check_failed" and target.read_text(encoding="utf-8") == "anterior"
+    monkeypatch.setitem(sys.modules, "pyperclip", None)
+    assert not api.copy_to_clipboard("RUT: 13.775.513-0", options)["ok"]
+    # control: el valor alfanumérico completo sí se conserva donde aparece tal cual
+    assert guard.verdict(guard.scan(f"Se adjunta {kept}.", whitelist=[kept])) == "pass"
+    # control: el RUT como identificador sí se conserva con otro formato
+    assert guard.verdict(guard.scan("RUT: 13.775.513-0", whitelist=["13775513-0"])) == "pass"
+
+
+SHIFT = """entrega de turno · Sala 3
+Cama 1: cristóbal tapia kamau, RUT [RUN_CL_1]. Dg: Colecistitis aguda litiásica.
+Cama 2: renata contreras rodríguez, RUT [RUN_CL_2]. Dg: Insuficiencia cardíaca.
+Cama 3: agustina carmen castro pérez, RUT [RUN_CL_3]. Dg: Fractura de radio distal.
+Cama 4: francisco ñancupil rodríguez, RUT [RUN_CL_4]. Dg: Infección urinaria baja.
+Cama 5: rosa camila gutiérrez figueroa, RUT [RUN_CL_5]. Dg: Insuficiencia cardíaca.
+"""
+
+
+def test_names_in_a_shift_handover_are_critical_even_in_lowercase(api, tmp_path):
+    """Revisión de Codex (fuzz-00053): cinco nombres en minúsculas junto a sus RUT ocultos."""
+    import api as api_mod
+
+    found = [f for f in guard.scan(SHIFT) if f.rule == "bed_line"]
+    names = [SHIFT[f.start:f.end] for f in found]
+    assert names == ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+                     "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"]
+    assert all(f.severity == guard.CRITICAL for f in found)
+    # los diagnósticos no quedan dentro de ningún hallazgo
+    for dx in ("Colecistitis aguda litiásica", "Insuficiencia cardíaca", "Fractura de radio distal"):
+        at = SHIFT.index(dx)
+        assert not any(f.start < at + len(dx) and at < f.end for f in guard.scan(SHIFT))
+    target = tmp_path / "turno.txt"
+    res = api_mod.Api._write(target, "txt", SHIFT, None, {})
+    assert res["error"] == "privacy_check_failed" and not target.exists()
+    # controles: con los nombres ya ocultos no hay alerta de cama; con mayúsculas también se detecta
+    hidden = "Cama 1: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Colecistitis aguda.\n"
+    assert not [f for f in guard.scan(hidden) if f.rule == "bed_line"]
+    assert [f for f in guard.scan("Cama 2: Renata Contreras, RUT [RUN_CL_2].") if f.rule == "bed_line"]

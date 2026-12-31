@@ -9,6 +9,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Agregado
 
+- Verificador: regla `bed_line` para nombres en entregas de turno («Cama 3: nombre, RUT …»),
+  también en minúsculas. Las excepciones alfanuméricas («REF137755130», correos) se comparan
+  completas y ya no autorizan un RUT con los mismos dígitos.
 - Semáforo de revisión de privacidad por documento y por página (verde, amarillo, rojo, gris).
   Muestra cada alerta con su fragmento y permite ocultarla o conservar ese valor concreto. Se
   vuelve a verificar tras cada cambio. Amarillo, rojo y gris bloquean copiar y exportar; el
