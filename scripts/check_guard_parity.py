@@ -40,7 +40,7 @@ def cases(n: int) -> list[dict]:
     for i in range(n * 4):
         text = "".join(rnd.choice(PIECES) for _ in range(rnd.randint(2, 14)))
         out.append({"id": f"mut-{i}", "text": text, "source": rnd.choice(["", text, "Paciente: Renata Flores"]),
-                    "whitelist": rnd.choice([[], ["Wanjiru Kamau"], ["Flores"]])})
+                    "whitelist": rnd.choice([[], ["Wanjiru Kamau"], ["Flores"], ["775"], ["13.775.513-0"], ["org"], ["1377551300"]])})
     for i, name in enumerate(["documento_anonimizado.pdf", "juan_perez.pdf", "epicrisis 15234567K.pdf",
                               "documento_03_anonimizado_2.docx", "todo_junto_anonimizado.md", "Ñandú Pérez.txt"]):
         out.append({"id": f"file-{i}", "text": name, "filename": True})

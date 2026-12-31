@@ -349,10 +349,48 @@ def _source_names(c: _Collector, text: str, source: str) -> None:
             c.add("NAME", "source_name", REVIEW if inside else CRITICAL, m.start(), m.end())
 
 
-def _allowed(fragment: str, whitelist: list[str]) -> bool:
-    """El usuario decidió conservar ese valor concreto (lista de excepciones, término por término)."""
-    frag = " ".join(_plain(fragment).split())
-    return any(frag and (frag in w or w in frag) for w in whitelist)
+_EDGE = " \t\n.,;:()[]{}\"'«»*_-"
+
+
+def _fold(text: str) -> str:
+    """Minúsculas y sin tildes, carácter por carácter: conserva las posiciones del texto."""
+    out = []
+    for ch in text:
+        p = _plain(ch)
+        out.append(p if len(p) == 1 else ch.lower())
+    return "".join(out)
+
+
+def _exception_spans(text: str, whitelist: list[str]) -> list[tuple[int, int]]:
+    """Dónde aparece en el texto cada valor que el usuario decidió conservar, completo.
+
+    Con dígitos se compara la secuencia exacta de dígitos (y K) admitiendo separadores; con palabras,
+    las palabras en orden. Nunca una parte de otro número o de otra palabra."""
+    folded = _fold(text)
+    spans: list[tuple[int, int]] = []
+    for value in whitelist:
+        v = _fold(value).strip(_EDGE)
+        if any(ch.isdigit() for ch in v):
+            chars = [ch for ch in v if ch.isascii() and (ch.isdigit() or ch == "k")]
+            if len(chars) < 3:
+                continue
+            pattern = r"(?<![\dk])" + r"[\s.\-]*".join(re.escape(c) for c in chars) + r"(?![\dk])"
+        else:
+            words = v.split()
+            if not words:
+                continue
+            pattern = r"(?<!\w)" + r"\s+".join(re.escape(w) for w in words) + r"(?!\w)"
+        spans.extend(m.span() for m in re.finditer(pattern, folded))
+    return spans
+
+
+def _allowed(text: str, start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+    """Se conserva sólo si el hallazgo cae entero dentro de una aparición de un valor conservado:
+    una parte de un valor, o un valor que contiene a otro, no autoriza nada."""
+    frag = text[start:end]
+    start += len(frag) - len(frag.lstrip(_EDGE))
+    end -= len(frag) - len(frag.rstrip(_EDGE))
+    return end > start and any(a <= start and end <= b for a, b in spans)
 
 
 def scan(text: str, source: str | None = None, *, where: str = "text",
@@ -360,7 +398,7 @@ def scan(text: str, source: str | None = None, *, where: str = "text",
     """Hallazgos en `text` (el resultado). `source`: el original, para cruzar nombres.
     `whitelist`: términos que el usuario pidió conservar, uno por uno (no es un «aceptar todo»)."""
     try:
-        allowed = [" ".join(_plain(w).split()) for w in (whitelist or []) if len(w.strip()) >= 3]
+        spans = _exception_spans(text, [w for w in (whitelist or []) if len(w.strip()) >= 3])
         c = _Collector(text)
         _labeled(c, text)
         _emails(c, text)
@@ -371,7 +409,7 @@ def scan(text: str, source: str | None = None, *, where: str = "text",
         if source:
             _source_names(c, text, source)
         _capitalized_names(c, text)
-        out = sorted((f for f in c.findings if not (allowed and _allowed(text[f.start:f.end], allowed))),
+        out = sorted((f for f in c.findings if not (spans and _allowed(text, f.start, f.end, spans))),
                      key=lambda f: f.start)
         if where != "text":
             out = [Finding(f.category, f.rule, f.severity, f.start, f.end, f.page, where) for f in out]
