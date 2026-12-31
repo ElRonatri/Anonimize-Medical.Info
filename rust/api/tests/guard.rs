@@ -507,3 +507,40 @@ fn a_shift_handover_is_not_delivered_with_any_separator() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_shift_handover_is_not_delivered_in_any_layout() {
+    // Revisión de Codex b4ade02: salto de línea antes del RUT o viñetas dejaban pasar los nombres.
+    use anonimizer_core::guard;
+    let names = ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+                 "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"];
+    let ruts = ["12.188.838-6", "17.947.574-K", "19.683.493-1", "21.038.164-3", "18.358.455-3"];
+    let layouts: [(&str, &str, &str); 5] = [("", ",\n", "salto"), ("- ", ", ", "viñeta"), ("1. ", ", ", "numerada"),
+                                            ("* ", ";\n\n", "viñeta y salto"), ("**", ", ", "negrita")];
+    let dir = temp_dir("shift-layout");
+    let api = api_in(&dir, None);
+    for (prefix, sep, label) in layouts {
+        let mut source = String::from("entrega de turno · Sala 3\n");
+        for (i, (n, r)) in names.iter().zip(ruts).enumerate() {
+            let head = if prefix == "**" { format!("**Cama {}:**", i + 1) } else { format!("{prefix}Cama {}:", i + 1) };
+            source.push_str(&format!("{head} {n}{sep}RUT {r}. Dg: Insuficiencia cardíaca.\n"));
+        }
+        let result = api.process_text(&source, json!({"region": "CL"}))["result"].clone();
+        let text = result["text"].as_str().unwrap().to_string();
+        assert_eq!(guard::verdict(&guard::scan(&text, Some(&source), "text", &[])), "block", "{label}: {text}");
+        let doc = json!({"id": result["id"], "name": "x", "text": text, "edited": false, "meta": result});
+        for fmt in ["txt", "md", "json"] {
+            let target = dir.join(format!("turno.{fmt}"));
+            let _ = std::fs::remove_file(&target);
+            let out = api.export_document(&target, &doc, fmt, &json!({}));
+            if out["ok"] == json!(true) {
+                let written = std::fs::read_to_string(&target).unwrap().to_lowercase();
+                assert!(!names.iter().any(|n| written.contains(n)), "{label} {fmt}");
+            } else {
+                assert_eq!(out["error"], json!("privacy_check_failed"), "{label} {fmt}: {out}");
+                assert!(!target.exists(), "{label} {fmt}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
