@@ -8,6 +8,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Unreleased]
 
 ### Agregado
+- Segunda capa de privacidad, independiente del motor principal (Python `guard.py` y
+  `file_guard.py`; Rust `core/src/guard.rs`, `core/src/file_guard.rs` y `pdf/src/inspect.rs`, con
+  paridad comprobada por `scripts/check_guard_parity.py`). Revisa el archivo final **en memoria**
+  antes de escribirlo:
+  - texto, metadatos del JSON;
+  - partes del DOCX: encabezados, pies, comentarios y propiedades;
+  - texto, capa invisible y metadatos del PDF; bloquean anotaciones, formularios, adjuntos,
+    JavaScript e imágenes inesperadas;
+  - nombre del archivo y portapapeles.
+
+  Un hallazgo crítico, una parte que no se puede revisar o un error bloquean la exportación
+  (`privacy_check_failed`, con un informe sin valores). Los lotes se verifican completos antes de
+  escribir el primer archivo. La escritura es atómica (temporal y renombrado). Ver
+  `docs/verificacion-independiente.md`.
 - Release de la versión Rust (experimental): workflow manual `release-rust.yml` que compila y
   prueba las variantes `rust` y `rust-ocr` y las publica como prerelease `rust-vX.Y.Z` con
   `SHA256SUMS.txt`, sin reemplazar al release de Python. Ver `docs/release.md`.

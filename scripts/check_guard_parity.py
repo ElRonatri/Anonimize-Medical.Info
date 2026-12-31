@@ -1,0 +1,78 @@
+"""Paridad del verificador independiente (`guard.py`) con su port Rust (`rust/core/src/guard.rs`).
+
+Casos: originales y salidas del corpus sintético, frases de prueba, nombres de archivo y
+mutaciones aleatorias deterministas (semilla fija). Imprime sólo ids de casos distintos.
+Uso: python scripts/check_guard_parity.py [-n 200]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "scripts"), str(ROOT / "tests")]
+
+from anonymizer import anonymize_document, guard  # noqa: E402
+from eval_corpus import document  # noqa: E402
+from synth_corpus import corpus  # noqa: E402
+
+PIECES = ["Paciente: ", "RUT ", "13.775.513-0", "137755130", "+56 9 8765 4321", "(2) 2452 9511", "Sr. ",
+          "acompañada por su hija ", "renata flores", "Wanjiru Kamau", "Dr. Luis Flores", "4.500 - 11.000",
+          "12/03/1961", "Ficha: 4471023", "i.okonkwo44@correo.cl", "[PACIENTE_1]", "Diabetes Mellitus",
+          "Página 2\n", "\n", " · ", "**", "   ", "Ñandú Pérez", "Contacto de emergencia: ", "120/80 mmHg",
+          "Ünal Çelik", "x10^3", "Leucocitos 11.200 /mm3", "Domicilio: Los Aromos 1234", ": ", "|",
+          "detivo a ", "acompanada por ", "Paciente: ingresa por ", " * ", "Pedro Álvarez Díaz"]
+
+
+def cases(n: int) -> list[dict]:
+    out: list[dict] = []
+    for c in corpus(n):
+        orig = "\n".join(c["pages"])
+        res = anonymize_document(document(c), {"region": "CL"})["text"]
+        out += [{"id": f"{c['id']}-orig", "text": orig}, {"id": f"{c['id']}-out", "text": res, "source": orig}]
+    rnd = random.Random(20261231)
+    for i in range(n * 4):
+        text = "".join(rnd.choice(PIECES) for _ in range(rnd.randint(2, 14)))
+        out.append({"id": f"mut-{i}", "text": text, "source": rnd.choice(["", text, "Paciente: Renata Flores"]),
+                    "whitelist": rnd.choice([[], ["Wanjiru Kamau"], ["Flores"]])})
+    for i, name in enumerate(["documento_anonimizado.pdf", "juan_perez.pdf", "epicrisis 15234567K.pdf",
+                              "documento_03_anonimizado_2.docx", "todo_junto_anonimizado.md", "Ñandú Pérez.txt"]):
+        out.append({"id": f"file-{i}", "text": name, "filename": True})
+    return out
+
+
+def python_findings(case: dict) -> list:
+    if case.get("filename"):
+        fs = guard.scan_filename(case["text"])
+    else:
+        fs = guard.scan(case["text"], case.get("source") or None, whitelist=case.get("whitelist"))
+    return [[f.category, f.rule, f.severity, f.start, f.end, f.page] for f in fs]
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-n", type=int, default=200)
+    args = ap.parse_args(argv)
+    todo = cases(args.n)
+    env = {**os.environ, "CARGO_TARGET_DIR": os.environ.get("CARGO_TARGET_DIR", str(ROOT / "rust" / "target"))}
+    subprocess.run(["cargo", "build", "-q", "--release", "-p", "anonimizer-core", "--example", "guard_parity"],
+                   cwd=ROOT / "rust", check=True, env=env)
+    exe = Path(env["CARGO_TARGET_DIR"]) / "release" / "examples" / "guard_parity"
+    run = subprocess.run([str(exe)], input="\n".join(json.dumps(c, ensure_ascii=False) for c in todo),
+                         capture_output=True, text=True, check=True)
+    rust = {r["id"]: r["findings"] for r in map(json.loads, run.stdout.splitlines())}
+    bad = [c["id"] for c in todo if python_findings(c) != rust.get(c["id"])]
+    print(f"{len(todo)} casos, {len(bad)} distintos")
+    for i in bad[:20]:
+        print("  distinto:", i)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

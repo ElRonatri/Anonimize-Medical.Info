@@ -1,0 +1,304 @@
+"""Segunda capa de privacidad: detector independiente (`guard`) y verificación del archivo final
+(`file_guard`), integrados en la exportación (`api`).
+
+Cada prueba positiva tiene su control: el documento sin censurar (o con el dato inyectado en una
+parte oculta del archivo) debe bloquearse; el anonimizado correcto, no. Los datos son sintéticos.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import re
+import zipfile
+
+import pytest
+
+from anonymizer import file_guard, guard
+from anonymizer.exporters import export_bytes
+
+PERSON = "Ignatius Okonkwo-Prieto"
+TEXTS_WITH_DATA = {
+    "EMAIL": "Contacto: i.okonkwo44@correo.cl para coordinar.",
+    "RUT": "Se identifica con 13.775.513-0 en admisión.",
+    "RUT_LABEL": "R.U.T 137755130 vigente.",
+    "PHONE": "Llamar al +56 9 8765 4321 si empeora.",
+    "PHONE_AREA": "Se puede contactar al (2) 2452 9511 o al hospital.",
+    "LABEL_NAME": f"Paciente: {PERSON}",
+    "LABEL_ADDRESS": "Domicilio: Pasaje Los Aromos 1234, Renca",
+    "LABEL_BIRTH": "Fecha de nacimiento: 03/04/1961",
+    "LABEL_RECORD": "Ficha clínica: 4471023",
+    "CONTEXT": "Acude acompañada por su hija renata flores, quien firma.",
+    "CONTEXT_EMERGENCY": "Contacto de emergencia: Wanjiru Kamau",
+    "HONORIFIC": "El Sr. Okonkwo evoluciona favorablemente.",
+    "NAME_RUT": "Cama 3: Cristóbal Morales Núñez, RUT 13.775.513-0",
+}
+CLINICAL = """Diagnóstico: Diabetes Mellitus tipo 2. Insuficiencia Cardíaca crónica.
+Antecedentes familiares: madre con hipertensión arterial, padre con cáncer de colon.
+Hemograma: Leucocitos 11.200 /mm3 (4.500 - 11.000). Plaquetas 250.000 /mm3. PCR 48 mg/L.
+Signos vitales: PA 120/80 mmHg, FC 78 lpm, FR 16 rpm, SatO2 97%, T 36,8 °C.
+Indicaciones: Metformina 850 mg cada 12 horas. Enalapril 10 mg al día. Control en 2 semanas.
+Signo de Murphy positivo. Maniobra de Valsalva negativa. Escala de Glasgow 15.
+Código CIE-10 E11.9. Hemoglobina glicosilada 7,8%. Creatinina 1,02 mg/dL. Dosis 0,5 mg/kg.
+Paciente: [PACIENTE_1] · RUT: [RUN_CL_1] · Fono: [TELEFONO_1]
+Fecha de ingreso: 12/03/2026. Médico tratante: Dra. Carolina Muñoz."""
+
+
+@pytest.mark.parametrize("key", sorted(TEXTS_WITH_DATA))
+def test_each_personal_datum_is_critical(key):
+    findings = guard.scan(TEXTS_WITH_DATA[key])
+    assert guard.verdict(findings) == "block", key
+
+
+def test_clinical_text_and_placeholders_are_not_blocked():
+    findings = guard.scan(CLINICAL)
+    assert guard.verdict(findings) != "block", [(f.rule, CLINICAL[f.start:f.end]) for f in findings]
+
+
+def test_a_name_from_the_original_is_caught_even_alone_and_elsewhere():
+    source = f"Paciente: {PERSON}\nEvolución estable."
+    output = "Paciente: [PACIENTE_1]\nEvolución estable. Se avisa a Okonkwo-Prieto del alta."
+    assert guard.verdict(guard.scan(output, source)) == "block"
+    assert guard.verdict(guard.scan("Paciente: [PACIENTE_1]\nEvolución estable.", source)) == "pass"
+
+
+def test_a_professional_who_shares_the_surname_is_only_flagged_for_review():
+    source = "Paciente: Luis Flores Soto\nTratante: Dr. Luis Flores"
+    output = "Paciente: [PACIENTE_1]\nTratante: Dr. Luis Flores"
+    assert guard.verdict(guard.scan(output, source)) == "review"
+
+
+def test_findings_never_carry_the_value():
+    findings = guard.scan(TEXTS_WITH_DATA["LABEL_NAME"])
+    public = repr([f.public() for f in findings]) + repr(guard.summary(findings))
+    assert "Okonkwo" not in public and "Ignatius" not in public
+
+
+def test_an_internal_error_blocks(monkeypatch):
+    monkeypatch.setattr(guard, "_emails", lambda c, t: 1 / 0)
+    findings = guard.scan("texto cualquiera")
+    assert guard.verdict(findings) == "block" and findings[0].rule == "guard_error"
+
+
+def test_the_whitelist_is_per_value():
+    text = TEXTS_WITH_DATA["CONTEXT_EMERGENCY"]
+    assert guard.verdict(guard.scan(text, whitelist=["Wanjiru Kamau"])) == "pass"
+    assert guard.verdict(guard.scan(text, whitelist=["otra persona"])) == "block"
+
+
+@pytest.mark.parametrize("name,blocked", [
+    ("documento_anonimizado.pdf", False), ("documento_03_anonimizado_2.docx", False),
+    ("todo_junto_anonimizado.md", False), ("juan_perez_epicrisis.pdf", True),
+    ("epicrisis 15234567K.pdf", True), ("13.775.513-0.txt", True),
+])
+def test_filenames(name, blocked):
+    assert (guard.verdict(guard.scan_filename(name)) == "block") is blocked
+
+
+# --------------------------------------------------------------------------- archivos finales
+
+def _docx_with(part: str, xml: str) -> bytes:
+    """El DOCX que genera la app, con una parte añadida o reemplazada."""
+    base = export_bytes("docx", "Texto anonimizado sin datos.", {"name": "documento"})
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(base)) as src, zipfile.ZipFile(out, "w") as dst:
+        for item in src.infolist():
+            if item.filename != part:
+                dst.writestr(item, src.read(item.filename))
+        dst.writestr(part, xml)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("fmt", ["txt", "md", "json", "docx"])
+def test_every_text_format_blocks_the_uncensored_and_passes_the_clean(fmt):
+    leaked = export_bytes(fmt, "\n".join(TEXTS_WITH_DATA.values()), {"name": "documento"})
+    clean = export_bytes(fmt, CLINICAL, {"name": "documento"})
+    assert file_guard.inspect(fmt, leaked).verdict == "block"
+    assert file_guard.inspect(fmt, clean).verdict != "block"
+
+
+W = '<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>{}</w:t></w:r></w:p>'
+
+
+@pytest.mark.parametrize("part,xml", [
+    ("word/header1.xml", W.format(f"Paciente: {PERSON}")),
+    ("word/footer1.xml", W.format("RUT 13.775.513-0")),
+    ("word/comments.xml", W.format("Contacto de emergencia: Wanjiru Kamau")),
+    ("docProps/core.xml", f"<cp:coreProperties><dc:title>Nombre: {PERSON}</dc:title></cp:coreProperties>"),
+    ("docProps/custom.xml", "<Properties><property><vt:lpwstr>i.okonkwo44@correo.cl</vt:lpwstr></property>"
+                            "</Properties>"),
+])
+def test_docx_hidden_parts_are_checked(part, xml):
+    assert file_guard.inspect("docx", _docx_with(part, xml)).verdict == "block"
+
+
+@pytest.mark.parametrize("part", ["word/media/image1.png", "word/embeddings/oleObject1.bin",
+                                  "word/vbaProject.bin"])
+def test_docx_parts_that_cannot_be_read_block(part):
+    inspection = file_guard.inspect("docx", _docx_with(part, "x"))
+    assert inspection.verdict == "block" and inspection.blocking_unverified
+
+
+def test_an_unreadable_file_blocks():
+    for fmt in ("txt", "json", "docx", "pdf"):
+        assert file_guard.inspect(fmt, b"\xff\xfe\x00garbage").verdict == "block", fmt
+
+
+def _pdf(text_lines: list[str], *, title: str | None = None, annotation: str | None = None,
+         invisible: str | None = None, attachment: bytes | None = None, image: bool = False) -> bytes:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    if title:
+        c.setTitle(title)
+    c.setFont("Helvetica", 12)
+    for i, line in enumerate(text_lines):
+        c.drawString(72, 760 - 18 * i, line)
+    if invisible:  # capa de texto invisible (modo 3), como la de un PDF escaneado con OCR
+        t = c.beginText(72, 400)
+        t.setTextRenderMode(3)
+        t.textLine(invisible)
+        c.drawText(t)
+    if annotation:
+        c.textAnnotation(annotation, Rect=(400, 400, 500, 450))
+    if image:
+        from PIL import Image
+        from reportlab.lib.utils import ImageReader
+
+        im = io.BytesIO()
+        Image.new("L", (20, 20), 128).save(im, "PNG")
+        c.drawImage(ImageReader(io.BytesIO(im.getvalue())), 72, 200, 40, 40)
+    c.showPage()
+    c.save()
+    data = buf.getvalue()
+    if attachment is not None:
+        from pypdf import PdfReader, PdfWriter
+
+        w = PdfWriter(clone_from=PdfReader(io.BytesIO(data)))
+        w.add_attachment("adjunto.txt", attachment)
+        out = io.BytesIO()
+        w.write(out)
+        data = out.getvalue()
+    return data
+
+
+CLEAN_LINES = ["Epicrisis", "Paciente: [PACIENTE_1]", "Diagnóstico: Neumonía adquirida en la comunidad."]
+
+
+def test_pdf_clean_passes_and_visible_data_blocks():
+    assert file_guard.inspect("pdf", _pdf(CLEAN_LINES)).verdict != "block"
+    assert file_guard.inspect("pdf", _pdf(CLEAN_LINES + [f"Paciente: {PERSON}"])).verdict == "block"
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"title": f"Nombre: {PERSON}"},
+    {"invisible": "Contacto: i.okonkwo44@correo.cl"},
+    {"annotation": "RUT 13.775.513-0"},
+    {"attachment": b"cualquier cosa"},
+    {"image": True},  # el PDF reconstruido no lleva imágenes: una imagen no se puede revisar
+])
+def test_pdf_hidden_content_blocks(kwargs):
+    inspection = file_guard.inspect("pdf", _pdf(CLEAN_LINES, **kwargs))
+    assert inspection.verdict == "block", inspection.public()
+
+
+def test_original_look_pdf_reports_page_images_for_review():
+    inspection = file_guard.inspect("pdf", _pdf(CLEAN_LINES, image=True), pdf_mode="original")
+    assert inspection.verdict == "review" and "pdf_page_images" in inspection.unverified
+
+
+def test_hidden_values_from_the_main_engine_are_counted():
+    rx = re.compile("Zorvanek", re.IGNORECASE)
+    inspection = file_guard.inspect("txt", b"texto con zorvanek dentro", hidden_values_re=rx)
+    assert inspection.leaked == 1 and inspection.verdict == "block"
+
+
+# --------------------------------------------------------------------------- integración (api)
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    import appdata
+    from api import Api
+
+    monkeypatch.setenv(appdata.ENV_DATA_DIR, str(tmp_path / "datos"))
+    instance = Api()
+    yield instance
+    instance.shutdown()
+
+
+def _residue(folder) -> list[str]:
+    return [p.name for p in folder.iterdir() if p.name.endswith(".partial")]
+
+
+def test_export_blocks_what_the_main_engine_missed(api, tmp_path, caplog):
+    """El motor principal no ve el dato (se simula una edición manual que lo agrega): la segunda capa
+    lo encuentra por su cuenta, no escribe nada y no lo registra en el log."""
+    item = api.process_text("Diagnóstico: neumonía. Control en 2 semanas.", {})["item"]
+    edited = {"id": item["id"], "name": "x", "edited": True, "meta": {},
+              "text": "Diagnóstico: neumonía.\nContacto de emergencia: Wanjiru Kamau, +56 9 8765 4321"}
+    target = tmp_path / "documento_anonimizado.md"
+    with caplog.at_level(logging.DEBUG):
+        res = api.export_document(target, edited, "md", {})
+    assert res["error"] == "privacy_check_failed" and res["guard"]["verdict"] == "block"
+    assert not target.exists() and not _residue(tmp_path)
+    assert "Wanjiru" not in caplog.text + repr(res) and "8765" not in caplog.text + repr(res)
+    # Control: el mismo documento sin el dato se guarda.
+    edited["text"] = "Diagnóstico: neumonía.\nContacto de emergencia: [CONTACTO_1]"
+    assert api.export_document(target, edited, "md", {})["ok"] and target.exists()
+
+
+def test_a_batch_with_one_bad_document_writes_nothing(api, tmp_path):
+    good = api.process_text("Diagnóstico: neumonía.", {})["item"]
+    bad = api.process_text("Diagnóstico: asma.", {})["item"]
+    docs = [{"id": good["id"], "name": "a", "edited": False, "text": "Diagnóstico: neumonía.", "meta": {}},
+            {"id": bad["id"], "name": "b", "edited": True, "meta": {},
+             "text": "Diagnóstico: asma. Correo: i.okonkwo44@correo.cl"}]
+    out = tmp_path / "salida"
+    out.mkdir()
+    res = api.export_to_folder(str(out), docs, "txt", {})
+    assert not res["ok"] and res["failed_index"] == 2 and res["written"] == []
+    assert list(out.iterdir()) == []
+    docs[1]["text"] = "Diagnóstico: asma. Correo: [EMAIL_1]"
+    assert api.export_to_folder(str(out), docs, "txt", {})["count"] == 2
+
+
+def test_a_failed_write_leaves_no_partial_file(api, tmp_path, monkeypatch):
+    import api as api_mod
+
+    item = api.process_text("Diagnóstico: neumonía.", {})["item"]
+    doc = {"id": item["id"], "name": "x", "edited": False, "text": "Diagnóstico: neumonía.", "meta": {}}
+
+    def boom(fd):
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(api_mod.os, "fsync", boom)
+    target = tmp_path / "documento_anonimizado.txt"
+    res = api.export_document(target, doc, "txt", {})
+    assert res["error"] == "write_error" and not target.exists() and not _residue(tmp_path)
+
+
+def test_the_clipboard_is_checked_too(api, monkeypatch):
+    import sys
+    import types
+
+    copied: list[str] = []
+    monkeypatch.setitem(sys.modules, "pyperclip", types.SimpleNamespace(copy=copied.append))
+    assert api.copy_to_clipboard("Paciente: Ignatius Okonkwo-Prieto")["error"] == "privacy_check_failed"
+    assert copied == []
+    assert api.copy_to_clipboard("Paciente: [PACIENTE_1]")["ok"] and copied
+
+
+@pytest.mark.parametrize("text", ["Estimado colega: detivo a Pedro Álvarez Díaz por colecistitis.",
+                                  "Acude acompanada por Wanjiru Kamau."])
+def test_context_words_damaged_by_ocr(text):
+    assert guard.verdict(guard.scan(text)) == "block"
+    # control: sin el nombre, la misma frase no bloquea
+    assert guard.verdict(guard.scan(text.replace("Pedro Álvarez Díaz", "[PACIENTE_1]")
+                                    .replace("Wanjiru Kamau", "[CONTACTO_1]"))) != "block"
+
+
+def test_a_label_whose_value_is_hidden_is_not_flagged_by_ocr_noise():
+    text = "Laboratorio Clínico * Paciente: [PACIENTE_1] * RUT [RUN_CL_1]\nPaciente: ingresa por disnea."
+    assert guard.verdict(guard.scan(text)) == "pass"

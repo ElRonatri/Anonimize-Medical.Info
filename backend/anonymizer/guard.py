@@ -1,0 +1,410 @@
+"""Segundo detector de privacidad, independiente del motor principal (`detector.py`).
+
+Revisa el resultado ya anonimizado (y, si se le da, el original) con reglas propias: no usa las
+entidades, diccionarios ni expresiones regulares del detector. Su objetivo es encontrar lo que el
+motor principal nunca reconoció. Lo usa `file_guard.py` sobre el archivo final serializado en
+memoria, antes de escribirlo.
+
+Hallazgos:
+- **critical**: dato personal casi seguro (correo, RUT válido con formato o con etiqueta,
+  teléfono con forma de teléfono, valor sin ocultar tras una etiqueta de identidad, nombre tras un
+  contexto de persona, palabra del nombre del paciente del original que reaparece). Bloquea.
+- **review**: candidato ambiguo (secuencia de palabras con mayúscula que parece un nombre, número
+  largo sin contexto). No bloquea por sí solo; se informa para revisión.
+
+Un hallazgo nunca lleva el valor: sólo la categoría, la regla, la severidad, la página (si se
+conoce) y la posición en el texto revisado (para resaltarlo localmente en la interfaz).
+Ante un error interno, `scan` devuelve un hallazgo crítico (`guard_error`): ante la duda, bloquear.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+CRITICAL = "critical"
+REVIEW = "review"
+
+_UP = "A-ZÁÉÍÓÚÑÜÀÈÌÒÙÂÊÎÔÛÄËÏÖÇ"
+_LO = "a-záéíóúñüàèìòùâêîôûäëïöçß"
+_L = _UP + _LO
+
+# Marcadores que deja el anonimizador: «[PACIENTE_1]», «[RUN_CL_2]», «[REDACTED]», «███».
+PLACEHOLDER_RE = re.compile(r"\[[A-ZÁÉÍÓÚÑ_]+(?:_\d+)?\]|█+")
+_PAGE_RE = re.compile(r"^(?:-{3}\s*)?(?:P[áa]gina|Page)\s+(\d+)\b", re.IGNORECASE | re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class Finding:
+    category: str   # NAME, ID, EMAIL, PHONE, ADDRESS, BIRTHDATE, RECORD, LABELED, ERROR
+    rule: str       # regla del verificador que lo encontró
+    severity: str   # critical | review
+    start: int      # posición en el texto revisado (para resaltar localmente; nunca se registra)
+    end: int
+    page: int | None = None
+    where: str = "text"  # text | metadata | filename | header | footer | comment | annotation...
+
+    def public(self) -> dict[str, object]:
+        """Lo que puede salir del proceso (interfaz, informe): sin el valor."""
+        d = asdict(self)
+        return d
+
+
+def _plain(s: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c)).lower()
+
+
+# ------------------------------------------------------------------ léxico propio (no el del detector)
+
+_COMMON = frozenset(_plain(w) for w in """
+a al ante bajo con contra de del desde durante en entre hacia hasta mediante para por segun sin
+sobre tras y e o u ni que como cuando donde quien el la los las lo un una unos unas su sus mi
+se le les ya no si muy mas menos tambien hoy ayer luego antes despues bien mal este esta esto
+ese esa eso aquel otro otra todo toda cada ambos
+paciente pacientes usuario usuaria doctor doctora dr dra medico medica tratante enfermera enfermero
+servicio unidad hospital clinica centro cesfam consultorio policlinico urgencia urgencias sala
+cama box pabellon uci uti upc departamento seccion area salud red publica privado privada regional
+nacional universidad universitario facultad
+diagnostico diagnosticos antecedentes evolucion indicaciones tratamiento examen examenes laboratorio
+epicrisis ingreso egreso alta control interconsulta informe resultado resultados procedimiento
+protocolo operatorio receta certificado nota resumen plan motivo consulta historia ficha anamnesis
+fecha hora edad sexo masculino femenino lunes martes miercoles jueves viernes sabado domingo enero
+febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre
+diabetes mellitus hipertension arterial insuficiencia cardiaca renal cronica aguda enfermedad
+neumonia asma epoc cancer tumor anemia infarto miocardio fractura dolor fiebre tos sindrome
+tipo grado estadio signo escala test score glasgow apgar murphy parkinson alzheimer crohn down
+maniobra prueba valsalva babinski lasegue blumberg rovsing romberg
+anonimize medical microsoft macintosh word office windows generator producer pdfium reportlab
+hemograma glicemia creatinina orina radiografia ecografia tomografia resonancia biopsia
+mg ml kg ui mmhg lpm rpm dosis comprimido comprimidos ampolla cada horas dias
+ingresa ingreso refiere presenta acude consulta evoluciona cursa niega relata tolera mantiene requiere
+recibe queda permanece describe encuentra presento refirio consulto
+""".split())
+
+_PERSON_CONTEXT_RE = re.compile(
+    r"(?<![\w])(?i:su[ \t]+)?(?i:madre|padre|hij[oa]|espos[oa]|herman[oa]|abuel[oa]|t[ií][oa]|niet[oa]"
+    r"|sobrin[oa]|pareja|c[oó]nyuge|tutor[a]?|apoderad[oa]|cuidador[a]?|familiar|acompa[ñn]ante"
+    r"|acompa[ñn]ad[oa][ \t]+por|contacto[ \t]+de[ \t]+emergencia|representante[ \t]+legal"
+    r"|identificad[oa][ \t]+como|derivad[oa][ \t]+por|deriv[oa][ \t]+a|se[ \t]+llama|llamad[oa]"
+    r"|nombre[ \t]+del[ \t]+paciente)(?![\w])[ \t]*[:,]?[ \t]*")
+_WORD_RE = re.compile(rf"[{_L}][{_L}'’\-]*")
+
+# Etiquetas de identidad (propias del verificador) y su categoría.
+_LABELS = [
+    (r"nombre(?:s)?(?:[ \t]+(?:del[ \t]+)?paciente|[ \t]+completo)?|paciente|apellidos?|patient(?:[ \t]+name)?|name",
+     "NAME"),
+    (r"r\.?[ \t]?u\.?[ \t]?[tn]\.?|c[ée]dula|c\.?[ \t]?i\.?|dni|documento(?:[ \t]+de[ \t]+identidad)?|pasaporte"
+     r"|passport|ssn|id(?:entificaci[oó]n)?", "ID"),
+    (r"direcci[oó]n|domicilio|address|calle", "ADDRESS"),
+    (r"tel[ée]fono|tel\.?|fono|celular|m[oó]vil|phone|contacto[ \t]+telef[oó]nico", "PHONE"),
+    (r"correo(?:[ \t]+electr[oó]nico)?|e-?mail|mail", "EMAIL"),
+    (r"fecha[ \t]+de[ \t]+nacimiento|f\.?[ \t]?nac\.?|nacimiento|date[ \t]+of[ \t]+birth|dob|nacid[oa][ \t]+el",
+     "BIRTHDATE"),
+    (r"ficha(?:[ \t]+cl[ií]nica)?|historia[ \t]+cl[ií]nica|n[°º]?[ \t]*(?:de[ \t]+)?(?:ficha|historia)|h\.?c\.?"
+     r"|mrn|n[°º][ \t]*(?:de[ \t]+)?paciente|registro|episodio|n[°º][ \t]*(?:de[ \t]+)?atenci[oó]n|folio",
+     "RECORD"),
+    (r"contacto(?:[ \t]+de[ \t]+emergencia)?|madre|padre|tutor[a]?|apoderad[oa]|representante(?:[ \t]+legal)?"
+     r"|acompa[ñn]ante|cuidador[a]?(?:[ \t]+principal)?|familiar(?:[ \t]+responsable)?", "NAME"),
+]
+_LABEL_RE = re.compile(
+    r"(?im)(?:^|(?<=[\s|]))(?P<label>" + "|".join(f"(?:{p})" for p, _ in _LABELS) + r")[ \t]*[:=#][ \t]*"
+    r"(?P<value>[^\n|]{1,120})")
+_LABEL_CATS = [(re.compile(rf"^(?:{p})$", re.IGNORECASE), c) for p, c in _LABELS]
+_EMPTY_VALUE_RE = re.compile(
+    r"^(?:[-–—_.*/\s]*|no[ \t]+(?:aplica|informad[oa]|registra|refiere|tiene)|sin[ \t]+datos?|n/?a|ninguno"
+    r"|desconocid[oa]|no|s/i|s\.i\.)[\s.,;]*$", re.IGNORECASE)
+
+_EMAIL_RE = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_EMAIL_OCR_RE = re.compile(
+    r"(?<![\w.])[a-z0-9][\w.]*[ \t]?(?:@|\(at\)|\[at\])[ \t]?[\w-]+(?:[ \t]?\.[ \t]?[a-z]{2,6})+", re.IGNORECASE)
+_DIGITS_RE = re.compile(r"(?<![\w.,/(])(?:\+|\()?\d[\d \t.\-()]{5,22}[\dkK](?![\w])")
+_RANGE_RE = re.compile(r"\d{1,3}(?:[.,]\d{1,3})*[ \t]*[-–][ \t]*\d{1,3}(?:[.,]\d{1,3})*")
+_DATE_RE = re.compile(r"(?<!\d)(?:\d{1,2}[/.\-]\d{1,2}[/.\-](?:19|20)\d{2}|(?:19|20)\d{2}-\d{2}-\d{2})(?!\d)")
+_UNIT_RE = re.compile(r"^[ \t]*(?:%|x[ \t]*10|/|mg|g\b|kg|ml|l\b|ug|mcg|ui|u/|mm|cm|meq|mmol|lpm|rpm|copias|años)",
+                      re.IGNORECASE)
+_CAP_SEQ_RE = re.compile(rf"(?<![\w\[])[{_UP}][{_LO}'’\-]+(?:[ \t]+(?:de|del|la|los|las|y|van|von)?[ \t]*"
+                         rf"[{_UP}][{_LO}'’\-]+){{1,3}}")
+_PRO_BEFORE_RE = re.compile(r"(?i)(?:dr|dra|doctor|doctora|enfermer[oa]|matr[oó]n[a]?|kinesi[oó]log[oa]|tm|"
+                            r"m[ée]dico(?:[ \t]+tratante)?|residente|interno|tecn[oó]log[oa])\.?[ \t:]*$")
+
+
+_PRO_NAME_RE = re.compile(rf"(?i:dr|dra|doctor|doctora|enfermer[oa]|matr[oó]n[a]?|kinesi[oó]log[oa]|m[ée]dico"
+                          rf"(?:[ \t]+tratante)?|residente|tecn[oó]log[oa])\.?[ \t:]+(?:[{_UP}]\.[ \t]*)?"
+                          rf"[{_UP}][{_LO}'’\-]+(?:[ \t]+(?:de[ \t]+|del[ \t]+)?[{_UP}][{_LO}'’\-]+){{0,3}}")
+
+
+def _ndigits(s: str) -> int:
+    """Dígitos ASCII (igual en Rust; `str.isdigit` acepta además «²» y otros)."""
+    return sum("0" <= ch <= "9" for ch in s)
+
+
+def _rut_ok(digits: str) -> bool:
+    body, dv = digits[:-1], digits[-1].upper()
+    if not body or _ndigits(body) != len(body) or not 6 <= len(body) <= 8 or body[0] == "0":
+        return False
+    total, factor = 0, 2
+    for d in reversed(body):
+        total += int(d) * factor
+        factor = 2 if factor == 7 else factor + 1
+    r = 11 - total % 11
+    return dv == {11: "0", 10: "K"}.get(r, str(r))
+
+
+def _page_of(text: str, pos: int) -> int | None:
+    page = None
+    for m in _PAGE_RE.finditer(text, 0, pos + 1):
+        page = int(m.group(1))
+    return page
+
+
+class _Collector:
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.findings: list[Finding] = []
+        self.taken: list[tuple[int, int]] = []
+
+    def add(self, category: str, rule: str, severity: str, start: int, end: int) -> None:
+        if any(a <= start < b or a < end <= b for a, b in self.taken):
+            return
+        self.taken.append((start, end))
+        self.findings.append(Finding(category, rule, severity, start, end, _page_of(self.text, start)))
+
+
+def _labeled(c: _Collector, text: str) -> None:
+    for m in _LABEL_RE.finditer(text):
+        label = " ".join(m.group("label").split())
+        value = m.group("value")
+        # se recorta en el siguiente campo ("Nombre: X   RUT: Y", "Paciente: X · RUT: Y")
+        value = re.split(r"[ \t]{3,}|\t|[ \t]+[·•;*:|][ \t]+|[ \t]+-[ \t]+(?=[\w ]{1,30}:)|\*\*", value)[0]
+        if PLACEHOLDER_RE.match(value.lstrip()):
+            continue  # el valor ya está oculto; lo que sigue es otro campo o ruido del OCR
+        nxt = re.search(r"(?<=[ \t])[\w.]{2,25}(?:[ \t][\w.]{2,25}){0,3}[ \t]*:", value)
+        if nxt:
+            value = value[:nxt.start()]
+        stripped = PLACEHOLDER_RE.sub("", value)
+        if _EMPTY_VALUE_RE.match(stripped) or not re.search(r"[\w]", stripped):
+            continue
+        category = next((cat for rx, cat in _LABEL_CATS if rx.match(label)), "LABELED")
+        words = [w for w in _WORD_RE.findall(stripped)]
+        digits = _ndigits(stripped)
+        if category == "NAME":
+            meaningful = [w for w in words if _plain(w) not in _COMMON and len(w) > 1]
+            if not meaningful or _plain(words[0]) in _COMMON:
+                continue  # «Paciente: ingresa por …»: una frase, no un nombre
+        elif category in ("ID", "PHONE", "RECORD"):
+            if digits < 4:
+                continue
+        elif category == "BIRTHDATE":
+            if not (_DATE_RE.search(stripped) or digits >= 4):
+                continue
+        elif category == "EMAIL":
+            if "@" not in stripped and "." not in stripped:
+                continue
+        elif category == "ADDRESS":
+            if not (digits or len(words) >= 2):
+                continue
+        start = m.start("value") + (len(value) - len(value.lstrip()))
+        c.add(category, f"label:{_plain(label)}", CRITICAL, start, start + len(stripped.rstrip()))
+
+
+def _context_names(c: _Collector, text: str) -> None:
+    for m in _PERSON_CONTEXT_RE.finditer(text):
+        rest = text[m.end():m.end() + 80].split("\n", 1)[0]
+        words = []
+        pos = m.end()
+        for w in re.finditer(r"\S+", rest):
+            core = w.group(0).strip(".,;:()«»\"'")
+            if PLACEHOLDER_RE.fullmatch(core) or not _WORD_RE.fullmatch(core) or _plain(core) in _COMMON:
+                break
+            words.append((pos + w.start(), pos + w.start() + len(core)))
+            if w.group(0) != core or len(words) == 4:
+                break
+        if len(words) >= 2:
+            c.add("NAME", "context", CRITICAL, words[0][0], words[-1][1])
+
+
+_HONORIFIC_RE = re.compile(rf"(?<![\w])(?:Sr|Sra|Srta|Don|Doña|Mr|Mrs|Ms)\.?[ \t]+(?P<name>[{_UP}][{_LO}'’\-]+"
+                           rf"(?:[ \t]+[{_UP}][{_LO}'’\-]+){{0,3}})")
+
+
+# Palabras de contexto que el OCR suele deformar en una letra («detivo a», «acompanada»).
+_CONTEXT_OCR = ("derivo", "deriva", "derivado", "derivada", "acompañado", "acompañada", "acompañante",
+                "identificado", "identificada", "llamado", "llamada", "apoderado", "apoderada", "cuidador",
+                "cuidadora", "representante", "familiar", "contacto")
+_CONTEXT_OCR_PLAIN = tuple(_plain(w) for w in _CONTEXT_OCR)
+_AFTER_CONTEXT_RE = re.compile(rf"^[ \t]*(?:a|al|por|de|del|con|como|:)?[ \t]*:?[ \t]*(?P<name>[{_UP}][{_LO}'’\-]+"
+                               rf"(?:[ \t]+(?:de|del|la|y)?[ \t]*[{_UP}][{_LO}'’\-]+){{1,3}})")
+
+
+def _edit1(a: str, b: str) -> bool:
+    """Distancia de edición exactamente 1 (sustitución, inserción u omisión)."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b, strict=True)) == 1
+    if len(a) > len(b):
+        a, b = b, a
+    return any(a == b[:i] + b[i + 1:] for i in range(len(b)))
+
+
+def _context_ocr(c: _Collector, text: str) -> None:
+    for m in _WORD_RE.finditer(text):
+        word = _plain(m.group(0))
+        if len(word) < 6 or not any(_edit1(word, w) for w in _CONTEXT_OCR_PLAIN):
+            continue
+        # sobre el resto del texto: «^» con `match(text, pos)` no ancla en `pos`
+        after = _AFTER_CONTEXT_RE.match(text[m.end():])
+        if after and sum(_plain(w) not in _COMMON for w in after.group("name").split()) >= 2:
+            c.add("NAME", "context_ocr", CRITICAL, m.end() + after.start("name"), m.end() + after.end("name"))
+
+
+def _honorifics(c: _Collector, text: str) -> None:
+    for m in _HONORIFIC_RE.finditer(text):
+        if any(_plain(w) not in _COMMON for w in m.group("name").split()):
+            c.add("NAME", "honorific", CRITICAL, m.start("name"), m.end("name"))
+
+
+def _emails(c: _Collector, text: str) -> None:
+    for rx, rule in ((_EMAIL_RE, "email"), (_EMAIL_OCR_RE, "email_ocr")):
+        for m in rx.finditer(text):
+            c.add("EMAIL", rule, CRITICAL, m.start(), m.end())
+
+
+def _numbers(c: _Collector, text: str) -> None:
+    for m in _DIGITS_RE.finditer(text):
+        raw = m.group(0)
+        clean = re.sub(r"[^0-9kK]", "", raw)
+        bare = raw.strip(" \t()")
+        rut_like = re.fullmatch(r"\d{1,2}\.?\d{3}\.?\d{3}[ \t]?-?[ \t]?[\dkK]", bare) is not None
+        if _DATE_RE.fullmatch(bare) or (_RANGE_RE.fullmatch(bare) and not (rut_like and _rut_ok(clean))):
+            continue  # fechas y rangos de referencia («4.500 - 11.000»): valores clínicos
+        after = text[m.end():m.end() + 8]
+        before = text[max(0, m.start() - 24):m.start()].lower()
+        rut = 8 <= len(clean) <= 9 and _rut_ok(clean)
+        if rut and ("-" in raw or raw.count(".") >= 2 or re.search(r"r\W?u\W?[tn]|c[ée]dula|run|aut|rol", before)):
+            c.add("ID", "rut", CRITICAL, m.start(), m.end())
+            continue
+        digits = _ndigits(raw)
+        phone_shape = raw.startswith(("+", "(")) or re.match(r"\(?\d{1,3}\)?[ \t.\-]\d", raw) is not None
+        clinical = _UNIT_RE.match(after) is not None or "/" in raw
+        if 8 <= digits <= 13 and not clinical and (
+                phone_shape or re.search(r"tel|fono|cel|m[oó]vil|phone|whatsapp|contact", before)):
+            c.add("PHONE", "phone", CRITICAL, m.start(), m.end())
+        elif rut and not clinical:
+            c.add("ID", "rut_bare", REVIEW, m.start(), m.end())
+        elif digits >= 9 and not clinical and not re.search(r"[.,]\d{1,2}$", raw):
+            c.add("ID", "long_number", REVIEW, m.start(), m.end())
+
+
+_ID_AFTER_RE = re.compile(
+    r"^[ \t]*[,.(\-–]?[ \t]*(?:r\.?[ \t]?u\.?[ \t]?[tn]\b|c[ée]dula|c\.i\.|dni|\d{1,2}\.?\d{3}\.?\d{3}-?[\dkK])",
+    re.IGNORECASE)
+_PATIENT_BEFORE_RE = re.compile(r"(?i)(?:\b(?:la|el|al|del)[ \t]+paciente|\bsr\.?|\bsra\.?|\bdon|\bdoña)[ \t]+$")
+
+
+def _capitalized_names(c: _Collector, text: str) -> None:
+    for m in _CAP_SEQ_RE.finditer(text):
+        words = [w for w in m.group(0).split() if w.lower() not in ("de", "del", "la", "los", "las", "y", "van", "von")]
+        if sum(_plain(w) not in _COMMON for w in words) < 2:
+            continue
+        before = text[max(0, m.start() - 24):m.start()]
+        if _PRO_BEFORE_RE.search(before):
+            continue  # profesional: se conserva por defecto
+        # junto a un documento de identidad o tras «la paciente» / «Sr.»: casi seguro una persona
+        strong = _ID_AFTER_RE.match(text[m.end():m.end() + 24]) or _PATIENT_BEFORE_RE.search(before)
+        c.add("NAME", "name_near_id" if strong else "capitalized_sequence", CRITICAL if strong else REVIEW,
+              m.start(), m.end())
+
+
+def _source_names(c: _Collector, text: str, source: str) -> None:
+    """Palabras del nombre del paciente/familiar del ORIGINAL (por etiqueta o contexto) que siguen
+    en la salida, aunque sea una sola y en otro lugar del texto."""
+    probe = _Collector(source)
+    _labeled(probe, source)
+    _context_names(probe, source)
+    tokens: set[str] = set()
+    for f in probe.findings:
+        if f.category != "NAME":
+            continue
+        for w in _WORD_RE.findall(source[f.start:f.end]):
+            if len(w) >= 4 and _plain(w) not in _COMMON:
+                tokens.add(_plain(w))
+    if not tokens:
+        return
+    pros = [m.span() for m in _PRO_NAME_RE.finditer(text)]
+    for m in _WORD_RE.finditer(text):
+        if _plain(m.group(0)) in tokens:
+            # dentro del nombre de un profesional (comparte apellido con el paciente): a revisión
+            inside = any(a <= m.start() < b for a, b in pros)
+            c.add("NAME", "source_name", REVIEW if inside else CRITICAL, m.start(), m.end())
+
+
+def _allowed(fragment: str, whitelist: list[str]) -> bool:
+    """El usuario decidió conservar ese valor concreto (lista de excepciones, término por término)."""
+    frag = " ".join(_plain(fragment).split())
+    return any(frag and (frag in w or w in frag) for w in whitelist)
+
+
+def scan(text: str, source: str | None = None, *, where: str = "text",
+         whitelist: list[str] | None = None) -> list[Finding]:
+    """Hallazgos en `text` (el resultado). `source`: el original, para cruzar nombres.
+    `whitelist`: términos que el usuario pidió conservar, uno por uno (no es un «aceptar todo»)."""
+    try:
+        allowed = [" ".join(_plain(w).split()) for w in (whitelist or []) if len(w.strip()) >= 3]
+        c = _Collector(text)
+        _labeled(c, text)
+        _emails(c, text)
+        _context_names(c, text)
+        _context_ocr(c, text)
+        _honorifics(c, text)
+        _numbers(c, text)
+        if source:
+            _source_names(c, text, source)
+        _capitalized_names(c, text)
+        out = sorted((f for f in c.findings if not (allowed and _allowed(text[f.start:f.end], allowed))),
+                     key=lambda f: f.start)
+        if where != "text":
+            out = [Finding(f.category, f.rule, f.severity, f.start, f.end, f.page, where) for f in out]
+        return out
+    except Exception:  # noqa: BLE001 — ante cualquier error, bloquear (sin detalles del contenido)
+        return [Finding("ERROR", "guard_error", CRITICAL, 0, 0, None, where)]
+
+
+def verdict(findings: list[Finding]) -> str:
+    """«block» (algún crítico), «review» (sólo ambiguos) o «pass»."""
+    if any(f.severity == CRITICAL for f in findings):
+        return "block"
+    return "review" if findings else "pass"
+
+
+def summary(findings: list[Finding]) -> dict[str, object]:
+    """Resumen sin valores: cuántos por severidad y categoría, y páginas afectadas."""
+    out: dict[str, object] = {"verdict": verdict(findings), "critical": 0, "review": 0, "by_category": {},
+                              "pages": sorted({f.page for f in findings if f.page is not None})}
+    cats: dict[str, int] = {}
+    for f in findings:
+        out[f.severity] = int(out[f.severity]) + 1  # type: ignore[call-overload]
+        cats[f.category] = cats.get(f.category, 0) + 1
+    out["by_category"] = cats
+    return out
+
+
+def scan_filename(name: str) -> list[Finding]:
+    """El nombre del archivo de salida no debe llevar datos personales (sólo genéricos)."""
+    stem = Path(name).stem.replace("_", " ").replace("-", " ")
+    found = [Finding(f.category, f.rule, CRITICAL, 0, 0, None, "filename")
+             for f in scan(stem) if f.category != "NAME" or f.rule != "capitalized_sequence"]
+    words = [w for w in _WORD_RE.findall(stem) if _plain(w) not in _COMMON and _plain(w) not in _GENERIC_NAME_WORDS]
+    if len(words) >= 2:  # dos palabras que no son genéricas («juan_perez.pdf»)
+        found.append(Finding("NAME", "filename_words", CRITICAL, 0, 0, None, "filename"))
+    if _ndigits(stem) >= 7:
+        found.append(Finding("ID", "filename_number", CRITICAL, 0, 0, None, "filename"))
+    return found
+
+
+_GENERIC_NAME_WORDS = frozenset("""
+documento documentos anonimizado anonimizada anonimo todo junto agrupado copia final nuevo nueva
+resultado resultados informe archivo export exportado salida pdf txt md json docx version
+""".split())

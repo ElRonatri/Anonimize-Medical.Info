@@ -22,7 +22,18 @@ from pathlib import Path
 from typing import Any
 
 import resources
-from anonymizer import ExtractionError, __version__, anonymize_document, identifiers, load_text, ner, ocr, parallel
+from anonymizer import (
+    ExtractionError,
+    __version__,
+    anonymize_document,
+    file_guard,
+    guard,
+    identifiers,
+    load_text,
+    ner,
+    ocr,
+    parallel,
+)
 from anonymizer.detector import compile_terms
 from anonymizer.document import Document
 from anonymizer.exporters import FORMATS, export_bytes
@@ -145,6 +156,46 @@ def leaked_values(text: str, meta: JSONDict | None, whitelist: list[str] | None 
     allowed_re = compile_terms(whitelist or [])
     allowed = [(m.start(), m.end()) for m in allowed_re.finditer(text)] if allowed_re else []
     return sum(1 for m in pattern.finditer(text) if not any(a <= m.start() and m.end() <= b for a, b in allowed))
+
+
+def atomic_write(target: Path, data: bytes) -> None:
+    """Escribe sólo un archivo ya verificado: primero en un temporal oculto de la misma carpeta y
+    luego se renombra. Un corte o cierre abrupto no deja un archivo final a medias; si algo falla,
+    el temporal se borra."""
+    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def verify_output(fmt: str, data: bytes, meta: JSONDict | None, *, source: str | None, target: Path | None,
+                  whitelist: list[str] | None = None, pdf_mode: str = "rebuilt") -> JSONDict:
+    """Segunda capa (detector independiente + valores ocultados) sobre el archivo final en memoria.
+
+    Devuelve el informe sin valores; `report["verdict"] == "block"` impide escribirlo."""
+    inspection = file_guard.inspect(fmt, data, source=source, filename=target.name if target else None,
+                                    pdf_mode=pdf_mode, whitelist=whitelist)
+    report = inspection.public()
+    if fmt != "pdf":
+        report["leaked"] = leaked_values(_export_text(fmt, data), meta, whitelist)
+    if report["leaked"]:
+        report["verdict"] = "block"
+    return report
+
+
+def _guard_blocked(report: JSONDict) -> JSONDict:
+    log.warning("La verificación independiente bloqueó una exportación (%s críticos, %s sin revisar)",
+                report.get("critical"), len(report.get("unverified") or []))
+    return {**_error("privacy_check_failed"), "guard": report}
 
 
 def safe_stem(name: str | None, fallback: str = "documento") -> str:
@@ -653,6 +704,15 @@ class Api:
         return {"ok": True, "result": result}
 
     # ------------------------------------------------------------------ exportación
+    def _source_text(self, document: JSONDict) -> str | None:
+        """Texto original (sólo en memoria) para que la verificación cruce los nombres del original."""
+        if document.get("ids") is not None:
+            _, docs = self._combined_docs(document["ids"])
+            return "\n".join(d.full_text() for d in docs) or None
+        with self._lock:
+            item = self._items.get(document.get("id") or "")
+        return item.doc.full_text() if item is not None and item.doc is not None else None
+
     def _content(self, document: JSONDict, fmt: str, options: JSONDict | None) -> tuple[str, JSONDict]:
         """Texto y metadatos a exportar.
 
@@ -712,7 +772,7 @@ class Api:
             return self._write_redacted_pdf(target, document, options)
         text, meta = self._content(document, fmt, options)
         meta["name"] = COMBINED_NAME if combined else GENERIC_NAME  # nunca el nombre original
-        return self._write(target, fmt, text, meta, options)
+        return self._write(target, fmt, text, meta, options, self._source_text(document))
 
     def export_batch(self, documents: list[JSONDict], fmt: str = "md", options: JSONDict | None = None,
                      generic_names: bool = True) -> JSONDict:
@@ -737,6 +797,8 @@ class Api:
         used: set[str] = set()
         skipped = 0
         reports: list[JSONDict] = []
+        pending: list[tuple[Path, bytes]] = []
+        # 1) Todo se genera y se verifica en memoria; si un documento no pasa, no se escribe ninguno.
         for index, document in enumerate(documents or [], start=1):
             if fmt == PDF_FORMAT and self._pdf_source(document) is None:
                 skipped += 1  # texto pegado o .txt: no hay PDF que recrear
@@ -749,17 +811,30 @@ class Api:
             while candidate.lower() in used or (folder_path / f"{candidate}{ext}").exists():
                 candidate, n = f"{stem}_{n}", n + 1
             used.add(candidate.lower())
+            target = folder_path / f"{candidate}{ext}"
             if fmt == PDF_FORMAT:
-                res = self._write_redacted_pdf(folder_path / f"{candidate}{ext}", document, options)
-                if res.get("ok"):
+                data, res = self._redacted_pdf_bytes(target, document, options)
+                if data is not None:
                     reports.append(res["report"])
             else:
                 text, meta = self._content(document, fmt, options)
                 meta["name"] = f"{candidate}{ext}"
-                res = self._write(folder_path / f"{candidate}{ext}", fmt, text, meta, options)
-            if not res.get("ok"):
-                return {**res, "written": written}
-            written.append(res["path"])
+                data, res = self._serialize(target, fmt, text, meta, options, self._source_text(document))
+            if data is None:
+                return {**res, "written": [], "failed_index": index}
+            pending.append((target, data))
+        # 2) Escritura atómica de cada archivo; ante un error se deshace lo ya escrito.
+        for target, data in pending:
+            try:
+                atomic_write(target, data)
+            except OSError as exc:
+                for done in written:
+                    try:
+                        Path(done).unlink()
+                    except OSError:
+                        pass
+                return {**_error("write_error", str(exc)), "written": []}
+            written.append(str(target))
         out: JSONDict = {"ok": True, "folder": str(folder_path), "count": len(written), "written": written}
         if fmt == PDF_FORMAT:
             out["skipped"] = skipped
@@ -820,12 +895,23 @@ class Api:
             dpi = DEFAULT_DPI
         return opts, dpi, bool(opts.get("pdf_labels", True))
 
-    def _write_combined_pdf(self, target: Path, document: JSONDict, options: JSONDict | None) -> JSONDict:
-        """Un único PDF censurado con las páginas de todos los PDFs agrupados, en orden."""
+    def _guard_pdf(self, target: Path, pdf: bytes, report: JSONDict, rebuilt: bool,
+                   source: str | None, opts: JSONDict) -> JSONDict | None:
+        """Verificación independiente del PDF final en memoria. Devuelve el error si se bloquea."""
+        guard_report = verify_output("pdf", pdf, None, source=source, target=target,
+                                     whitelist=opts.get("whitelist"), pdf_mode="rebuilt" if rebuilt else "original")
+        report["guard"] = guard_report
+        if guard_report["verdict"] == "block":
+            return {**_guard_blocked(guard_report), "report": {**report, "privacy_check": "failed"}}
+        return None
+
+    def _combined_pdf_bytes(self, target: Path, document: JSONDict,
+                            options: JSONDict | None) -> tuple[bytes | None, JSONDict]:
+        """Un único PDF censurado con las páginas de todos los PDFs agrupados, en orden (en memoria)."""
         sources = self._combined_pdf_sources(document)
         ids, docs = self._combined_docs(document.get("ids"))
         if not sources:
-            return _error("not_pdf")
+            return None, _error("not_pdf")
         opts, dpi, labels = self._pdf_settings(options)
         rebuilt = self._pdf_mode(opts) == "rebuilt"
         try:
@@ -835,25 +921,25 @@ class Api:
                 pdf, report = redact_pdfs_combined(sources, docs, opts, dpi=dpi, labels=labels)
         except PrivacyCheckError:
             log.warning("El control final de privacidad bloqueó un PDF agrupado")
-            return _error("privacy_check_failed")
+            return None, _error("privacy_check_failed")
         except Exception as exc:
             log_exception(log, "Error generando el PDF censurado agrupado", exc)
-            return _error("process_error", str(exc))
+            return None, _error("process_error", str(exc))
         if not rebuilt and (blocked := self._blocked(report)) is not None:
-            return blocked
+            return None, blocked
         report["edited_ignored"] = bool(document.get("edited"))
         # Modo original: el texto pegado o los .txt no tienen páginas que recrear.
         report["skipped"] = 0 if rebuilt else len(ids) - len(sources)
-        try:
-            target.write_bytes(pdf)
-        except OSError as exc:
-            return _error("write_error", str(exc))
-        return {"ok": True, "path": str(target), "report": report}
+        source = "\n".join(d.full_text() for d in docs)
+        if (blocked := self._guard_pdf(target, pdf, report, rebuilt, source, opts)) is not None:
+            return None, blocked
+        return pdf, {"ok": True, "report": report}
 
-    def _write_redacted_pdf(self, target: Path, document: JSONDict, options: JSONDict | None) -> JSONDict:
+    def _redacted_pdf_bytes(self, target: Path, document: JSONDict,
+                            options: JSONDict | None) -> tuple[bytes | None, JSONDict]:
         source = self._pdf_source(document)
         if source is None:
-            return _error("not_pdf")
+            return None, _error("not_pdf")
         item, data = source
         assert item.doc is not None
         opts, dpi, labels = self._pdf_settings(options)
@@ -865,40 +951,61 @@ class Api:
                 pdf, report = redact_pdf(data, item.doc, opts, dpi=dpi, labels=labels)
         except PrivacyCheckError:
             log.warning("El control final de privacidad bloqueó un PDF")
-            return _error("privacy_check_failed")
+            return None, _error("privacy_check_failed")
         except Exception as exc:
             log_exception(log, "Error generando el PDF censurado", exc)
-            return _error("process_error", str(exc))
+            return None, _error("process_error", str(exc))
         if not rebuilt and (blocked := self._blocked(report)) is not None:
-            return blocked
+            return None, blocked
         # Las ediciones manuales del texto no se pueden trasladar al PDF: se avisa.
         report["edited_ignored"] = bool(document.get("edited"))
-        try:
-            target.write_bytes(pdf)
-        except OSError as exc:
-            return _error("write_error", str(exc))
-        return {"ok": True, "path": str(target), "report": report}
+        if (blocked := self._guard_pdf(target, pdf, report, rebuilt, item.doc.full_text(), opts)) is not None:
+            return None, blocked
+        return pdf, {"ok": True, "report": report}
 
     @staticmethod
-    def _write(target: Path, fmt: str, content: str, meta: JSONDict | None,
-               options: JSONDict | None = None) -> JSONDict:
+    def _commit(target: Path, data: bytes | None, res: JSONDict) -> JSONDict:
+        if data is None:
+            return res
+        try:
+            atomic_write(target, data)
+        except OSError as exc:
+            return _error("write_error", str(exc))
+        return {**res, "path": str(target)}
+
+    def _write_combined_pdf(self, target: Path, document: JSONDict, options: JSONDict | None) -> JSONDict:
+        return self._commit(target, *self._combined_pdf_bytes(target, document, options))
+
+    def _write_redacted_pdf(self, target: Path, document: JSONDict, options: JSONDict | None) -> JSONDict:
+        return self._commit(target, *self._redacted_pdf_bytes(target, document, options))
+
+    @staticmethod
+    def _serialize(target: Path, fmt: str, content: str, meta: JSONDict | None, options: JSONDict | None = None,
+                   source: str | None = None) -> tuple[bytes | None, JSONDict]:
+        """Archivo final en memoria y su verificación. (None, error) si no se puede entregar."""
         name = str((meta or {}).get("name") or "")
         if meta is not None and not (name == COMBINED_NAME or name.startswith(GENERIC_NAME)):
             meta = {**meta, "name": GENERIC_NAME}  # sólo nombres genéricos llegan al archivo
         try:
             data = export_bytes(fmt, content, meta)
-            # Control final: si queda un valor ocultado (p. ej. reescrito al editar), no se guarda.
-            if leaked_values(_export_text(fmt, data), meta, (options or {}).get("whitelist")):
-                log.warning("El control final de privacidad bloqueó una exportación %s", fmt)
-                return _error("privacy_check_failed")
-            target.write_bytes(data)
         except ImportError as exc:
-            return _error("missing_dependency", str(exc))
-        except OSError as exc:
-            return _error("write_error", str(exc))
-        return {"ok": True, "path": str(target)}
+            return None, _error("missing_dependency", str(exc))
+        report = verify_output(fmt, data, meta, source=source, target=target,
+                               whitelist=(options or {}).get("whitelist"))
+        if report["verdict"] == "block":
+            return None, _guard_blocked(report)
+        return data, {"ok": True, "guard": report}
+
+    @staticmethod
+    def _write(target: Path, fmt: str, content: str, meta: JSONDict | None,
+               options: JSONDict | None = None, source: str | None = None) -> JSONDict:
+        return Api._commit(target, *Api._serialize(target, fmt, content, meta, options, source))
 
     def copy_to_clipboard(self, text: str) -> JSONDict:
+        # El portapapeles también es una salida: la misma verificación independiente.
+        findings = guard.scan(text or "")
+        if guard.verdict(findings) == "block":
+            return _guard_blocked({**guard.summary(findings), "where": ["clipboard"]})
         try:
             import pyperclip
 

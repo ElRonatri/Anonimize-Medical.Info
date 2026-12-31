@@ -111,19 +111,22 @@ def evaluate_case(case: dict[str, Any], data: bytes, engine: str) -> dict[str, A
     Si el control final bloquea la exportación no se entrega archivo: el caso cuenta como
     bloqueado y no suma fugas exportadas (sí cuenta lo que la detección dejó pasar).
     """
-    from anonymizer import load_bytes
+    from anonymizer import file_guard, load_bytes
     from anonymizer.pipeline import anonymize_with_redactor
     from anonymizer.rebuild_pdf import PrivacyCheckError, rebuild_pdf
 
     doc = load_bytes(f"{case['id']}.pdf", data, ocr_mode="auto", ocr_engine=engine)
     result, redactor = anonymize_with_redactor(doc, {"region": "CL"})
     out: dict[str, Any] = {"pages_without_text": 0, "blocked": False, "ocr_pages": sum(p.ocr for p in doc.pages),
-                           "detection_leaks": [], "export_leaks": [], "near_detection": 0, "near_export": 0}
+                           "detection_leaks": [], "export_leaks": [], "near_detection": 0, "near_export": 0,
+                           "guard_blocked": False, "delivered_leaks": []}
     exported = None
     try:
         pdf, report = rebuild_pdf([doc], result, redactor)
         exported = pdf_text(pdf)
         out["pages_without_text"] = len(report.get("pages_without_text") or [])
+        # Segunda capa (independiente): si bloquea, el archivo no se entrega.
+        out["guard_blocked"] = file_guard.inspect("pdf", pdf, source=doc.full_text()).verdict == "block"
     except PrivacyCheckError:
         out["blocked"] = True
     for item in case["pii"]:
@@ -131,6 +134,8 @@ def evaluate_case(case: dict[str, Any], data: bytes, engine: str) -> dict[str, A
             out["detection_leaks"].append(item["category"])
         if exported is not None and present(item["value"], item["category"], exported):
             out["export_leaks"].append(item["category"])
+    if not out["guard_blocked"]:
+        out["delivered_leaks"] = list(out["export_leaks"])
     out["near_detection"] = len(near_leaks(case, result["text"]))
     out["near_export"] = len(near_leaks(case, exported)) if exported is not None else 0
     return out
@@ -142,7 +147,8 @@ def evaluate(engine: str, n: int) -> dict[str, Any]:
     for degradation in DEGRADATIONS:
         stats: dict[str, Any] = {"pages": 0, "pages_without_text": 0, "ocr_pages": 0, "values": 0,
                                  "detection_leaks": 0, "export_leaks": 0, "near_detection": 0,
-                                 "near_export": 0, "blocked": 0, "seconds": 0.0, "leaks": []}
+                                 "near_export": 0, "blocked": 0, "guard_blocked": 0, "guard_blocked_clean": 0,
+                                 "delivered_leaks": 0, "seconds": 0.0, "leaks": []}
         for k, case in enumerate(cases):
             data = scanned_pdf(case["pages"], degradation, 1000 + k)
             start = time.perf_counter()
@@ -155,6 +161,10 @@ def evaluate(engine: str, n: int) -> dict[str, Any]:
                 stats[key] += r[key]
             stats["detection_leaks"] += len(r["detection_leaks"])
             stats["export_leaks"] += len(r["export_leaks"])
+            stats["guard_blocked"] += r["guard_blocked"]
+            # bloqueo de un documento sin fugas exportadas: rechazo innecesario (falso positivo)
+            stats["guard_blocked_clean"] += r["guard_blocked"] and not r["export_leaks"] and not r["near_export"]
+            stats["delivered_leaks"] += len(r["delivered_leaks"])
             stats["leaks"] += [{"case": case["id"], "category": c, "where": "export"} for c in r["export_leaks"]]
             stats["leaks"] += [{"case": case["id"], "category": c, "where": "detection"}
                                for c in r["detection_leaks"]]
@@ -173,11 +183,13 @@ def main(argv: list[str]) -> int:
     print(f"Motor {m['engine']} · {m['cases']} casos")
     print("Detección = texto intermedio; Exportado = PDF entregado releído con PDFium (sin los bloqueados).")
     print(f"{'Degradación':<16} {'Págs':>5} {'SinTexto':>9} {'Datos':>6} {'Detección':>10} {'Exportado':>10} "
-          f"{'Aprox.exp':>10} {'Bloq':>5} {'s':>6}")
+          f"{'Aprox.exp':>10} {'Bloq':>5} {'Guardia':>8} {'Innec.':>7} {'Entregado':>10} {'s':>6}")
     for name, s in m["by_degradation"].items():
         print(f"{name:<16} {s['pages']:>5} {s['pages_without_text']:>9} {s['values']:>6} "
               f"{s['detection_leaks']:>10} {s['export_leaks']:>10} {s['near_export']:>10} {s['blocked']:>5} "
-              f"{s['seconds']:>6}")
+              f"{s['guard_blocked']:>8} {s['guard_blocked_clean']:>7} {s['delivered_leaks']:>10} {s['seconds']:>6}")
+    print("Guardia = documentos que la segunda capa bloqueó; Innec. = bloqueados sin fuga exacta ni aproximada;")
+    print("Entregado = fugas en archivos que sí se habrían entregado (exportado menos lo bloqueado).")
     if args.json:
         Path(args.json).write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0

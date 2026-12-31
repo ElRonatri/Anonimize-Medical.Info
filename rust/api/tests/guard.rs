@@ -1,0 +1,253 @@
+//! Segunda capa de privacidad en la API Rust (equivale a tests/test_guard.py, parte de integración).
+//! Cada prueba tiene su control: el dato presente bloquea; sin él, se guarda.
+
+use anonimizer_api::api::{atomic_write, verify_output};
+use anonimizer_api::{Api, PrefStore, Window};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("anonimize-guard-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[derive(Default)]
+struct Clip(Arc<Mutex<Vec<String>>>);
+
+impl Window for Clip {
+    fn open_files(&self) -> Vec<String> {
+        vec![]
+    }
+    fn save_file(&self, _: &str, _: &str, _: &str) -> Option<PathBuf> {
+        None
+    }
+    fn pick_folder(&self) -> Option<PathBuf> {
+        None
+    }
+    fn copy_text(&self, text: &str) -> Result<(), String> {
+        self.0.lock().unwrap().push(text.to_string());
+        Ok(())
+    }
+}
+
+fn api_in(dir: &Path, window: Option<Clip>) -> Api {
+    Api::new(
+        PrefStore::new(Some(dir.join("prefs.json"))),
+        false,
+        window.map(|w| Box::new(w) as Box<dyn Window>),
+    )
+}
+
+fn residue(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".partial"))
+        .collect()
+}
+
+fn pdfium_ok() -> bool {
+    match anonimizer_pdf::pdfium::lock() {
+        Ok(_) => true,
+        Err(e) if std::env::var_os("ANONIMIZE_REQUIRE_PDFIUM").is_some() => panic!("{e}"),
+        Err(_) => false,
+    }
+}
+
+#[test]
+fn export_blocks_what_the_main_engine_missed() {
+    let dir = temp_dir("missed");
+    let api = api_in(&dir, None);
+    let item = api.process_text("Diagnóstico: neumonía. Control en 2 semanas.", json!({}))
+        ["result"]
+        .clone();
+    let mut doc = json!({"id": item["id"], "name": "x", "edited": true, "meta": {},
+        "text": "Diagnóstico: neumonía.\nContacto de emergencia: Wanjiru Kamau, +56 9 8765 4321"});
+    let target = dir.join("documento_anonimizado.md");
+    let r = api.export_document(&target, &doc, "md", &json!({}));
+    assert_eq!(r["error"], json!("privacy_check_failed"), "{r}");
+    assert_eq!(r["guard"]["verdict"], json!("block"));
+    assert!(!target.exists() && residue(&dir).is_empty());
+    assert!(!r.to_string().contains("Wanjiru") && !r.to_string().contains("8765"));
+    // Control: sin el dato se guarda.
+    doc["text"] = json!("Diagnóstico: neumonía.\nContacto de emergencia: [CONTACTO_1]");
+    assert_eq!(
+        api.export_document(&target, &doc, "md", &json!({}))["ok"],
+        json!(true)
+    );
+    assert!(target.exists());
+    // La lista de excepciones es por valor.
+    doc["text"] = json!("Contacto de emergencia: Wanjiru Kamau");
+    let r = api.export_document(
+        &target,
+        &doc,
+        "md",
+        &json!({"whitelist": ["Wanjiru Kamau"]}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_batch_with_one_bad_document_writes_nothing() {
+    let dir = temp_dir("batch");
+    let api = api_in(&dir, None);
+    let a = api.process_text("Diagnóstico: neumonía.", json!({}))["result"]["id"].clone();
+    let b = api.process_text("Diagnóstico: asma.", json!({}))["result"]["id"].clone();
+    let mut docs = vec![
+        json!({"id": a, "name": "a", "edited": false, "text": "Diagnóstico: neumonía.", "meta": {}}),
+        json!({"id": b, "name": "b", "edited": true, "meta": {}, "text": "Diagnóstico: asma. Correo: i.okonkwo44@correo.cl"}),
+    ];
+    let out = dir.join("salida");
+    std::fs::create_dir_all(&out).unwrap();
+    let r = api.export_to_folder(&out, &docs, "txt", &json!({}), false);
+    assert!(
+        r["ok"] != json!(true) && r["failed_index"] == json!(2) && r["written"] == json!([]),
+        "{r}"
+    );
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    docs[1]["text"] = json!("Diagnóstico: asma. Correo: [EMAIL_1]");
+    assert_eq!(
+        api.export_to_folder(&out, &docs, "txt", &json!({}), false)["count"],
+        json!(2)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_failed_write_leaves_no_partial_file() {
+    let dir = temp_dir("write");
+    let target = dir.join("ocupado");
+    std::fs::create_dir_all(target.join("dentro")).unwrap(); // renombrar sobre una carpeta no vacía falla
+    assert!(atomic_write(&target, b"datos").is_err());
+    assert!(residue(&dir).is_empty());
+    assert!(atomic_write(&dir.join("ok.txt"), b"datos").is_ok() && residue(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_clipboard_is_checked_too() {
+    let dir = temp_dir("clip");
+    let copied = Arc::new(Mutex::new(vec![]));
+    let api = api_in(&dir, Some(Clip(copied.clone())));
+    assert_eq!(
+        api.copy_to_clipboard("Paciente: Ignatius Okonkwo-Prieto")["error"],
+        json!("privacy_check_failed")
+    );
+    assert!(copied.lock().unwrap().is_empty());
+    assert_eq!(
+        api.copy_to_clipboard("Paciente: [PACIENTE_1]")["ok"],
+        json!(true)
+    );
+    assert_eq!(copied.lock().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// PDF mínimo escrito a mano (con su tabla xref) para inyectar partes ocultas.
+fn hand_pdf(text: &str, title: Option<&str>, annotation: bool, attachment: bool) -> Vec<u8> {
+    let content = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
+    let mut objs: Vec<String> = vec![];
+    let names = if attachment {
+        " /Names << /EmbeddedFiles << /Names [(a.txt) 7 0 R] >> >>"
+    } else {
+        ""
+    };
+    objs.push(format!("<< /Type /Catalog /Pages 2 0 R{names} >>"));
+    objs.push("<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into());
+    let annots = if annotation { " /Annots [6 0 R]" } else { "" };
+    objs.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>{annots} >>"));
+    objs.push(format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    ));
+    objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into());
+    objs.push(
+        "<< /Type /Annot /Subtype /Text /Rect [400 400 500 450] /Contents (RUT 13.775.513-0) >>"
+            .into(),
+    );
+    objs.push("<< /Type /Filespec /F (a.txt) /EF << /F 8 0 R >> >>".into());
+    objs.push("<< /Type /EmbeddedFile /Length 4 >>\nstream\nhola\nendstream".into());
+    let info = title.map(|t| format!("<< /Title ({t}) >>"));
+    if let Some(i) = &info {
+        objs.push(i.clone());
+    }
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = vec![];
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for off in offsets {
+        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    let info_ref = if info.is_some() {
+        format!(" /Info {} 0 R", objs.len())
+    } else {
+        String::new()
+    };
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R{info_ref} >>\nstartxref\n{xref}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+fn verdict(pdf: &[u8]) -> Value {
+    verify_output(
+        "pdf",
+        pdf,
+        &Value::Null,
+        None,
+        Path::new("documento_anonimizado.pdf"),
+        &[],
+        true,
+    )
+}
+
+#[test]
+fn pdf_hidden_content_blocks() {
+    if !pdfium_ok() {
+        return;
+    }
+    let clean = hand_pdf("Paciente: [PACIENTE_1]. Neumonia.", None, false, false);
+    assert_ne!(
+        verdict(&clean)["verdict"],
+        json!("block"),
+        "{}",
+        verdict(&clean)
+    );
+    let visible = hand_pdf("Paciente: Ignatius Okonkwo", None, false, false);
+    assert_eq!(verdict(&visible)["verdict"], json!("block"));
+    for (pdf, what) in [
+        (
+            hand_pdf(
+                "Paciente: [PACIENTE_1].",
+                Some("Nombre: Ignatius Okonkwo"),
+                false,
+                false,
+            ),
+            "metadata",
+        ),
+        (
+            hand_pdf("Paciente: [PACIENTE_1].", None, true, false),
+            "annotation",
+        ),
+        (
+            hand_pdf("Paciente: [PACIENTE_1].", None, false, true),
+            "attachment",
+        ),
+    ] {
+        let v = verdict(&pdf);
+        assert_eq!(v["verdict"], json!("block"), "{what} {v}");
+    }
+    assert_eq!(verdict(b"%PDF-1.4 basura")["verdict"], json!("block"));
+}

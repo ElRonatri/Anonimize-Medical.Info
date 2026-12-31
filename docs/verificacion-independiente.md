@@ -1,0 +1,133 @@
+# Segunda capa de privacidad: verificación independiente del archivo final
+
+Estado: implementada en Python y en Rust, con paridad comprobada. **No es una validación clínica.**
+Los números de este documento salen de datos sintéticos inventados. No demuestran que no haya fugas
+con documentos reales.
+
+## Flujo
+
+```
+original → extracción / OCR → motor principal → resultado provisional
+        → archivo final serializado en memoria → verificación independiente → escribir o bloquear
+```
+
+1. El motor principal (`detector.py` / `detector.rs`) anonimiza el documento, igual que antes.
+2. El archivo final (TXT, MD, JSON, DOCX o PDF) se genera **en memoria**.
+3. `file_guard` extrae todo lo que ese archivo puede mostrar o conservar. `guard` lo revisa con
+   reglas propias, sin usar las entidades, diccionarios ni expresiones regulares del motor principal.
+4. Se escribe sólo si no hay hallazgos críticos, y siempre con escritura atómica: primero un
+   temporal oculto `.nombre.xxxx.partial` en la misma carpeta y luego un renombrado. Ante un error,
+   el temporal se borra.
+
+Si la verificación falla, se interrumpe o no puede leer el archivo, la exportación se bloquea
+(`privacy_check_failed`). La respuesta incluye un informe `guard` sin valores: veredicto, conteos
+por categoría y severidad, páginas y partes que no se pudieron revisar.
+
+## Qué revisa el detector independiente (`backend/anonymizer/guard.py`, `rust/core/src/guard.rs`)
+
+| Regla | Severidad | Ejemplo sintético |
+|---|---|---|
+| Valor tras una etiqueta de identidad que no es un marcador | crítica | `Paciente: Ignatius Okonkwo`, `Domicilio: Los Aromos 1234`, `Ficha clínica: 4471023` |
+| Correo (también con espacios o «(at)» del OCR) | crítica | `i.okonkwo44@correo.cl` |
+| RUT con módulo 11 válido **y** formato o etiqueta | crítica | `13.775.513-0`, `R.U.T 137755130` |
+| Teléfono (forma o contexto de teléfono, 8–13 dígitos, sin unidad clínica) | crítica | `+56 9 8765 4321`, `(2) 2452 9511` |
+| Nombre tras un contexto de persona | crítica | `acompañada por su hija renata flores` |
+| Contexto deformado por el OCR (distancia de edición 1) | crítica | `detivo a Pedro Álvarez Díaz` |
+| Tratamiento + apellido | crítica | `El Sr. Okonkwo evoluciona…` |
+| Secuencia con mayúsculas junto a un RUT o tras «la paciente» | crítica | `Cama 3: Cristóbal Morales Núñez, RUT …` |
+| Palabra del nombre del paciente o familiar **del original** que reaparece | crítica (revisión si está dentro del nombre de un profesional) | `Okonkwo-Prieto` suelto en otra línea |
+| Secuencia de 2–4 palabras con mayúscula fuera de su léxico clínico | revisión | `Maniobra de Valsalva` no; `Francisco Silva` sí |
+| RUT válido sin formato ni etiqueta / número largo sin contexto | revisión | `137755130` |
+
+Controles negativos incluidos en las pruebas: diagnósticos, antecedentes familiares, rangos de
+referencia (`4.500 - 11.000`), presión arterial, dosis, decimales, códigos CIE-10, signos y escalas
+con epónimos, y profesionales («Dra. Carolina Muñoz»).
+
+Un **RUT con dígito verificador válido no basta**: sin formato o etiqueta queda sólo como revisión.
+
+La lista de excepciones del usuario se aplica valor por valor. No existe una confirmación genérica
+que desactive la verificación.
+
+## Qué partes del archivo se revisan (`file_guard.py`, `rust/core/src/file_guard.rs`, `rust/pdf/src/inspect.rs`)
+
+- **TXT / MD**: el texto, decodificado en UTF-8 estricto. Si no decodifica, se bloquea.
+- **JSON**: el texto y todas las demás cadenas, claves incluidas (metadatos).
+- **DOCX**: cuerpo, encabezados, pies, notas, comentarios y propiedades (`docProps`, `customXml`).
+  Cualquier parte desconocida bloquea: imágenes, objetos incrustados, macros. En Rust, un zip
+  comprimido también bloquea, porque la app no comprime.
+- **PDF** (pdfium):
+  - Se revisan el texto de cada página, incluida una capa invisible, y los metadatos Info.
+  - Bloquean: adjuntos, JavaScript, formularios y anotaciones.
+  - Modo reconstruido: una imagen bloquea, porque ese PDF sólo lleva texto.
+  - Modo «apariencia original»: las páginas son imágenes ya censuradas y quedan como «revisión»,
+    porque aquí no se vuelven a pasar por OCR.
+- **Nombre del archivo**: dos palabras no genéricas o 7 dígitos o más bloquean.
+- **Portapapeles**: el mismo detector, antes de copiar.
+- **Lote y «todo junto»**: todos los archivos se generan y se verifican en memoria antes de escribir
+  el primero. Si uno no pasa, no se escribe ninguno y la respuesta indica cuál (`failed_index`). Un
+  error de escritura deshace los ya escritos.
+- **Resultados editados a mano**: se verifican igual. Es justamente el caso en que el motor principal
+  no ve lo que el usuario escribió.
+
+## Resultados (datos sintéticos)
+
+Corpus de texto (`scripts/synth_corpus.py`, 300 documentos, 1.800 valores personales):
+
+| Medición | Resultado |
+|---|---|
+| Control: originales sin censurar con hallazgo crítico sobre el valor | 1.722 / 1.800 (95,7 %) |
+| Valores del original sin hallazgo crítico (sí quedan en «revisión» o en el mismo documento bloqueado) | 78, todos `PATIENT` en frases sin etiqueta («Francisco Silva no presenta…») |
+| Documentos originales bloqueados | 300 / 300 |
+| Salidas correctas bloqueadas (falsos positivos) | 0 / 300 |
+| Salidas correctas marcadas «revisión» | 26 / 300 |
+| Exportaciones TXT/MD/JSON/DOCX del original sin censurar bloqueadas (80 × 4) | 320 / 320 |
+| Exportaciones correctas bloqueadas (80 × 4) | 0 / 320 |
+
+Paridad Python ↔ Rust (`scripts/check_guard_parity.py -n 150`): 906 casos (originales y salidas
+del corpus, frases y mutaciones aleatorias con semilla fija, nombres de archivo), **0 distintos**.
+Control: al desactivar una regla en Python, la comparación marca 64 casos distintos.
+
+OCR degradado (`scripts/eval_ocr_degraded.py -n 8`): 8 casos × 6 degradaciones, 14 páginas y 48
+valores por fila, PDF reconstruido. «Exportado» son las fugas exactas en el PDF antes de esta capa.
+«Guardia» son los documentos que esta capa bloqueó. «Innec.» son los bloqueados sin fuga exacta ni
+aproximada. «Entregado» son las fugas en archivos que sí se habrían entregado.
+
+| Motor | Degradación | Exportado | Aprox. | Guardia | Innec. | Entregado |
+|---|---|---|---|---|---|---|
+| Tesseract | limpio | 0 | 0 | 0 | 0 | 0 |
+| Tesseract | baja resolución¹ | 1 | 0 | 1 | 0 | 0 |
+| Tesseract | inclinado | 2 | 0 | 0 | 0 | **2** |
+| Tesseract | ruido | 2 | 1 | 2 | 1 | 0 |
+| Tesseract | bajo contraste | 0 | 0 | 0 | 0 | 0 |
+| Tesseract | todo | 0 | 0 | 0 | 0 | 0 |
+| RapidOCR | limpio | 0 | 2 | 0 | 0 | 0 |
+| RapidOCR | baja resolución | 0 | 0 | 0 | 0 | 0 |
+| RapidOCR | inclinado | 0 | 1 | 2 | 1 | 0 |
+| RapidOCR | ruido | 0 | 0 | 0 | 0 | 0 |
+| RapidOCR | bajo contraste | 0 | 2 | 1 | 0 | 0 |
+| RapidOCR | todo | 0 | 0 | 0 | 0 | 0 |
+
+¹ En esta corrida, 3 páginas de esa fila agotaron el tiempo de Tesseract porque la máquina estaba
+ocupada con otras pruebas. Su fuga y su bloqueo dependen de eso: hay que repetir la medición en una
+máquina libre.
+
+- Tesseract: las fugas entregadas bajan de 4 a 2. Las dos de «ruido» («detivo a Pedro Álvarez
+  Díaz») quedan bloqueadas. Una de ellas era además un teléfono deformado por el OCR
+  (`+56962069555` → `156962060555`) que el motor principal no vio.
+- **Pendiente:** las 2 de «inclinado» siguen. La inclinación separa el nombre de su contexto
+  («derivo a por colecistitis … ⏎ Pedro Álvarez Díaz»), así que sólo queda como «revisión».
+- Muestra pequeña (8 casos). No sirve para estimar tasas con intervalos de confianza útiles.
+
+## Limitaciones conocidas
+
+- Es un detector de reglas: un nombre sin etiqueta, sin contexto y fuera del original («Constanza
+  tolera la dieta») sólo produce «revisión», no bloqueo. La interfaz de revisión (fase siguiente)
+  debe impedir exportar en «revisión» sin una decisión explícita por hallazgo.
+- Con el modo «apariencia original», el texto que queda dentro de la imagen de la página no se
+  relee aquí. Ese modo ya tiene su propio control (`unlocated`) y se informa como «revisión».
+- pdfium no expone los metadatos XMP. Los PDF que genera la app no los incluyen.
+- El cruce con el original sólo usa los nombres que el propio verificador encuentra en él (por
+  etiqueta o contexto). No correlaciona documentos distintos: cada uno se verifica con su original,
+  y el «todo junto» con los originales de su grupo.
+- Una sola regla de OCR tolerante (distancia 1 sobre palabras de contexto de seis letras o más). Otros
+  errores de OCR siguen dependiendo de la «revisión».
