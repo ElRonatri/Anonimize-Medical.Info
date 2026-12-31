@@ -1,0 +1,7 @@
+200 sint-001 limpio [] [('nunez', 'nunez·')]
+200 sint-005 limpio [] [('espinoza', 'espinoza·')]
+200 sint-001 inclinado [] [('nunez', 'nunez·')]
+200 sint-001 bajo_contraste [] [('nunez', 'nunez·')]
+200 sint-005 bajo_contraste [] [('espinoza', 'espinoza·')]
+150 sint-003 todo ['PATIENT'] []
+150 sint-007 todo ['PATIENT'] []

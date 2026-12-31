@@ -6,6 +6,29 @@ Base main 4e0ad8f. GitHub indica MERGEABLE para los PR #20 y #21. En cada uno pa
 
 - [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye 2b7dac9 del #20.
 
+## Experimento para Claude y Antigravity · RapidOCR 200 frente a 150 ppp
+
+**Recomendación: mantener de momento 200 ppp y corregir ambos patrones antes de plantear el cambio.** Prueba de Python sobre main 4e0ad8f, sin la segunda capa de los PR #20 y #21. Estos hallazgos son del PDF reconstruido por el evaluador. Queda por comprobar si la aplicación integrada impediría entregarlo.
+
+| Medida | 200 ppp | 150 ppp |
+|---|---:|---:|
+| Tiempo acumulado tras calentamiento | 223,75 s | 173,90 s |
+| Error de caracteres OCR (CER) | 7,86 % | 9,49 % |
+| Cadenas clínicas anotadas presentes | 309/312 | 298/312 |
+| PDF con nombre y primer apellido detectados | 0 | 2 |
+| PDF con apellido residual confirmado entre las alertas aproximadas | 5 | 0 |
+| Bloqueos / páginas sin texto | 0 / 0 | 0 / 0 |
+
+Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 páginas y 288 anotaciones de identidad por resolución. Se reutilizaron los mismos bytes por par y se alternó el orden. 150 ppp ahorró un 22,3 % de tiempo, pero en la degradación combinada el CER pasó de 15,57 % a 20,98 %. Una cadena ausente puede reflejar formato, reconocimiento o censura. Los conteos no miden personas distintas ni garantizan ausencia de otras fugas.
+
+- [ ] scripts/eval_ocr_degraded.py:84 — A 200 ppp, sint-001 (limpio, inclinado y bajo contraste) y sint-005 (limpio y bajo contraste) conservan un apellido legible después de [PACIENTE_1] en las dos páginas. El punto medio pegado al apellido produce una distancia de edición de uno. Normalizar puntuación y evaluar componentes de nombres además del nombre completo. Probar la captura del último apellido del encabezado de laboratorio antes de RUT.
+- [ ] scripts/synth_corpus.py:209 — A 150 ppp, escenario todo, sint-003 y sint-007 conservan nombre y primer apellido en «Se adjuntan antecedentes…» de la página 2. Comprobar propagación entre páginas frente a errores de OCR en la primera. Añadir regresiones en ambas resoluciones antes de ajustar la configuración.
+- [x] scripts/eval_ocr_degraded.py:108 — Se repitieron las siete combinaciones con alerta y se confirmó el texto en los PDF mediante PDFium. Sin cambios de configuración ni código de la aplicación.
+
+**QA sugerido para Antigravity:** repetir las siete entradas en Windows con los motores Python y Rust y la segunda capa activa. Separar PDF bloqueados, entregados y enviados a revisión. Verificar visualmente la página 2 y el semáforo.
+
+[Método y scripts](experimentos/rapidocr-4e0ad8f/) · [Resumen por escenario](experimentos/rapidocr-4e0ad8f/resumen.csv) · [96 mediciones](experimentos/rapidocr-4e0ad8f/resultados.jsonl) · [Repetición de alertas](experimentos/rapidocr-4e0ad8f/contrastes.txt)
+
 ## PR #20 · Segunda capa de privacidad
 
 Última revisión: 2b7dac9 frente a 4b70ee3. NO_FUSIONAR.
