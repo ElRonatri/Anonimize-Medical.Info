@@ -145,8 +145,8 @@ ID_LABELS_STRONG = (
 ID_LABELS_WEAK = (r"run", r"c\.?\s?i\.?", r"c\.?\s?c\.?", r"id", r"doc\.?", r"dni\s*/\s*nie")
 
 BIRTH_LABELS = (
-    r"fecha\s+de\s+nacimiento", r"f(?:ec(?:ha)?)?\.?\s*(?:de\s+)?nac(?:imiento|\.)?",
-    r"nacimiento", r"f\.\s*n\.", r"nacid[oa]\s+el", r"date\s+of\s+birth", r"birth\s*date",
+    r"fecha\s*de\s*nac[ií]miento", r"f(?:ec(?:ha)?)?\.?\s*(?:de\s*)?nac(?:[ií]miento|\.)?",
+    r"nac[ií]miento", r"f\.\s*n\.", r"nacid[oa]\s+el", r"date\s+of\s+birth", r"birth\s*date",
     r"d\.?o\.?b\.?", r"born(?:\s+on)?",
 )
 
@@ -367,7 +367,7 @@ _CONTEXT_WORDS = "|".join([
     _cap(r"apoderad[oa]"), _cap(r"cuidador(?:a)?"), _cap("daughter"), _cap("wife"), _cap("husband"),
     _cap("mother"), _cap("father"), _cap("sister"), _cap("brother"),
 ])
-_ID_WORDS = r"RUT|RUN|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula"
+_ID_WORDS = r"R[Uu][TtNn]|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula"
 
 PERSON_PATTERNS = [
     re.compile(rf"(?<![\w])(?:Sr|Sra|Srta|Sres|Mr|Mrs|Ms|Mx)\.?[ \t]+(?P<name>{_NAME_SEQ})"),

@@ -31,6 +31,9 @@ fn unlabelled_identifiers_are_hidden() {
         ("Cama 2: Juan Rivera, RUT 14.782. 574-3.  Dg: Diabetes", "574"),
         ("Paciente: isabel Soto Nuñez - RUT 13.775.513-0", "isabel"),
         ("Cama 3: Cristóbal Morales Núñez. RUT 14.567.890-2. Dg: Fractura", "Morales"),
+        ("Fecha de nacímiento: 28/05/1942", "1942"),
+        ("Fecha denacimiento: 28/05/1942", "1942"),
+        ("Cama 3: Cristóbal Morales Núñez. RUt 14.567.890-2. Dg: Fractura", "Morales"),
     ] {
         let got = out(text);
         assert!(!got.contains(leak), "{text:?} -> {got:?}");

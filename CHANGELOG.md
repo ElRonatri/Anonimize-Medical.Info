@@ -43,7 +43,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   partido por el OCR se toma completo («14.782. 574-3»), «RUT,» vale como «RUT:», un nombre con
   la primera letra en minúscula («isabel Soto Núñez») y un correo con espacios
   («ana. rojas@salud. cl»). En `rust/golden` dos casos de OCR reales dejaban visible un correo
-  roto («mf.rojas' correo.cl»); ahora se oculta.
+  roto («mf.rojas' correo.cl»); ahora se oculta. Etiquetas de nacimiento mal leídas («nacímiento», «denacimiento») y
+  «RUt» también se reconocen.
 - Publicación de releases (`scripts/publish_release.sh`, Python y Rust): un error transitorio al
   consultar el tag (p. ej. HTTP 503) se tomaba como «el tag no existe» y podía publicar con un tag
   de otro commit; ahora el tag y el release se consultan una vez, cualquier error aborta sin

@@ -151,8 +151,8 @@ pub const ID_LABELS_STRONG: &[&str] = &[
 pub const ID_LABELS_WEAK: &[&str] = &[r"run", r"c\.?\s?i\.?", r"c\.?\s?c\.?", r"id", r"doc\.?", r"dni\s*/\s*nie"];
 
 pub const BIRTH_LABELS: &[&str] = &[
-    r"fecha\s+de\s+nacimiento", r"f(?:ec(?:ha)?)?\.?\s*(?:de\s+)?nac(?:imiento|\.)?",
-    r"nacimiento", r"f\.\s*n\.", r"nacid[oa]\s+el", r"date\s+of\s+birth", r"birth\s*date",
+    r"fecha\s*de\s*nac[ií]miento", r"f(?:ec(?:ha)?)?\.?\s*(?:de\s*)?nac(?:[ií]miento|\.)?",
+    r"nac[ií]miento", r"f\.\s*n\.", r"nacid[oa]\s+el", r"date\s+of\s+birth", r"birth\s*date",
     r"d\.?o\.?b\.?", r"born(?:\s+on)?",
 ];
 
@@ -413,7 +413,7 @@ fn context_words() -> String {
     .join("|")
 }
 
-const ID_WORDS: &str = r"RUT|RUN|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula";
+const ID_WORDS: &str = r"R[Uu][TtNn]|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I\.|C[ée]dula";
 
 pub static PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let seq = name_seq();

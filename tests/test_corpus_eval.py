@@ -82,6 +82,9 @@ def _out(text: str, **options) -> str:
     ("Cama 2: Juan Rivera, RUT 14.782. 574-3.  Dg: Diabetes", "574"),
     ("Paciente: isabel Soto Nuñez - RUT 13.775.513-0", "isabel"),
     ("Cama 3: Cristóbal Morales Núñez. RUT 14.567.890-2. Dg: Fractura", "Morales"),
+    ("Fecha de nacímiento: 28/05/1942", "1942"),
+    ("Fecha denacimiento: 28/05/1942", "1942"),
+    ("Cama 3: Cristóbal Morales Núñez. RUt 14.567.890-2. Dg: Fractura", "Morales"),
 ])
 def test_unlabelled_identifiers_are_hidden(text, leak):
     assert leak not in _out(text)
