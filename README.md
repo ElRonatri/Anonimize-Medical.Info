@@ -272,10 +272,19 @@ clínico. Falta una revisión manual de la app en Windows (diálogos, portapapel
   interfaz oculta la opción. No hay variante `rust-ner`.
 - **Reglas embebidas:** las reglas por país van dentro del ejecutable. `ANONIMIZE_RULES_DIR`
   (reglas externas) no existe en Rust.
-- **Lotes en hilos** (no procesos, salvo el OCR aislado), con las mismas reglas que Python para
-  decidir cuándo usar paralelo y para «Ahorro de recursos».
-- **PDF censurado:** lo escribe un módulo propio, solo con imágenes JPEG (sin texto, metadatos ni
-  anotaciones). Los marcadores usan una fuente de mapa de bits propia y se ven más pixelados.
+- **Lotes y aislamiento:** los lotes se reparten en hilos, con las mismas reglas que Python para
+  decidir cuándo usar paralelo y para «Ahorro de recursos». Todo lo que usa pdfium sobre archivos
+  del usuario (leer cada archivo y generar el PDF censurado) corre en un **proceso hijo** (el mismo
+  ejecutable con `--extract-worker`): si pdfium se cae, la app sigue y el archivo se reintenta una
+  vez. El OCR se queda en la app: RapidOCR usa una sola sesión compartida y Tesseract corre como su
+  propio programa. Ver `rust/api/src/worker.rs`.
+- **Exportar a PDF**, dos modos, como en Python:
+  - **Reconstruido** (predeterminado, privacidad estricta): un PDF nuevo con el texto ya
+    anonimizado (Courier, sin imágenes, anotaciones, formularios ni metadatos). No usa pdfium.
+    Ver `rust/pdf/src/rebuild.rs`.
+  - **Apariencia original** (`pdf_mode: "original"`): cada página como imagen JPEG con los datos
+    tapados, sin texto, metadatos ni anotaciones. Lo escribe un módulo propio y los marcadores
+    usan una fuente de mapa de bits propia, que se ve más pixelada que la de Python.
 - Diferencias menores de Unicode (`\s` en 4 caracteres de control, `isalpha` fuera del alfabeto
   latino). No aparecen en documentos reales; detalle en `docs/rust-notas.md`.
 
