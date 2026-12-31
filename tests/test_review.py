@@ -183,3 +183,23 @@ def test_api_combined_acceptance_is_bound_to_the_document_not_the_position(api, 
     # reordenar (C antes que A) conserva la aceptación de C
     ca = {**_combined(api, [c, a]), "accept_incomplete": [f"{c}#2"]}
     assert api.review_documents([ca], {})["reviews"]["combined"]["status"] == "green"
+
+
+def test_a_shift_handover_with_residual_names_is_never_green():
+    """Revisión de Codex b725596: en las 22 estructuras de entrega de turno, si quedan nombres en la
+    salida el semáforo no queda verde. Control: la misma entrega sin nombres sí puede quedar verde."""
+    from api import Api
+    from test_guard import REC_VARIANTS, _rec_leaked
+
+    api = Api()
+    for variant, make in REC_VARIANTS.items():
+        res = api.process_text(make(), {"region": "CL"})
+        doc = {"id": res["item"]["id"], "name": "x", "text": res["result"]["text"], "edited": False,
+               "meta": res["result"]}
+        status = api.review_documents([doc], {})["reviews"][doc["id"]]["status"]
+        if _rec_leaked(doc["text"]):
+            assert status in ("red", "yellow"), variant
+    clean = "entrega de turno · Sala 3\nCama 1: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Colecistitis aguda.\n"
+    res = api.process_text(clean, {"region": "CL"})
+    doc = {"id": res["item"]["id"], "name": "x", "text": res["result"]["text"], "edited": False, "meta": res["result"]}
+    assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green"

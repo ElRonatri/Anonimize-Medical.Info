@@ -691,3 +691,32 @@ Cubículo 4 — libre\nControl de signos vitales — cada 4 horas\nDolor abdomin
     assert!(!anonimizer_core::guard::scan(clean, None, "text", &[]).iter().any(|f| f.rule.starts_with("record")));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_shift_handover_with_residual_names_is_never_green() {
+    // Revisión de Codex b725596: con nombres en la salida el semáforo nunca queda verde.
+    let names = ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+                 "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"];
+    let leaked = |t: &str| {
+        let low = t.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+        names.iter().any(|n| low.contains(n) || low.contains(&n.replace('m', "rn")))
+    };
+    let dir = temp_dir("shift-green");
+    let api = api_in(&dir, None);
+    let status = |source: &str| {
+        let result = api.process_text(source, json!({"region": "CL"}))["result"].clone();
+        let doc = json!({"id": result["id"], "name": "x", "text": result["text"], "edited": false, "meta": result});
+        let r = api.review_documents(std::slice::from_ref(&doc), &json!({}));
+        (r["reviews"][result["id"].as_str().unwrap()]["status"].clone(), result["text"].as_str().unwrap().to_string())
+    };
+    for (variant, source) in rec_variants() {
+        let (st, text) = status(&source);
+        if leaked(&text) {
+            assert!(st == json!("red") || st == json!("yellow"), "{variant}: {st}");
+        }
+    }
+    // control: sin nombres puede quedar verde
+    let (st, _) = status("entrega de turno · Sala 3\nCama 1: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Colecistitis aguda.\n");
+    assert_eq!(st, json!("green"));
+    let _ = std::fs::remove_dir_all(dir);
+}
