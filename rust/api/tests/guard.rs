@@ -439,3 +439,51 @@ fn a_shift_handover_is_not_delivered_in_any_layout() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_shift_handover_is_detected_per_record_even_without_rut() {
+    // Revisión de Codex b725596: « · RUT», tabla, sin RUT y salto de línea tras los dos puntos.
+    use anonimizer_core::guard;
+    let names = ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+                 "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"];
+    let ruts = ["12.188.838-6", "17.947.574-K", "19.683.493-1", "21.038.164-3", "18.358.455-3"];
+    let row = |v: &str, i: usize, n: &str, r: &str| -> String {
+        let dx = "Insuficiencia cardíaca";
+        match v {
+            "punto medio" => format!("Cama {i}: {n} · RUT {r}. Dg: {dx}.\n"),
+            "tabla" => format!("| Cama {i} | {n} | RUT {r} | {dx}. |\n"),
+            "sin RUT" => format!("Cama {i}: {n}. Dg: {dx}.\n"),
+            _ => format!("Cama {i}:\n{n}, RUT {r}. Dg:\n{dx}.\n"),
+        }
+    };
+    let dir = temp_dir("shift-record");
+    let api = api_in(&dir, None);
+    for v in ["punto medio", "tabla", "sin RUT", "salto tras dos puntos"] {
+        let mut source = String::from("entrega de turno · Sala 3\n");
+        for (i, (n, r)) in names.iter().zip(ruts).enumerate() {
+            source.push_str(&row(v, i + 1, n, r));
+        }
+        let result = api.process_text(&source, json!({"region": "CL"}))["result"].clone();
+        let text = result["text"].as_str().unwrap().to_string();
+        assert_eq!(guard::verdict(&guard::scan(&text, Some(&source), "text", &[])), "block", "{v}: {text}");
+        let doc = json!({"id": result["id"], "name": "x", "text": text, "edited": false, "meta": result});
+        for fmt in ["txt", "md", "json"] {
+            let target = dir.join(format!("turno.{fmt}"));
+            let _ = std::fs::remove_file(&target);
+            let out = api.export_document(&target, &doc, fmt, &json!({}));
+            if out["ok"] == json!(true) {
+                let written = std::fs::read_to_string(&target).unwrap().to_lowercase();
+                assert!(!names.iter().any(|n| written.contains(n)), "{v} {fmt}");
+            } else {
+                assert_eq!(out["error"], json!("privacy_check_failed"), "{v} {fmt}: {out}");
+            }
+        }
+    }
+    // control: filas sin nombre no alertan
+    let rows = "Cama 1: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Colecistitis aguda.\nCama 2: libre.\n\
+Cama 3: Neumonía adquirida en la comunidad, en tratamiento.\nCama 4:\nDg: Insuficiencia cardíaca.\n\
+**Cama 5:**\n\n**Dg:** Fractura de radio distal derecha.\n| Cama 6 | [PACIENTE_2] | [RUN_CL_2] | Fractura de cadera |\n\
+- Cama 7: paciente estable, sin cambios.\n";
+    assert!(!guard::scan(rows, None, "text", &[]).iter().any(|f| f.rule == "bed_line"));
+    let _ = std::fs::remove_dir_all(dir);
+}

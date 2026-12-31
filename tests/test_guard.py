@@ -478,6 +478,11 @@ SHIFT_LAYOUTS = {
     "negrita": lambda s: s.replace("Cama 1:", "**Cama 1:**").replace("{sep}", ", "),
     "nombre partido": lambda s: s.replace(" kamau{sep}", "\nkamau, ").replace("{sep}", ", "),
     "viñeta y salto": lambda s: s.replace("Cama", "* Cama").replace("{sep}RUT", ";\n\nRUT"),
+    # revisión de Codex b725596
+    "punto medio": lambda s: s.replace("{sep}", " · "),
+    "tabla": lambda s: re.sub(r"Cama (\d): ([^{]+)\{sep\}(RUT [^ ]+)\. Dg: ([^\n]+)", r"| Cama \1 | \2 | \3 | \4 |", s),
+    "sin RUT": lambda s: re.sub(r"\{sep\}RUT [^ ]+(?=\. Dg:)", "", s),
+    "salto tras dos puntos": lambda s: s.replace("{sep}", ", ").replace(": ", ":\n"),
 }
 
 
@@ -500,3 +505,21 @@ def test_a_shift_handover_is_not_delivered_in_any_layout(api, tmp_path, layout, 
         assert not any(n.replace(" ", "") in written.replace(" ", "").replace("\n", "") for n in SHIFT_NAMES)
     else:
         assert out["error"] == "privacy_check_failed" and not target.exists()
+
+
+def test_shift_rows_without_a_name_do_not_alert():
+    """Control de la regla por registro: filas sin nombre no bloquean ni marcan el diagnóstico."""
+    rows = """entrega de turno · Sala 3
+Cama 1: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Colecistitis aguda.
+Cama 2: libre.
+Cama 3: Neumonía adquirida en la comunidad, en tratamiento.
+Cama 4:
+Dg: Insuficiencia cardíaca.
+**Cama 5:**
+
+**Dg:** Fractura de radio distal derecha.
+| Cama 6 | [PACIENTE_2] | [RUN_CL_2] | Fractura de cadera |
+- Cama 7: paciente estable, sin cambios.
+"""
+    assert not [f for f in guard.scan(rows) if f.rule == "bed_line"]
+    assert guard.verdict(guard.scan(rows)) == "pass"

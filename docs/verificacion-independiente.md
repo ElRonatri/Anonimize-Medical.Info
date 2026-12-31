@@ -169,21 +169,24 @@ Revisión de Codex (caso `fuzz-00053` del PR #22). En «Cama 3: agustina castro 
 [RUN_CL_3]. Dg: …» el motor ocultaba el RUT y dejaba el nombre en minúsculas, y el verificador no
 lo veía.
 
-Regla nueva `bed_line` (crítica): en una línea que empieza con «Cama», «Box», «Pieza» o «Camilla» y
-un número, las palabras entre el número y un identificador (RUT, RUN, ficha, un marcador o
-dígitos) son un nombre, con o sin mayúsculas. Vale con cualquier separador antes del identificador
-(«,», «;», «:», «-», «|», «/») o sin ninguno (revisión de Codex `99c072f`). Las palabras «RUT»,
-«RUN», «CI», «DNI» y «ficha» no se cuentan como parte del nombre.
+Regla `bed_line` (crítica), **por registro** (revisión de Codex `b725596`; antes dependía de un RUT
+después del nombre):
 
-También con otra disposición (revisión de Codex `b4ade02`):
-- viñetas, numeración o negritas antes de la cama («- Cama 1:», «1. Cama 1:», «**Cama 1:**»);
-- nombre partido en dos líneas;
-- saltos de línea, viñetas o negritas entre el nombre y el identificador («kamau,\n\n- **RUT»), como
-  los que deja el propio motor al dar formato.
+- En cada «Cama N», «Box N», «Pieza N» o «Camilla N», el primer campo es el nombre del paciente,
+  con o sin mayúsculas y **con o sin RUT** después.
+- Reconoce viñetas, numeración, negritas y columnas de tabla («- Cama 1:», «**Cama 1:**»,
+  «| Cama 1 | nombre | RUT … |»), y un salto de línea tras los dos puntos.
+- El campo termina en un signo («,», «;», «·», «|», «.», «:»…), en un fin de línea o en un campo
+  clínico («Dg:», «Diagnóstico», «Motivo»…). «Cama», «RUT» y «Dg» nunca son parte del nombre, así
+  que no se unen camas ni campos distintos.
+- Una fila sin nombre no alerta: «Cama 3: Neumonía…», «Cama 2: libre», «Cama 4:» seguido de «Dg:»,
+  o «paciente estable». Se descarta el campo si su primera palabra, o todas, es común, un estado de
+  la cama o un término del léxico clínico de las reglas (sin epónimos).
+- El hallazgo cubre solo el nombre. La exportación se bloquea y no se escribe nada.
 
-«Cama», «Box»… nunca son parte del nombre, para no unir camas distintas. Pruebas de punta a punta
-en TXT, Markdown, JSON y DOCX (Python) y TXT, Markdown y JSON (Rust). El hallazgo cubre solo el nombre: el
-diagnóstico de la misma línea no queda marcado. La exportación se bloquea y no se escribe nada.
+Pruebas de punta a punta (procesar, exportar y releer) en Python y Rust, con todas las
+disposiciones que encontró Codex y filas sin nombre como control. En 10 000 documentos sintéticos,
+los TXT con fuga bajan de 654 a 529 y ningún documento limpio queda bloqueado.
 
 Limitación: el motor de anonimización sigue sin ocultar esos nombres. El verificador evita que se
 entreguen; corregirlo en el motor queda para el PR de mejoras de reglas.
