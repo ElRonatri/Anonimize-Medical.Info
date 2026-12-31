@@ -33,6 +33,7 @@ hernia litiasis hidronefrosis prostatitis endometriosis preeclampsia eclampsia g
 parto cesarea aborto sindrome sindromes trastorno sindrome dolor fiebre tos disnea cefalea
 nauseas vomitos diarrea constipacion mareo sincope convulsion edema hematoma herida contusion
 politraumatismo tec hemorragia hipoglicemia hiperglicemia cetoacidosis hiponatremia hipokalemia
+bloqueo rama
 # --- epónimos (parecen apellidos)
 alzheimer parkinson crohn hodgkin down guillain barre cushing addison graves hashimoto kawasaki
 raynaud huntington sjogren wilson gilbert asperger tourette kaposi ewing wilms marfan turner
@@ -57,7 +58,7 @@ abdomen torax cabeza cuello columna lumbar cervical dorsal pelvis rodilla cadera
 muñeca pulmon pulmones corazon higado rinon rinones vesicula pancreas bazo estomago colon
 hemograma glicemia creatinina urea electrolitos orina urocultivo hemocultivo pcr vhs troponina
 radiografia ecografia tomografia tac resonancia rnm electrocardiograma ecg ecocardiograma
-endoscopia colonoscopia biopsia
+endoscopia colonoscopia biopsia maniobra
 # --- inglés
 history physical examination exam assessment plan diagnosis diagnoses medications medication
 allergies admission discharge summary hospital course follow followup review systems chief

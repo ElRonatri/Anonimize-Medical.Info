@@ -257,21 +257,23 @@ def summarize(results: list[dict[str, Any]], seconds: float = 0.0) -> dict[str, 
     return out
 
 
-def _chunk(args: tuple[list[dict[str, Any]], str]) -> list[dict[str, Any]]:
-    cases, engine = args
-    return [evaluate_case(c, engine) for c in cases]
+def _chunk(args: tuple[list[dict[str, Any]], str, dict[str, Any] | None]) -> list[dict[str, Any]]:
+    cases, engine, options = args
+    return [evaluate_case(c, engine, options) for c in cases]
 
 
-def run(n: int, engine: str = "real", workers: int = 1, seed: int = SEED) -> dict[str, Any]:
+def run(n: int, engine: str = "real", workers: int = 1, seed: int = SEED,
+        options: dict[str, Any] | None = None) -> dict[str, Any]:
+    """`options`: opciones del motor (por defecto {"region": "CL"}), p. ej. {"ner": True}."""
     cases = corpus(n, seed)
     started = time.perf_counter()
     if workers > 1:
         size = max(1, len(cases) // (workers * 4))
-        chunks = [(cases[i:i + size], engine) for i in range(0, len(cases), size)]
+        chunks = [(cases[i:i + size], engine, options) for i in range(0, len(cases), size)]
         with ProcessPoolExecutor(workers) as pool:
             results = [r for part in pool.map(_chunk, chunks) for r in part]
     else:
-        results = _chunk((cases, engine))
+        results = _chunk((cases, engine, options))
     return summarize(results, time.perf_counter() - started)
 
 
@@ -288,8 +290,14 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--engine", choices=ENGINES, default="real")
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--json")
+    ap.add_argument("--option", action="append", default=[], metavar="CLAVE=VALOR",
+                    help="opción del motor, p. ej. --option ner=true --option ner_threshold=0.8")
     args = ap.parse_args(argv)
-    m = run(args.n, args.engine, args.workers, args.seed)
+    options: dict[str, Any] = {"region": "CL"}
+    for item in args.option:
+        key, _, raw = item.partition("=")
+        options[key] = json.loads(raw) if raw[:1] in "0123456789-[{\"tf" and raw not in ("", "-") else raw
+    m = run(args.n, args.engine, args.workers, args.seed, options)
     d = m["detection"]
     print(f"Casos: {m['cases']} ({m['seconds']} s) · motor: {args.engine}")
     lo, hi = d["ci95"]

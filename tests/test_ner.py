@@ -160,3 +160,36 @@ def test_ner_runs_with_network_blocked():
             "assert 'Bernardita' not in r['text'], r['text']\nprint('ok')")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
     assert out.returncode == 0 and "ok" in out.stdout, out.stderr
+
+
+# --------------------------------------------------------------------------- corpus con variaciones
+
+@pytest.fixture(scope="module")
+def fuzz_runs():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from eval_fuzz import run as fuzz
+
+    return fuzz, fuzz(300, options={"region": "CL"}), fuzz(300, options={"region": "CL", "ner": True})
+
+
+@needs_model
+def test_ner_adds_patients_without_losing_clinical_values(fuzz_runs):
+    """Fase 5 (docs/ner-local.md): en 300 documentos sintéticos, la NER no empeora nada."""
+    _, rules, with_ner = fuzz_runs
+    assert with_ner["detection"]["sensitivity"] > rules["detection"]["sensitivity"]
+    assert with_ner["per_category"]["PATIENT"]["sensitivity"] > rules["per_category"]["PATIENT"]["sensitivity"]
+    assert with_ner["documents"]["with_leak"] < rules["documents"]["with_leak"]
+    assert with_ner["clinical"]["rate"] >= rules["clinical"]["rate"]
+    assert with_ner["detection"]["clinical_damage"] <= rules["detection"]["clinical_damage"]
+
+
+@needs_model
+def test_without_the_clinical_filter_the_damage_is_detected(fuzz_runs, monkeypatch):
+    """Control: si se quita el léxico clínico, la métrica muestra el daño (no es ciega)."""
+    fuzz, _, with_ner = fuzz_runs
+    monkeypatch.setattr(ner, "clinical_terms", lambda: frozenset())
+    unfiltered = fuzz(300, options={"region": "CL", "ner": True})
+    assert unfiltered["detection"]["clinical_damage"] > with_ner["detection"]["clinical_damage"]

@@ -9,6 +9,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Agregado
 
+- NER local (prueba de concepto): `scripts/eval_ner_fuzz.py` compara reglas con reglas + NER
+  sobre el corpus con variaciones. Resultados en `docs/ner-local.md`. Léxico clínico ampliado
+  («bloqueo», «rama», «maniobra») para que la NER no oculte esos términos.
+- `scripts/eval_ner.py` evalúa cada nota por separado. Antes, el nombre de un profesional
+  conservado contaba como fuga en otra nota.
+
 - Fuzzing de privacidad: generador de documentos sintéticos con variaciones (mayúsculas,
   minúsculas, sin tildes, separadores, ruido de OCR, espacios, valores partidos) y anotación por
   posición, con métricas de sensibilidad, precisión, F1/F2, fugas de punta a punta y conservación
