@@ -505,26 +505,50 @@ fn context_ocr(c: &mut Collector, t: &Text) {
     }
 }
 
-/// Entrega de turno: «Cama 3: agustina castro pérez, RUT [RUN_CL_3]. Dg: …». Lo que va entre el
-/// número de cama y el identificador es el paciente, con o sin mayúsculas, y con cualquier separador
-/// o ninguno («; RUT», « RUT», « - RUT», «| RUT»). Las palabras del identificador no son del nombre.
+/// Entrega de turno, por registro (como `_bed_lines` de Python): en cada «Cama N» (también «- Cama
+/// 1:», «**Cama 1:**», «| Cama 1 |», con salto de línea tras los dos puntos) el primer campo es el
+/// paciente, con o sin mayúsculas y con o sin RUT después. El campo termina en un signo, un fin de
+/// línea o un campo clínico («Dg:»). «Cama», «RUT», «Dg»… nunca son parte del nombre. Una fila sin
+/// nombre («Cama 3: Neumonía…», «Cama 4: libre») no alerta.
 static BED_RE: LazyLock<Regex> = LazyLock::new(|| {
-    // También con viñetas o negritas, con el nombre partido en dos líneas y con saltos de línea,
-    // viñetas o negritas antes del identificador. «Cama», «Box»… nunca son parte del nombre.
-    let id = r"(?:rut|run|ci|dni|ficha)";
     let key = r"(?:cama|box|pieza|camilla|bed)";
-    let word = format!(r"(?!(?:{id}|{key})(?![{UP}{LO}]))[{UP}{LO}][{UP}{LO}'’\-]*");
+    let stop = r"(?:rut|run|ci|dni|ficha|cama|box|pieza|camilla|bed|dg|dx|diag|diagn[oó]sticos?|motivo|plan|edad|sexo|alergias?|obs|observaciones|indicaciones|evoluci[oó]n|estado|tto|tratamiento|ingreso|antecedentes)";
+    let l = format!("{UP}{LO}");
+    let word = format!(r"(?!{stop}(?![{l}]))[{l}][{l}'’\-]*");
     rx(&format!(
-        r"(?im)^[ \t]*(?:(?:[-*•·>+]|\d{{1,3}}[.)])[ \t]+)*(?:\*\*|__)?{key}[ \t]*\d{{1,3}}[a-z]?(?![{UP}{LO}\d])(?:\*\*|__)?[ \t]*[:=\-–.]?(?:\*\*|__)?[ \t]*(?P<name>{word}(?:(?:[ \t]+|[ \t]*\n[ \t]*){word}){{1,5}})[\s,;:|/\-–*_]*(?:{id}(?![{UP}{LO}])|\[|\d)"
+        r"(?im)^[ \t]*(?:\|[ \t]*)?(?:(?:[-*•·>+]|\d{{1,3}}[.)])[ \t]+)*(?:\*\*|__)?{key}[ \t]*(?:n[°º.]?[ \t]*)?\d{{1,3}}[a-z]?(?![{l}\d])(?:\*\*|__)?[ \t]*(?:[:=\-–.|·][ \t]*)?(?:\*\*|__)?(?:[ \t]*\n){{0,2}}[ \t]*(?:[-*•][ \t]+)?(?:\*\*|__)?(?P<name>{word}(?:(?:[ \t]+|[ \t]*\n[ \t]*){word}){{1,5}})(?=[ \t]*(?:[,;·|/\-–:.()\[]|\n|$|{stop}(?![{l}])))"
     ))
+});
+
+/// Palabras que no empiezan un nombre de paciente en una cama: comunes, estados de la cama y el
+/// léxico clínico de las reglas sin los epónimos (que son apellidos).
+static BED_REJECT: LazyLock<HashSet<String>> = LazyLock::new(|| {
+    let mut words: HashSet<String> = COMMON.iter().cloned().collect();
+    words.extend(
+        "libre libres disponible ocupada estable estables pendiente pendientes cambios novedad novedades aislamiento bloqueada vacia reservada limpieza"
+            .split_whitespace()
+            .map(plain),
+    );
+    let mut skip = false;
+    for line in include_str!("../../../backend/anonymizer/data/clinical_terms.txt").lines() {
+        if line.starts_with("# ---") {
+            skip = line.contains("ep") && line.contains("nimos");
+        }
+        if !skip {
+            words.extend(line.split('#').next().unwrap_or("").split_whitespace().map(plain));
+        }
+    }
+    words
 });
 
 fn bed_lines(c: &mut Collector, t: &Text) {
     for caps in captures_all(&BED_RE, t.s) {
         let Some(n) = caps.name("name") else { continue };
-        if n.as_str().split_whitespace().any(|w| !COMMON.contains(&plain(w))) {
-            c.add("NAME", "bed_line", CRITICAL, t.ch(n.start()), t.ch(n.end()));
+        let words: Vec<String> = n.as_str().split_whitespace().map(plain).collect();
+        if words.is_empty() || BED_REJECT.contains(&words[0]) || words.iter().all(|w| BED_REJECT.contains(w)) {
+            continue; // fila sin nombre: diagnóstico o estado de la cama
         }
+        c.add("NAME", "bed_line", CRITICAL, t.ch(n.start()), t.ch(n.end()));
     }
 }
 

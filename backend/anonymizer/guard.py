@@ -225,25 +225,50 @@ def _context_names(c: _Collector, text: str) -> None:
             c.add("NAME", "context", CRITICAL, words[0][0], words[-1][1])
 
 
-# Entrega de turno: «Cama 3: agustina castro pérez, RUT [RUN_CL_3]. Dg: …». Lo que va entre el número
-# de cama y el identificador es el paciente, con o sin mayúsculas, y con cualquier separador o ninguno
-# («; RUT», « RUT», « - RUT», «| RUT»). Las palabras del identificador no forman parte del nombre.
-# También con viñetas o negritas («- Cama 1:», «**Cama 1:**»), con el nombre partido en dos líneas y
-# con saltos de línea, viñetas o negritas entre el nombre y el identificador («kamau,\n\n- **RUT»).
-# «Cama», «Box»… nunca son parte del nombre: así no se unen camas distintas.
-_BED_ID = r"(?:rut|run|ci|dni|ficha)"
+# Entrega de turno, por registro: en cada «Cama N» (también «- Cama 1:», «**Cama 1:**», «| Cama 1 |»,
+# con salto de línea tras los dos puntos) el primer campo es el paciente, con o sin mayúsculas y con o
+# sin RUT después. El campo termina en un signo («,», «;», «·», «|», «.»…), un fin de línea o un campo
+# clínico («Dg:»). «Cama», «RUT», «Dg»… nunca son parte del nombre: así no se unen camas ni campos.
+# Una fila sin nombre («Cama 3: Neumonía…», «Cama 4: libre») no alerta: su primer campo empieza con
+# un término clínico o común.
 _BED_KEY = r"(?:cama|box|pieza|camilla|bed)"
-_BED_WORD = rf"(?!(?:{_BED_ID}|{_BED_KEY})(?![{_UP}{_LO}]))[{_UP}{_LO}][{_UP}{_LO}'’\-]*"
-_BED_RE = re.compile(rf"(?im)^[ \t]*(?:(?:[-*•·>+]|\d{{1,3}}[.)])[ \t]+)*(?:\*\*|__)?{_BED_KEY}[ \t]*\d{{1,3}}[a-z]?"
-                     rf"(?![{_UP}{_LO}\d])(?:\*\*|__)?[ \t]*[:=\-–.]?(?:\*\*|__)?[ \t]*"
-                     rf"(?P<name>{_BED_WORD}(?:(?:[ \t]+|[ \t]*\n[ \t]*){_BED_WORD}){{1,5}})"
-                     rf"[\s,;:|/\-–*_]*(?:{_BED_ID}(?![{_UP}{_LO}])|\[|\d)")
+_BED_STOP = (r"(?:rut|run|ci|dni|ficha|cama|box|pieza|camilla|bed|dg|dx|diag|diagn[oó]sticos?|motivo|plan|"
+             r"edad|sexo|alergias?|obs|observaciones|indicaciones|evoluci[oó]n|estado|tto|tratamiento|"
+             r"ingreso|antecedentes)")
+_BED_L = f"{_UP}{_LO}"
+_BED_WORD = rf"(?!{_BED_STOP}(?![{_BED_L}]))[{_BED_L}][{_BED_L}'’\-]*"
+_BED_RE = re.compile(
+    rf"(?im)^[ \t]*(?:\|[ \t]*)?(?:(?:[-*•·>+]|\d{{1,3}}[.)])[ \t]+)*(?:\*\*|__)?{_BED_KEY}[ \t]*"
+    rf"(?:n[°º.]?[ \t]*)?\d{{1,3}}[a-z]?(?![{_BED_L}\d])(?:\*\*|__)?[ \t]*(?:[:=\-–.|·][ \t]*)?(?:\*\*|__)?"
+    rf"(?:[ \t]*\n){{0,2}}[ \t]*(?:[-*•][ \t]+)?(?:\*\*|__)?"
+    rf"(?P<name>{_BED_WORD}(?:(?:[ \t]+|[ \t]*\n[ \t]*){_BED_WORD}){{1,5}})"
+    rf"(?=[ \t]*(?:[,;·|/\-–:.()\[]|\n|$|{_BED_STOP}(?![{_BED_L}])))")
+_BED_STATES = frozenset("libre libres disponible ocupada estable estables pendiente pendientes cambios "
+                        "novedad novedades aislamiento bloqueada vacia reservada limpieza".split())
+
+
+def _clinical_words() -> frozenset[str]:
+    """Léxico clínico de las reglas (data/clinical_terms.txt) sin los epónimos, que son apellidos."""
+    path = Path(__file__).resolve().parent / "data" / "clinical_terms.txt"
+    words: set[str] = set()
+    skip = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("# ---"):
+            skip = "ep" in line and "nimos" in line
+        if not skip:
+            words.update(_plain(w) for w in line.split("#", 1)[0].split())
+    return frozenset(words)
+
+
+_BED_REJECT = _COMMON | _BED_STATES | _clinical_words()
 
 
 def _bed_lines(c: _Collector, text: str) -> None:
     for m in _BED_RE.finditer(text):
-        if any(_plain(w) not in _COMMON for w in m.group("name").split()):
-            c.add("NAME", "bed_line", CRITICAL, m.start("name"), m.end("name"))
+        words = [_plain(w) for w in m.group("name").split()]
+        if words[0] in _BED_REJECT or all(w in _BED_REJECT for w in words):
+            continue  # fila sin nombre: diagnóstico o estado de la cama
+        c.add("NAME", "bed_line", CRITICAL, m.start("name"), m.end("name"))
 
 
 _HONORIFIC_RE = re.compile(rf"(?<![\w])(?:Sr|Sra|Srta|Don|Doña|Mr|Mrs|Ms)\.?[ \t]+(?P<name>[{_UP}][{_LO}'’\-]+"
