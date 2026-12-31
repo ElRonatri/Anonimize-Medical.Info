@@ -87,11 +87,22 @@ def dataset(lang: str, notes: int, seed: int = 11) -> tuple[str, list[str], list
 
 
 def evaluate(text: str, names: list[str], terms: list[str], options: dict) -> tuple[float, int, dict]:
-    result = anonymize_document(load_text(text), {"output_format": "text", **options})
-    out = result["text"]
-    hidden = sum(1 for n in names if not any(part in out for part in n.split()))
-    false_positives = sum(1 for t in set(terms) if t not in out)
-    return hidden / len(names), false_positives, result.get("ner", {})
+    """Cada nota se anonimiza por separado: en un solo documento, el nombre de pila de un
+    profesional conservado («kinesiólogo Joaquín Ossandón») contaba como fuga del «Joaquín» de
+    otra nota. Se ocultan también los profesionales: aquí todo nombre debe desaparecer."""
+    opts = {"output_format": "text", "anonymize_professionals": True, **options}
+    hidden, false_positives, info = 0, 0, {}
+    lines = text.split("\n")
+    for line, name in zip(lines, names, strict=True):
+        result = anonymize_document(load_text(line), opts)
+        hidden += not any(part in result["text"] for part in name.split())
+        false_positives += sum(1 for t in terms_in(line, terms) if t not in result["text"])
+        info = result.get("ner", info)
+    return hidden / len(names), false_positives, info
+
+
+def terms_in(line: str, terms: list[str]) -> list[str]:
+    return [t for t in set(terms) if t in line]
 
 
 def main() -> int:

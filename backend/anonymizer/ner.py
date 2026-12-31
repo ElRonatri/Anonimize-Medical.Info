@@ -51,6 +51,13 @@ ORG_KEYWORDS = {"hospital", "clinica", "clinic", "centro", "center", "cesfam", "
 _CONNECTORS = {"de", "del", "la", "las", "los", "y", "e", "of", "the", "and", "for", "san", "santa"}
 _WORD_RE = re.compile(r"[^\W\d_]+(?:['’\-][^\W\d_]+)*", re.UNICODE)
 
+# Frases clínicas que el modelo toma por personas («Bloqueo de Rama Derecha», «Maniobra de
+# Valsalva»). Se filtran SÓLO en esta pasada y como frase: en el léxico general, «rama» o «bloqueo»
+# también excluirían nombres reales en las reglas («su madre renata rama»).
+CLINICAL_PHRASES = ("bloqueo de rama", "maniobra de")
+# Lateralidad: el modelo devuelve también el trozo «Rama Derecha». No son apellidos.
+NER_ONLY_TERMS = frozenset({"derecha", "derecho", "izquierda", "izquierdo", "bilateral"})
+
 _TITLES = {"sr", "sra", "srta", "dr", "dra", "don", "dona", "mr", "mrs", "ms", "miss", "prof",
            "doctor", "doctora", "senor", "senora", "lic", "enf"}
 
@@ -250,6 +257,9 @@ def person_from_run(run: list[str], stop: frozenset[str] = frozenset()) -> str |
         return None
     lexicon = clinical_terms() | stop
     if any(_norm(w) in lexicon for w in proper):
+        return None
+    joined = " ".join(_norm(w) for w in run)
+    if any(phrase in joined for phrase in CLINICAL_PHRASES) or any(_norm(w) in NER_ONLY_TERMS for w in proper):
         return None
     if all(w.isupper() and len(w) <= 4 for w in proper):
         return None  # siglas («HTA DM»)
