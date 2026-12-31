@@ -1,14 +1,21 @@
 ESTADO: NO_FUSIONAR
 
-# PR #19 · claude/privacy-validation
+# PR #20 · e99d13c
 
-Última revisión: e64b2aa frente a 7813160.
+Última revisión: e99d13c. Incluye 8c987df del PR #19. El estado inicial corresponde al PR #20.
 
-- [x] scripts/eval_ocr_degraded.py:124 — El evaluador relee el PDF con PDFium y separa detección, fugas exportadas y bloqueos. Pasaron las regresiones de bloqueo.
-- [x] backend/anonymizer/detector.py:598 — En el PDF reconstruido, «isabel Flores» e «isabel flores» se sustituyen por [PERSONA_1].
-- [ ] backend/anonymizer/detector.py:598 — La lista cerrada deja visible «Acude con su madre renata Flores para control de salud.» y también «renata flores». El control «Renata Flores» se oculta. Rust aplica el mismo filtro en rust/core/src/detector.rs:427 según inspección. Añadir detección contextual o exigir revisión cuando el nombre sea incierto. Probar nombres fuera de la lista y frases clínicas en ambos motores.
-- [ ] backend/anonymizer/rules.py:286 — «AUT: 137755130» llega íntegro al PDF. El validador acepta 13.775.513-0 y el control «RUT: 137755130» se oculta. Para etiquetas deterioradas en región CL, validar el dígito y ocultar o bloquear para revisión. Incluir controles con números clínicos y verificar el archivo final.
+- [ ] frontend/src/api.js:86 — El botón de copia (App.jsx:382) envía el borrador directamente a navigator.clipboard.writeText si está disponible. En Node con portapapeles simulado y backend.copy configurado para rechazar, copyText("RUT: 13.775.513-0") devolvió true, escribió el RUT y llamó cero veces al backend. El control directo de Python bloqueó ese mismo texto. Canalizar la copia por el backend y probar que no se escriba nada si el control rechaza o falla.
+- [ ] backend/api.py:995 — Api._write(target, "txt", "137755130", None) devolvió ok y el TXT conservó el RUT sintético válido pese a verdict=review e ID=1. Exigir resolución previa de la alerta antes de escribir o copiar. Diferenciar las alertas de identidad de los avisos sobre imágenes. Revisar también rust/api/src/api.rs:1410, que por inspección solo frena block. Probar que una alerta pendiente no cree archivos ni sobrescriba los existentes.
 
-Reproducción local en Python con PDF sintético de texto, región CL, OCR desactivado y relectura del PDF reconstruido con PDFium. Se simuló la transcripción defectuosa. Ambas limitaciones ya figuran en docs/validacion-privacidad.md:100.
+Pasaron 53 pruebas locales de test_guard.py. La prueba de interfaz usó un portapapeles simulado.
 
-Pasaron 46 pruebas locales de corpus, cancelación y evaluación OCR. Nueve checks activos exitosos y pruebas doradas de Rust en curso al revisar.
+# PR #19 · 8c987df
+
+ESTADO: APROBADO_PARA_FUSION
+
+Comparación desde e64b2aa. Aprobación exclusiva del PR #19.
+
+- [x] tests/test_corpus_eval.py:228 — Verifiqué con PDFium que el PDF reconstruido oculta «renata Flores» y «renata flores» tras «su madre». Conserva «Su madre presenta diabetes mellitus tipo 2.».
+- [x] backend/anonymizer/detector.py:722 — En el PDF final «AUT: 137755130» y «RUT: 13.775.513-O» quedan anonimizados. Se simuló la transcripción OCR con texto sintético en región CL.
+
+Pasaron 99 pruebas locales de corpus, RUT, evaluación OCR y cancelación. En cada PR pasaron 10 checks de CI y se omitieron las dos compilaciones de Windows por configuración.
