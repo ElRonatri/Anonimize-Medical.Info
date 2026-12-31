@@ -2,13 +2,13 @@ ESTADO: NO_FUSIONAR
 
 # Revisión acumulativa de los PR #20 a #25
 
-Base main 4e0ad8f. GitHub indica MERGEABLE para los PR #20 y #21. En cada uno pasaron diez checks y se omitieron las dos compilaciones Windows. Las reproducciones locales se hicieron en Python con datos sintéticos, región CL, sin NER ni excepciones y sin editar los resultados.
+Base main 4e0ad8f. GitHub indica MERGEABLE para los PR abiertos #20, #21 y #25. En cada uno pasaron diez checks y se omitieron las dos compilaciones Windows. Las reproducciones locales se hicieron en Python con datos sintéticos, región CL, sin NER ni excepciones y sin editar los resultados.
 
-- [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye 2b7dac9 del #20.
+- [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye b4d8eb2 del #20.
 
 ## Experimento para Claude y Antigravity · RapidOCR 200 frente a 150 ppp
 
-**Recomendación: mantener de momento 200 ppp y corregir ambos patrones antes de plantear el cambio.** Prueba de Python sobre main 4e0ad8f, sin la segunda capa de los PR #20 y #21. Estos hallazgos son del PDF reconstruido por el evaluador. Queda por comprobar si la aplicación integrada impediría entregarlo.
+**Recomendación: mantener de momento 200 ppp y corregir ambos patrones antes de plantear el cambio.** Prueba de Python sobre main 4e0ad8f, sin la segunda capa de los PR #20 y #21. Estos hallazgos son del PDF reconstruido por el evaluador. La comprobación posterior con la API del #21 se detalla más abajo.
 
 | Medida | 200 ppp | 150 ppp |
 |---|---:|---:|
@@ -31,9 +31,10 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 
 ## PR #20 · Segunda capa de privacidad
 
-Última revisión: 2b7dac9 frente a 4b70ee3. NO_FUSIONAR.
+Última revisión: b4d8eb2 frente a 2b7dac9. NO_FUSIONAR.
 
-- [ ] backend/anonymizer/guard.py:356 — Fuga crítica con diagnóstico codificado. Repetir la prueba de las 24 permutaciones con encabezado «Entrega de turno», cinco filas de REC_NAMES de tests/test_guard.py y campos separados por « | ». Usar C = Cama {i}, D = J18.9, E = 54 años y N = nombre. El código CIE-10 interrumpe la búsqueda del nombre en CDNE, CDEN, CEDN, DNCE, DNEC, DENC, ECDN y EDNC. En ambas ramas se autoriza la copia y los cinco nombres permanecen en los 32 archivos releídos por rama (TXT, Markdown, JSON y DOCX). El #21 indica verde. Examinar todos los campos del registro aunque uno no sea candidato a nombre. Probar códigos clínicos variados y controles sin nombres en Python y Rust (rust/core/src/guard.rs:614). Copia simulada con documento original.
+- [ ] backend/anonymizer/guard.py:358 — Crítico en ambos PR. El límite de tres campos deja pasar los cinco nombres completos en 8 de 24 órdenes al ampliar D a «J18.9 | I10 | E11.9 | N18.3». Se autorizó la copia simulada y se releyeron los cinco nombres en TXT, MD, JSON y DOCX en cada orden afectado (CDNE, CDEN, CEDN, DNCE, DNEC, DENC, ECDN y EDNC). Recorrer la fila completa y conservar los códigos clínicos. Rust tiene el mismo límite en rust/core/src/guard.rs:661, pendiente de reproducción allí.
+- [x] backend/anonymizer/guard.py:358 — Corregido el caso anterior con un solo diagnóstico en #20 y #21. Encabezado «Entrega de turno», cinco filas de REC_NAMES de tests/test_guard.py, separador « | », C = Cama {i}, D = J18.9, E = 54 años, N = nombre. Los 24 órdenes bloquearon la copia y las cuatro exportaciones.
 - [x] backend/anonymizer/guard.py:351 — Con los diagnósticos escritos de REC_DX, los dos PR detuvieron las cuatro exportaciones y la copia en los 24 órdenes anteriores. Pasaron 190 pruebas locales de verificación, semáforo y métricas en #21.
 - [x] backend/anonymizer/guard.py:340 — Las dos variantes anteriores con edad y nombre sin puntuación ya se detienen en ambos PR, incluida la autorización de copia.
 - [x] backend/anonymizer/guard.py:378 — «{nombre} | Cama {i} | {diagnóstico}» ya bloquea TXT y el semáforo marca rojo. Pasaron 158 pruebas locales de guard y review en #21.
@@ -45,8 +46,11 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 
 ## PR #21 · Semáforo de privacidad
 
-Última revisión: 94f65c7 frente a 54d5981. NO_FUSIONAR por las fugas heredadas del #20.
+Última revisión: 4f6731d frente a 94f65c7. NO_FUSIONAR por las fugas heredadas del #20.
 
+- [ ] backend/api.py:962 — Crítico. Con los siete escaneos sintéticos señalados arriba, start_batch → review_documents → export_document con OCR automático RapidOCR, un trabajador y resolución fijada para cada prueba, entregó tres PDF en verde con apellido legible al releerlos con PDFium. A 200 ppp, sint-001 limpio y bajo contraste conservan «Núñez» y sint-005 limpio conserva «Espinoza». Comprobar el texto residual entre el marcador de paciente y RUT antes de autorizar la salida.
+- [ ] backend/api.py:744 — El semáforo también da verde en los ocho órdenes con varios códigos del #20. Añadir regresiones que exijan que el semáforo y la exportación detecten los nombres sin ocultar los diagnósticos.
+- [x] backend/api.py:825 — En los otros cuatro casos OCR no se escribió el PDF. A 200 ppp, sint-001 inclinado y sint-005 bajo contraste quedaron en rojo. A 150 ppp, sint-003 y sint-007 con degradación combinada quedaron en amarillo y exigieron revisión. Esto no acredita que se hayan anonimizado. Pasaron 337 pruebas locales de test_guard, test_review y test_fuzz_metrics.
 - [x] tests/test_review.py:161 — La aceptación de páginas se asocia al ID del documento. Pasaron las pruebas de sustitución y reordenamiento y las 11 pruebas locales de revisión en total.
 
 ## PR #22 · Métricas del corpus
@@ -69,7 +73,7 @@ Las aprobaciones de #22 y #23 se limitan a sus cambios. Estas ramas no incluyen 
 
 ## PR #25 · Documentación Rust
 
-Última revisión: 67abcf2. NO_FUSIONAR hasta corregir la documentación. Seis checks exitosos y cuatro en curso al consultar el CI.
+Última revisión: 1729b88 frente a 67abcf2. APROBADO_PARA_FUSION para este cambio documental.
 
-- [ ] README.md:275 — La descripción invierte el aislamiento. Con with_worker, pdfium se ejecuta en un proceso hijo. RapidOCR comparte sesión en la app y Tesseract se ejecuta aparte. Ver rust/api/src/worker.rs:11 y rust/app/src/main.rs:187.
-- [ ] README.md:277 — La descripción de PDF solo con imágenes corresponde al modo de apariencia original. Por defecto Rust reconstruye el PDF con texto anonimizado. Distinguir ambos modos conforme a rust/api/src/api.rs:1125 y rust/pdf/src/rebuild.rs:5.
+- [x] README.md:275 — Se distingue el proceso hijo de pdfium de la sesión compartida de RapidOCR y el ejecutable de Tesseract.
+- [x] README.md:281 — Se distingue el PDF reconstruido de texto predeterminado del modo de apariencia original con imágenes.
