@@ -315,8 +315,13 @@ def _rec_demographic(w: str) -> bool:
             or (w[:-1].isdigit() and _plain(w[-1]) in _REC_DEMOGRAPHIC))
 
 
-def _rec_candidate(text: str, start: int, end: int) -> tuple[int, int, int] | None:
-    """(inicio, fin, índice del campo) del primer campo de palabras entre start y end, o None."""
+_REC_TITLES = frozenset("dr dra doctor doctora enf eu tens kine klgo nut mat matrona prof sr sra srta don dona".split())
+
+
+def _rec_candidate(text: str, start: int, end: int, *, skip_clinical: bool = False) -> tuple[int, int, int] | None:
+    """(inicio, fin, índice del campo) del primer campo de palabras entre start y end, o None.
+
+    `skip_clinical`: en un registro de cama, salta hasta dos diagnósticos antes del nombre."""
     pos, index, clinical = start, 0, 0
     bounds = [(m.start(), m.end()) for m in _REC_FIELD_SEP_RE.finditer(text, start, end)] + [(end, end)]
     for a, b in bounds:
@@ -340,7 +345,9 @@ def _rec_candidate(text: str, start: int, end: int) -> tuple[int, int, int] | No
         if lead_words:  # «54 años nombre», «M 54a nombre»: el nombre empieza tras la edad
             cut = [m.start() for m in re.finditer(r"\S+", field)][lead_words]
             fs, field, words = fs + cut, field[cut:], words[lead_words:]
-        if _plain(words[0]) in _CLINICAL and clinical < 2:
+        if len(words) == 1 and _plain(words[0]) in _REC_TITLES:
+            return None  # «Dr. …», «Sra. …»: lo revisan las reglas de profesionales y tratamientos
+        if skip_clinical and _plain(words[0]) in _CLINICAL and clinical < 2:
             # «Cama 1 | Colecistitis aguda | nombre»: un diagnóstico antes del nombre se salta (hasta
             # dos); el registro sigue siendo el mismo, porque el segmento termina en la cama siguiente
             clinical += 1
@@ -384,7 +391,7 @@ def _records(c: _Collector, text: str) -> None:
             # «nombre | Cama 1 | Dg»: el nombre antes de la clave, separado por un signo (no por «.»)
             before = text[ls:heads[0].start()]
             if not _REC_PREFIX_RE.fullmatch(before) and before.rstrip()[-1:] in _REC_BEFORE_KEY:
-                cand = _rec_candidate(text, ls, heads[0].start())
+                cand = _rec_candidate(text, ls, heads[0].start(), skip_clinical=True)
                 if cand:
                     c.add("NAME", "record_name", CRITICAL, cand[0], cand[1])
         for h, head in enumerate(heads):
@@ -398,7 +405,7 @@ def _records(c: _Collector, text: str) -> None:
                         if not _rec_heads(text, ns, ne):
                             seg_start, seg_end = ns, ne
                         break
-            cand = _rec_candidate(text, seg_start, seg_end)
+            cand = _rec_candidate(text, seg_start, seg_end, skip_clinical=True)
             if cand:
                 c.add("NAME", "record_name", CRITICAL, cand[0], cand[1])
             found = True

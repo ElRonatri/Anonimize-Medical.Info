@@ -214,7 +214,9 @@ por separador (segunda revisión de Codex sobre `b725596`):
 - Hasta dos diagnósticos antes del nombre dentro del mismo registro se saltan («Cama 1 |
   Colecistitis aguda | nombre»). El registro no se mezcla con otro: el segmento termina en la cama
   siguiente. Tras un diagnóstico el campo se exige más estricto (ninguna palabra común, clínica ni
-  de estado), para que «hemodinamia estable» no alerte. Probadas las 24 permutaciones de cama,
+  de estado), para que «hemodinamia estable» no alerte. El salto sólo se hace en registros de cama:
+  en una línea con RUT sin cama («Médico tratante: Dr. … RUT …») no se salta nada, y un título
+  («Dr.», «Sra.») detiene la búsqueda, porque los nombres de profesionales los revisan sus reglas. Probadas las 24 permutaciones de cama,
   nombre, diagnóstico y edad (revisión de Codex `4b70ee3`).
 - **Cruce con el original.** Los nombres que estas reglas encuentran en las filas del documento
   original se buscan también en la salida, palabra por palabra. Así se detecta una lista corta

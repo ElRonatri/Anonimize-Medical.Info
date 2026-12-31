@@ -647,7 +647,8 @@ fn a_shift_handover_is_blocked_in_any_column_order() {
     }
     let clean = "Cama 3: Neumonía adquirida, en tratamiento.\nCama 4 | Fractura de cadera | control radiográfico\n\
 Cama 5 | Asma | paciente estable\nCama 6 | Colecistitis aguda | [PACIENTE_1] | 54 años\nCama 7: Infección urinaria, sin cambios\n\
-Cama 8 | Neumonía grave | Insuficiencia cardíaca | hemodinamia estable\nCama 9 | Asma | control en policlínico\n";
+Cama 8 | Neumonía grave | Insuficiencia cardíaca | hemodinamia estable\nCama 9 | Asma | control en policlínico\n\
+Médico tratante: Dr. Andrés Valenzuela Ortiz RUT: 9.876.543-2\nEnfermera: Sra. Rosa Pérez | Turno noche\n";
     assert!(!anonimizer_core::guard::scan(clean, None, "text", &[]).iter().any(|f| f.rule.starts_with("record")));
     let _ = std::fs::remove_dir_all(dir);
 }

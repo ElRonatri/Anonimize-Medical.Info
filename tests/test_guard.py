@@ -679,6 +679,8 @@ Cama 6 | Colecistitis aguda | [PACIENTE_1] | 54 años
 Cama 7: Infección urinaria, sin cambios
 Cama 8 | Neumonía grave | Insuficiencia cardíaca | hemodinamia estable
 Cama 9 | Asma | control en policlínico
+Médico tratante: Dr. Andrés Valenzuela Ortiz RUT: 9.876.543-2
+Enfermera: Sra. Rosa Pérez | Turno noche
 """
     found = [f for f in guard.scan(clean) if f.rule.startswith("record")]
     assert not found, [(f.rule, clean[f.start:f.end]) for f in found]
