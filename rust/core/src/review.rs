@@ -211,12 +211,12 @@ mod tests {
     #[test]
     fn colors_per_page_and_document() {
         let d = doc(&["a", "b", "c"], &[], &[]);
-        let text = "*Página 1*\n\nRUT: 13.775.513-0\n\n---\n\n*Página 2*\n\nSe adjunta 137755130\n\n---\n\n*Página 3*\n\nOk.\n";
+        let text = "*Página 1*\n\nRUT: 13.775.513-0\n\n---\n\n*Página 2*\n\nSe adjunta 111111110\n\n---\n\n*Página 3*\n\nOk.\n";
         let r = review(text, None, &[&d], &[], &[]);
         assert_eq!(r["status"], json!("red"));
         assert_eq!(r["pages"], json!({"1": "red", "2": "yellow", "3": "green"}));
-        assert!(!r.to_string().contains("137755130"));
-        let r = review(text, None, &[&d], &["137755130".into()], &[]);
+        assert!(!r.to_string().contains("111111110"));
+        let r = review(text, None, &[&d], &["111111110".into()], &[]);
         assert_eq!((r["pages"]["2"].clone(), r["status"].clone()), (json!("green"), json!("red")));
         let clean = review("*Página 1*\n\nOk.\n\n---\n\n*Página 2*\n\nOk.\n\n---\n\n*Página 3*\n\nOk.\n", None, &[&d], &[], &[]);
         assert_eq!(clean["status"], json!("green"));

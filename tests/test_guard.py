@@ -345,3 +345,47 @@ def test_context_words_damaged_by_ocr(text):
 def test_a_label_whose_value_is_hidden_is_not_flagged_by_ocr_noise():
     text = "Laboratorio Clínico * Paciente: [PACIENTE_1] * RUT [RUN_CL_1]\nPaciente: ingresa por disnea."
     assert guard.verdict(guard.scan(text)) == "pass"
+
+
+@pytest.mark.parametrize(("text", "partial"), [
+    ("RUT: 13.775.513-0", "775"),
+    ("Correo: paciente@example.org", "org"),
+    ("Se adjunta 137755130", "1377551300"),
+    ("Se adjunta 137755130", "37755130"),
+])
+def test_an_exception_must_match_the_whole_value(text, partial):
+    """Revisión de Codex 9d94502: una parte de un valor, o un valor que contiene a otro, no autoriza."""
+    assert guard.verdict(guard.scan(text, whitelist=[partial])) != "pass"
+    # control: el valor completo sí (con o sin formato, sin distinguir mayúsculas)
+    whole = {"RUT": "13775513-0", "Correo": "Paciente@Example.org", "Se adjunta": "137755130"}
+    kept = next(v for k, v in whole.items() if text.startswith(k))
+    assert guard.verdict(guard.scan(text, whitelist=[kept])) == "pass"
+
+
+def test_a_partial_exception_writes_and_copies_nothing(api, tmp_path, monkeypatch):
+    import sys
+    import types
+
+    import api as api_mod
+
+    target = tmp_path / "salida.txt"
+    target.write_text("anterior", encoding="utf-8")
+    options = {"whitelist": ["775"]}
+    res = api_mod.Api._write(target, "txt", "RUT: 13.775.513-0", None, options)
+    assert res["error"] == "privacy_check_failed" and target.read_text(encoding="utf-8") == "anterior"
+    assert not _residue(tmp_path)
+    monkeypatch.setitem(sys.modules, "pyperclip", None)  # sin portapapeles nativo: sólo aprobaría
+    assert not api.copy_to_clipboard("RUT: 13.775.513-0", options)["ok"]
+    copied: list[str] = []
+    monkeypatch.setitem(sys.modules, "pyperclip", types.SimpleNamespace(copy=copied.append))
+    assert not api.copy_to_clipboard("Correo: paciente@example.org", {"whitelist": ["org"]})["ok"] and not copied
+
+
+def test_keeping_a_whole_name_covers_only_that_name():
+    src = "Paciente: Ignacio Vadremkuz Lefebre"
+    kept = guard.scan("Consulta con Ignacio Vadremkuz Lefebre.", src, whitelist=["Ignacio Vadremkuz Lefebre"])
+    assert guard.verdict(kept) == "pass"
+    # control: la misma palabra en otro lugar sigue alertando
+    alone = guard.scan("Consulta con Ignacio Vadremkuz Lefebre. Vadremkuz refiere dolor.", src,
+                       whitelist=["Ignacio Vadremkuz Lefebre"])
+    assert guard.verdict(alone) != "pass"

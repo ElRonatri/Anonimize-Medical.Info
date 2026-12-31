@@ -144,3 +144,18 @@ máquina libre.
   y el «todo junto» con los originales de su grupo.
 - Una sola regla de OCR tolerante (distancia 1 sobre palabras de contexto de seis letras o más). Otros
   errores de OCR siguen dependiendo de la «revisión».
+
+## Lista de excepciones: solo valores completos
+
+Revisión de Codex `9d94502`. Antes, una coincidencia parcial en cualquier dirección quitaba la alerta:
+«775» autorizaba el RUT 13.775.513-0, y «org» autorizaba un correo.
+
+Ahora un hallazgo se conserva solo si cae entero dentro de una aparición, en el texto, del valor
+conservado:
+- Con dígitos se compara la secuencia completa de dígitos (y K), con o sin puntos, guiones o
+  espacios. «775» o «1377551300» no autorizan 137755130.
+- Con palabras se comparan las palabras completas en orden, sin tildes ni mayúsculas.
+- Conservar «Ignacio Vadremkuz Lefebre» cubre sus palabras solo dentro de ese nombre. «Vadremkuz»
+  suelto en otra frase sigue alertando.
+
+Igual en Python y Rust. La prueba de paridad incluye excepciones parciales.

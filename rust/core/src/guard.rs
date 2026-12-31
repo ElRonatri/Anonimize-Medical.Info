@@ -636,19 +636,62 @@ fn source_names(c: &mut Collector, t: &Text, source: &str) {
     }
 }
 
-fn squash(s: &str) -> String {
-    plain(s).split_whitespace().collect::<Vec<_>>().join(" ")
+const EDGE: &[char] = &[' ', '\t', '\n', '.', ',', ';', ':', '(', ')', '[', ']', '{', '}', '"', '\'', '«', '»', '*', '_', '-'];
+
+/// Minúsculas y sin tildes, carácter por carácter: conserva las posiciones (en caracteres).
+fn fold(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            let p: Vec<char> = plain(&ch.to_string()).chars().collect();
+            if p.len() == 1 { p[0] } else { ch.to_lowercase().next().unwrap_or(ch) }
+        })
+        .collect()
+}
+
+/// Dónde aparece en el texto (en caracteres) cada valor que el usuario decidió conservar, completo.
+fn exception_spans(text: &str, whitelist: &[&String]) -> Vec<(usize, usize)> {
+    let folded = fold(text);
+    let mut spans = vec![];
+    for value in whitelist {
+        let v = fold(value);
+        let v = v.trim_matches(EDGE);
+        let pattern = if v.chars().any(|c| c.is_ascii_digit()) {
+            let chars: Vec<String> =
+                v.chars().filter(|c| c.is_ascii_digit() || *c == 'k').map(|c| c.to_string()).collect();
+            if chars.len() < 3 {
+                continue;
+            }
+            format!(r"(?<![\dk]){}(?![\dk])", chars.join(r"[\s.\-]*"))
+        } else {
+            let words: Vec<String> = v.split_whitespace().map(fancy_regex::escape).map(|w| w.into_owned()).collect();
+            if words.is_empty() {
+                continue;
+            }
+            format!(r"(?<!\w){}(?!\w)", words.join(r"\s+"))
+        };
+        let Ok(re) = fancy(&pattern) else { continue };
+        for m in find_all(&re, &folded) {
+            spans.push((folded[..m.start()].chars().count(), folded[..m.end()].chars().count()));
+        }
+    }
+    spans
+}
+
+/// Se conserva sólo si el hallazgo cae entero dentro de una aparición de un valor conservado: una
+/// parte de un valor, o un valor que contiene a otro, no autoriza nada.
+fn allowed_at(t: &Text, start: usize, end: usize, spans: &[(usize, usize)]) -> bool {
+    let frag = t.slice(start, end);
+    let start = start + frag.chars().count() - frag.trim_start_matches(EDGE).chars().count();
+    let end = end - (frag.chars().count() - frag.trim_end_matches(EDGE).chars().count());
+    end > start && spans.iter().any(|&(a, b)| a <= start && end <= b)
 }
 
 /// Hallazgos en `text` (el resultado). `source`: el original, para cruzar nombres. `whitelist`:
 /// términos que el usuario pidió conservar, uno por uno (no es un «aceptar todo»).
 pub fn scan(text: &str, source: Option<&str>, r#where: &str, whitelist: &[String]) -> Vec<Finding> {
     let run = || {
-        let allowed: Vec<String> = whitelist
-            .iter()
-            .filter(|w| w.trim().chars().count() >= 3)
-            .map(|w| squash(w))
-            .collect();
+        let allowed: Vec<&String> = whitelist.iter().filter(|w| w.trim().chars().count() >= 3).collect();
+        let spans = exception_spans(text, &allowed);
         let t = Text::new(text);
         let mut c = Collector::new(&t);
         labeled(&mut c, &t);
@@ -664,13 +707,7 @@ pub fn scan(text: &str, source: Option<&str>, r#where: &str, whitelist: &[String
         let mut out: Vec<Finding> = c
             .findings
             .into_iter()
-            .filter(|f| {
-                let frag = squash(t.slice(f.start, f.end));
-                allowed.is_empty()
-                    || !allowed.iter().any(|w| {
-                        !frag.is_empty() && (w.contains(&frag) || frag.contains(w.as_str()))
-                    })
-            })
+            .filter(|f| spans.is_empty() || !allowed_at(&t, f.start, f.end, &spans))
             .collect();
         out.sort_by_key(|f| f.start); // estable, como `sorted` de Python
         for f in &mut out {
@@ -791,6 +828,28 @@ mod tests {
         let clinical =
             "Leucocitos 11.200 /mm3 (4.500 - 11.000). PA 120/80 mmHg. Paciente: [PACIENTE_1]";
         assert_ne!(verdict(&scan(clinical, None, "text", &[])), "block");
+    }
+
+    #[test]
+    fn an_exception_must_match_the_whole_value() {
+        // Revisión de Codex 9d94502: una parte (o un valor que contiene a otro) no autoriza nada.
+        for (text, w) in [
+            ("RUT: 13.775.513-0", "775"),
+            ("Correo: paciente@example.org", "org"),
+            ("Se adjunta 137755130", "1377551300"),
+            ("Se adjunta 137755130", "37755130"),
+        ] {
+            assert_ne!(verdict(&scan(text, None, "text", &[w.to_string()])), "pass", "{text} / {w}");
+        }
+        // control: el valor completo (con o sin formato) sí se conserva
+        assert_eq!(verdict(&scan("RUT: 13.775.513-0", None, "text", &["13775513-0".into()])), "pass");
+        assert_eq!(verdict(&scan("Se adjunta 137755130", None, "text", &["137755130".into()])), "pass");
+        assert_eq!(verdict(&scan("Correo: paciente@example.org", None, "text", &["Paciente@Example.org".into()])), "pass");
+        // conservar el nombre completo cubre sus palabras sólo dentro de ese nombre
+        let src = Some("Paciente: Ignacio Vadremkuz Lefebre");
+        let w = vec!["Ignacio Vadremkuz Lefebre".to_string()];
+        assert_eq!(verdict(&scan("Consulta con Ignacio Vadremkuz Lefebre.", src, "text", &w)), "pass");
+        assert_ne!(verdict(&scan("Consulta con Ignacio Vadremkuz Lefebre. Vadremkuz refiere dolor.", src, "text", &w)), "pass");
     }
 
     #[test]

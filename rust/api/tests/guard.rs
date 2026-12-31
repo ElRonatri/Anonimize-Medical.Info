@@ -339,3 +339,24 @@ fn gray_document_is_not_exported_or_copied_until_its_pages_are_accepted() {
     assert_eq!(copied.lock().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_partial_exception_writes_and_copies_nothing() {
+    // Revisión de Codex 9d94502: «775» no autoriza el RUT 13.775.513-0 (ni «org» un correo).
+    let dir = temp_dir("partial");
+    let copied = Arc::new(Mutex::new(vec![]));
+    let api = api_in(&dir, Some(Clip(copied.clone())));
+    let item = api.process_text("Diagnóstico: neumonía.", json!({}))["result"].clone();
+    let doc = json!({"id": item["id"], "name": "x", "edited": true, "meta": {}, "text": "RUT: 13.775.513-0"});
+    let target = dir.join("salida.txt");
+    std::fs::write(&target, "anterior").unwrap();
+    let r = api.export_document(&target, &doc, "txt", &json!({"whitelist": ["775"]}));
+    assert_eq!(r["error"], json!("privacy_check_failed"), "{r}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "anterior");
+    assert!(residue(&dir).is_empty());
+    assert_eq!(api.copy_to_clipboard_with("Correo: paciente@example.org", &json!({"whitelist": ["org"]}))["ok"], json!(false));
+    assert!(copied.lock().unwrap().is_empty());
+    // control: el valor completo sí
+    assert_eq!(api.export_document(&target, &doc, "txt", &json!({"whitelist": ["13.775.513-0"]}))["ok"], json!(true));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -29,17 +29,17 @@ def test_green_only_without_alerts_and_with_every_page_verified():
 
 
 def test_red_yellow_and_page_attribution():
-    text = "*Página 1*\n\nRUT: 13.775.513-0\n\n---\n\n*Página 2*\n\nSe adjunta 137755130\n\n---\n\n*Página 3*\n\nOk.\n"
+    text = "*Página 1*\n\nRUT: 13.775.513-0\n\n---\n\n*Página 2*\n\nSe adjunta 111111110\n\n---\n\n*Página 3*\n\nOk.\n"
     r = review.review(text, source=None, docs=[_doc("a", "b", "c")])
     assert r["status"] == "red"
     assert r["pages"] == {"1": "red", "2": "yellow", "3": "green"}
     assert {(a["page"], a["severity"]) for a in r["alerts"]} == {("1", "critical"), ("2", "review")}
     # sin valores en el informe: sólo posiciones para resaltar localmente
-    assert "13.775.513-0" not in repr(r) and "137755130" not in repr(r)
+    assert "13.775.513-0" not in repr(r) and "111111110" not in repr(r)
     a = next(a for a in r["alerts"] if a["page"] == "2")
-    assert text[a["start"]:a["end"]] == "137755130"
+    assert text[a["start"]:a["end"]] == "111111110"
     # resolver el amarillo conservando ese valor concreto; el rojo sigue
-    r = review.review(text, source=None, docs=[_doc("a", "b", "c")], whitelist=["137755130"])
+    r = review.review(text, source=None, docs=[_doc("a", "b", "c")], whitelist=["111111110"])
     assert r["pages"]["2"] == "green" and r["status"] == "red"
 
 
