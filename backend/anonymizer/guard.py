@@ -292,6 +292,9 @@ _REC_WORD_RE = re.compile(rf"[{_BED_L}][{_BED_L}'’\-]*")
 _REC_ID_RE = re.compile(r"(?<!\w)(?:rut|run|ci|dni)(?!\w)|\d{1,2}\.?\d{3}\.?\d{3}\s*-\s*[\dkK](?!\w)"
                         r"|\[(?:RUN|RUT|DNI|CI|ID|PASAPORTE|FICHA|NHC)\w*\]", re.I)
 _REC_PREFIX_RE = re.compile(r"[^\w\n]*(?:\d{1,3}[.)][^\w\n]*)?")
+# Campos de edad y sexo antes del nombre («54 años», «F 54 años», «Mujer, 54a»): se saltan.
+_REC_DEMOGRAPHIC = frozenset("anos ano a m meses mes dias dia d f fem femenino femenina masc masculino masculina "
+                             "mujer hombre varon sexo edad aprox".split())
 
 
 def _rec_key_ok(key: str, num: str, sep: str) -> bool:
@@ -319,6 +322,10 @@ def _rec_candidate(text: str, start: int, end: int) -> tuple[int, int, int] | No
         words = field.split()
         if len(words) == 1 and _plain(words[0]) in _REC_LABELS:
             index += 1
+            continue
+        if all(w.isdigit() or _plain(w) in _REC_DEMOGRAPHIC
+               or (w[:-1].isdigit() and _plain(w[-1]) in _REC_DEMOGRAPHIC) for w in words):
+            index += 1  # edad o sexo: el nombre puede venir en el campo siguiente
             continue
         if not 2 <= len(words) <= 6 or not all(_REC_WORD_RE.fullmatch(w) for w in words):
             return None
@@ -524,21 +531,28 @@ def _source_names(c: _Collector, text: str, source: str) -> None:
     probe = _Collector(source)
     _labeled(probe, source)
     _context_names(probe, source)
-    tokens: set[str] = set()
+    # Registros de entrega de turno del ORIGINAL (revisión de Codex 22b61a4): la salida puede unir
+    # las filas en un párrafo y perder la estructura; sus nombres se buscan igual en la salida.
+    _bed_lines(probe, source)
+    _records(probe, source)
+    tokens: dict[str, str] = {}
     for f in probe.findings:
         if f.category != "NAME":
             continue
+        severity = REVIEW if f.rule == "record_list" else CRITICAL
         for w in _WORD_RE.findall(source[f.start:f.end]):
-            if len(w) >= 4 and _plain(w) not in _COMMON:
-                tokens.add(_plain(w))
+            if len(w) >= 4 and _plain(w) not in _COMMON and _plain(w) not in _CLINICAL:
+                if tokens.get(_plain(w)) != CRITICAL:
+                    tokens[_plain(w)] = severity
     if not tokens:
         return
     pros = [m.span() for m in _PRO_NAME_RE.finditer(text)]
     for m in _WORD_RE.finditer(text):
-        if _plain(m.group(0)) in tokens:
+        found = tokens.get(_plain(m.group(0)))
+        if found:
             # dentro del nombre de un profesional (comparte apellido con el paciente): a revisión
             inside = any(a <= m.start() < b for a, b in pros)
-            c.add("NAME", "source_name", REVIEW if inside else CRITICAL, m.start(), m.end())
+            c.add("NAME", "source_name", REVIEW if inside else found, m.start(), m.end())
 
 
 _EDGE = " \t\n.,;:()[]{}\"'«»*_-"

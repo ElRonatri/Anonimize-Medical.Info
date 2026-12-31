@@ -10,7 +10,7 @@ use crate::normalize::strip_accents;
 use crate::rx::{captures_all, fancy, find_all};
 use fancy_regex::Regex;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 pub const CRITICAL: &str = "critical";
@@ -553,6 +553,17 @@ static CLINICAL: LazyLock<HashSet<String>> = LazyLock::new(|| {
 const REC_STRONG: &[&str] = &["cama", "box", "pieza", "camilla", "bed", "hab", "habitacion", "cubiculo", "cub", "cupo"];
 const REC_WEAK: &[&str] = &["paciente", "pac", "pcte", "pte", "usuario", "usuaria", "sala"];
 const REC_LABELS: &[&str] = &["nombre", "paciente", "pcte", "pte", "usuario", "usuaria", "nombres"];
+/// Campos de edad y sexo antes del nombre («54 años», «F 54 años»): se saltan.
+const REC_DEMOGRAPHIC: &[&str] = &["anos", "ano", "a", "m", "meses", "mes", "dias", "dia", "d", "f", "fem", "femenino", "femenina", "masc", "masculino", "masculina", "mujer", "hombre", "varon", "sexo", "edad", "aprox"];
+
+fn demographic(w: &str) -> bool {
+    let digits = |x: &str| !x.is_empty() && x.chars().all(char::is_numeric);
+    let last = w.chars().last().map(|c| c.to_string()).unwrap_or_default();
+    digits(w)
+        || REC_DEMOGRAPHIC.contains(&plain(w).as_str())
+        || (digits(&w[..w.len() - last.len()]) && REC_DEMOGRAPHIC.contains(&plain(&last).as_str()))
+}
+
 const BED_STOP: &str = r"(?:rut|run|ci|dni|ficha|cama|box|pieza|camilla|bed|dg|dx|diag|diagn[oó]sticos?|motivo|plan|edad|sexo|alergias?|obs|observaciones|indicaciones|evoluci[oó]n|estado|tto|tratamiento|ingreso|antecedentes)";
 static REC_HEAD_RE: LazyLock<Regex> = LazyLock::new(|| {
     rx(&format!(
@@ -618,6 +629,10 @@ fn rec_candidate(s: &str, start: usize, end: usize) -> Option<(usize, usize, usi
         let words: Vec<&str> = field.split_whitespace().collect();
         if words.len() == 1 && REC_LABELS.contains(&plain(words[0]).as_str()) {
             index += 1;
+            continue;
+        }
+        if words.iter().all(|w| demographic(w)) {
+            index += 1; // edad o sexo: el nombre puede venir en el campo siguiente
             continue;
         }
         if !(2..=6).contains(&words.len()) || !words.iter().all(|w| REC_WORD_FULL_RE.is_match(w).unwrap_or(false)) {
@@ -878,12 +893,18 @@ fn source_names(c: &mut Collector, t: &Text, source: &str) {
     let mut probe = Collector::new(&st);
     labeled(&mut probe, &st);
     context_names(&mut probe, &st);
-    let mut tokens: HashSet<String> = HashSet::new();
+    // registros de entrega de turno del original (como `_source_names` de Python)
+    bed_lines(&mut probe, &st);
+    records(&mut probe, &st);
+    let mut tokens: HashMap<String, &'static str> = HashMap::new();
     for f in probe.findings.iter().filter(|f| f.category == "NAME") {
+        let severity = if f.rule == "record_list" { REVIEW } else { CRITICAL };
         for w in find_all(&WORD_RE, st.slice(f.start, f.end)) {
             let p = plain(w.as_str());
-            if w.as_str().chars().count() >= 4 && !COMMON.contains(&p) {
-                tokens.insert(p);
+            if w.as_str().chars().count() >= 4 && !COMMON.contains(&p) && !CLINICAL.contains(&p)
+                && tokens.get(&p) != Some(&CRITICAL)
+            {
+                tokens.insert(p, severity);
             }
         }
     }
@@ -894,13 +915,13 @@ fn source_names(c: &mut Collector, t: &Text, source: &str) {
         .map(|m| (t.ch(m.start()), t.ch(m.end())))
         .collect();
     for m in find_all(&WORD_RE, t.s) {
-        if tokens.contains(&plain(m.as_str())) {
+        if let Some(&found) = tokens.get(&plain(m.as_str())) {
             let s = t.ch(m.start());
             let inside = pros.iter().any(|&(a, b)| a <= s && s < b);
             c.add(
                 "NAME",
                 "source_name",
-                if inside { REVIEW } else { CRITICAL },
+                if inside { REVIEW } else { found },
                 s,
                 t.ch(m.end()),
             );

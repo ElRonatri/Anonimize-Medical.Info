@@ -1368,13 +1368,15 @@ impl Api {
         self.copy_checked(text, options, None)
     }
 
-    /// Como `copy_to_clipboard_with`; con `document`, tampoco se copia si tiene páginas sin verificar
-    /// que el usuario no aceptó.
+    /// Como `copy_to_clipboard_with`; con `document` (o `options.document`), tampoco se copia si tiene
+    /// páginas sin verificar que el usuario no aceptó, y el texto se cruza con su original.
     pub fn copy_checked(&self, text: &str, options: &Value, document: Option<&Value>) -> Value {
+        let document = document.or_else(|| options.get("document").filter(|d| d.is_object()));
         if let Some(blocked) = document.and_then(|d| self.incomplete_blocked(d)) {
             return blocked;
         }
-        let findings = guard::scan(text, None, "clipboard", &whitelist_of(options));
+        let source = document.and_then(|d| self.source_text(d));
+        let findings = guard::scan(text, source.as_deref(), "clipboard", &whitelist_of(options));
         if guard::verdict(&findings) != "pass" {
             let mut report = guard::summary(&findings);
             report["where"] = json!(["clipboard"]);

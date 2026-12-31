@@ -576,6 +576,10 @@ REC_VARIANTS = {
     "cubículo": lambda: _rec_rows(lambda i, n, r, d: f"Cubículo {i} — {n} — {d}\n"),
     "sin cama": lambda: _rec_rows(lambda i, n, r, d: f"{n}, RUT {r}. Dg: {d}.\n"),
     "sin cama ni RUT": lambda: _rec_rows(lambda i, n, r, d: f"{n} — {d}\n"),
+    # revisión de Codex 22b61a4
+    "edad antes del nombre": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}: 54 años, {n}. Dg: {d}\n"),
+    "sexo y edad en tabla": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}: F 54 años | {n} | {d}\n"),
+    "lista corta": lambda: "Entrega de turno\n" + "".join(f"{n} — {d}\n" for i, (n, r, d) in _rec_each() if i < 2),
 }
 
 
@@ -607,10 +611,10 @@ def test_a_shift_handover_is_never_delivered_in_any_structure(variant, tmp_path,
     if importlib.util.find_spec("pypdfium2") and importlib.util.find_spec("reportlab") and _rec_leaked(text):
         # PDF: el mismo texto con fuga en un PDF (una línea por renglón) no se entrega
         lines = [ln.replace("：", ":") for ln in text.splitlines() if ln.strip()]
-        assert file_guard.inspect("pdf", _pdf(lines)).verdict != "pass", variant
+        assert file_guard.inspect("pdf", _pdf(lines), source=source).verdict != "pass", variant
     copied: list[str] = []
     monkeypatch.setitem(sys.modules, "pyperclip", types.SimpleNamespace(copy=copied.append))
-    out = api.copy_to_clipboard(text, {})
+    out = api.copy_to_clipboard(text, {"document": {"id": doc["id"]}})  # como la interfaz
     assert not (out.get("ok") and _rec_leaked("\n".join(copied))), variant
 
 
@@ -623,6 +627,8 @@ Hab. 204: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Neumonía adquirida en la comunidad.
 | 1 | [PACIENTE_2] | [RUN_CL_2] | Fractura de cadera |
 Paciente 3: Insuficiencia cardíaca descompensada, en tratamiento.
 Cubículo 4 — libre
+Cama 5: 54 años, [PACIENTE_3]. Dg: Asma bronquial.
+Cama 6: F 61 años | [PACIENTE_4] | Fractura de cadera
 Control de signos vitales — cada 4 horas
 Dolor abdominal — Colecistitis aguda
 Fiebre persistente — Neumonía grave

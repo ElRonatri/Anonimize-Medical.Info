@@ -1071,10 +1071,14 @@ class Api:
 
         `copied`: el backend lo copió. `approved` sin `copied`: no hay portapapeles nativo y la interfaz
         puede copiar ese mismo texto. Bloqueo, alerta pendiente, páginas sin verificar (si se indica el
-        `document`) o error: no se copia nada."""
+        `document`) o error: no se copia nada. Con `document` (o `options["document"]`), el texto se
+        cruza además con los nombres del original de ese documento."""
+        if document is None and isinstance((options or {}).get("document"), dict):
+            document = (options or {})["document"]
         if document is not None and (blocked := self._incomplete_blocked(document)) is not None:
             return blocked
-        findings = guard.scan(text or "", whitelist=(options or {}).get("whitelist"))
+        source = self._source_text(document) if isinstance(document, dict) else None
+        findings = guard.scan(text or "", source, whitelist=(options or {}).get("whitelist"))
         if guard.verdict(findings) != "pass":
             return _guard_blocked({**guard.summary(findings), "where": ["clipboard"],
                                    "alerts": [f.public() for f in findings]})

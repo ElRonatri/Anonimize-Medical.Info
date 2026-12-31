@@ -492,6 +492,7 @@ export default function App() {
     const payload = currentPayload()
     const reason = payload && blockReason(freshReview(payload))
     if (reason) return setMessage({ kind: 'error', text: reason })
+    // con el documento, el backend también cruza el texto copiado con su original
     const res = await copyText(draft.text, requestOptions, payload)
     if (res.ok) {
       const reminder = takeReminder()
