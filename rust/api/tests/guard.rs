@@ -477,3 +477,33 @@ fn combined_acceptance_is_bound_to_the_document_not_the_position() {
     assert_eq!(status(&combined(&[&c, &a], json!([format!("{c}#1")]))).0, json!("green"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_shift_handover_is_not_delivered_with_any_separator() {
+    // Revisión de Codex 99c072f: «; RUT» o « RUT» en vez de la coma dejaban pasar los nombres.
+    let names = ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+                 "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"];
+    let ruts = ["12.188.838-6", "17.947.574-K", "19.683.493-1", "21.038.164-3", "18.358.455-3"];
+    let dir = temp_dir("shift-sep");
+    let api = api_in(&dir, None);
+    for sep in [", ", "; ", " ", " - ", " | ", " / ", ": ", ",\t"] {
+        let mut source = String::from("entrega de turno · Sala 3\n");
+        for (i, (n, r)) in names.iter().zip(ruts).enumerate() {
+            source.push_str(&format!("Cama {}: {n}{sep}RUT {r}. Dg: Insuficiencia cardíaca.\n", i + 1));
+        }
+        let res = api.process_text(&source, json!({"region": "CL"}));
+        let result = res["result"].clone();
+        let doc = json!({"id": result["id"], "name": "x", "text": result["text"], "edited": false, "meta": result});
+        let target = dir.join("turno.txt");
+        let _ = std::fs::remove_file(&target);
+        let out = api.export_document(&target, &doc, "txt", &json!({}));
+        if out["ok"] == json!(true) {
+            let written = std::fs::read_to_string(&target).unwrap().to_lowercase();
+            assert!(!names.iter().any(|n| written.contains(n)), "{sep:?}: {written}");
+        } else {
+            assert_eq!(out["error"], json!("privacy_check_failed"), "{sep:?}: {out}");
+            assert!(!target.exists(), "{sep:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

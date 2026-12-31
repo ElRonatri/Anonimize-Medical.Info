@@ -170,8 +170,10 @@ Revisión de Codex (caso `fuzz-00053` del PR #22). En «Cama 3: agustina castro 
 lo veía.
 
 Regla nueva `bed_line` (crítica): en una línea que empieza con «Cama», «Box», «Pieza» o «Camilla» y
-un número, las palabras entre el número y la coma que precede a un identificador (RUT, RUN, ficha,
-un marcador o dígitos) son un nombre, con o sin mayúsculas. El hallazgo cubre solo el nombre: el
+un número, las palabras entre el número y un identificador (RUT, RUN, ficha, un marcador o
+dígitos) son un nombre, con o sin mayúsculas. Vale con cualquier separador antes del identificador
+(«,», «;», «:», «-», «|», «/») o sin ninguno (revisión de Codex `99c072f`). Las palabras «RUT»,
+«RUN», «CI», «DNI» y «ficha» no se cuentan como parte del nombre. El hallazgo cubre solo el nombre: el
 diagnóstico de la misma línea no queda marcado. La exportación se bloquea y no se escribe nada.
 
 Limitación: el motor de anonimización sigue sin ocultar esos nombres. El verificador evita que se

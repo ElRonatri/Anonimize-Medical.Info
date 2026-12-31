@@ -226,10 +226,14 @@ def _context_names(c: _Collector, text: str) -> None:
 
 
 # Entrega de turno: «Cama 3: agustina castro pérez, RUT [RUN_CL_3]. Dg: …». Lo que va entre el número
-# de cama y la coma antes de un identificador es el paciente, con o sin mayúsculas.
-_BED_RE = re.compile(rf"(?im)^[ \t]*(?:cama|box|pieza|camilla|bed)[ \t]*\d{{1,3}}[a-z]?[ \t]*[:=\-–][ \t]*"
-                     rf"(?P<name>[{_UP}{_LO}'’\-]+(?:[ \t]+[{_UP}{_LO}'’\-]+){{1,5}})[ \t]*,[ \t]*"
-                     rf"(?:rut|run|ci|dni|ficha|\[|\d)")
+# de cama y el identificador es el paciente, con o sin mayúsculas, y con cualquier separador o ninguno
+# («; RUT», « RUT», « - RUT», «| RUT»). Las palabras del identificador no forman parte del nombre.
+_BED_ID = r"(?:rut|run|ci|dni|ficha)"
+_BED_WORD = rf"(?!{_BED_ID}(?![{_UP}{_LO}]))[{_UP}{_LO}][{_UP}{_LO}'’\-]*"
+_BED_RE = re.compile(rf"(?im)^[ \t]*(?:cama|box|pieza|camilla|bed)[ \t]*\d{{1,3}}[a-z]?(?![{_UP}{_LO}\d])"
+                     rf"[ \t]*[:=\-–.]?[ \t]*"
+                     rf"(?P<name>{_BED_WORD}(?:[ \t]+{_BED_WORD}){{1,5}})"
+                     rf"[ \t]*[,;:|/\-–]?[ \t]*(?:{_BED_ID}(?![{_UP}{_LO}])|\[|\d)")
 
 
 def _bed_lines(c: _Collector, text: str) -> None:
