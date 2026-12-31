@@ -138,7 +138,7 @@ def _final(fmt: str, data: bytes) -> str:
     import re
     import zipfile
 
-    from tests.test_privacy_battery import _text
+    from test_privacy_battery import _text
 
     if fmt == "pdf":
         return _text(data)
