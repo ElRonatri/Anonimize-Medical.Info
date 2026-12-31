@@ -725,6 +725,22 @@ class Api:
             item = self._items.get(document.get("id") or "")
         return [item.doc] if item is not None and item.doc is not None else []
 
+    def _accepted_of(self, document: JSONDict) -> list[str]:
+        """Páginas sin verificar que el usuario aceptó. En «todo junto» cada una va ligada a su
+        documento («<id>#<página>») y se traduce a la etiqueta de la posición actual («2:3»): una
+        etiqueta por posición no vale, porque al quitar o reordenar documentos señalaría otra página."""
+        raw = [str(p) for p in document.get("accept_incomplete") or []]
+        if document.get("ids") is None:
+            return raw
+        ids, _ = self._combined_docs(document["ids"])
+        position = {doc_id: n for n, doc_id in enumerate(ids, start=1)}
+        out = []
+        for entry in raw:
+            doc_id, sep, page = entry.rpartition("#")
+            if sep and doc_id in position and page.isdigit():
+                out.append(review.page_label(position[doc_id] if len(ids) > 1 else None, int(page)))
+        return out
+
     def review_documents(self, documents: list[JSONDict], options: JSONDict | None = None) -> JSONDict:
         """Semáforo de cada resultado (`{"id", "text", "ids"?, "accept_incomplete"?}`) sin valores."""
         whitelist = (options or {}).get("whitelist")
@@ -733,7 +749,7 @@ class Api:
             try:
                 reviews[str(document.get("id"))] = review.review(
                     document.get("text") or "", source=self._source_text(document), docs=self._docs_of(document),
-                    whitelist=whitelist, accepted_incomplete=document.get("accept_incomplete"))
+                    whitelist=whitelist, accepted_incomplete=self._accepted_of(document))
             except Exception as exc:  # ante la duda, rojo: nunca verde por un error
                 log_exception(log, "Error en la revisión de privacidad", exc)
                 reviews[str(document.get("id"))] = {"status": review.RED, "alerts": [], "error": True}
@@ -741,7 +757,7 @@ class Api:
 
     def _incomplete_blocked(self, document: JSONDict) -> JSONDict | None:
         """Páginas sin verificar no aceptadas por el usuario en ese documento: no se entrega."""
-        pending = review.incomplete_error(self._docs_of(document), document.get("accept_incomplete"))
+        pending = review.incomplete_error(self._docs_of(document), self._accepted_of(document))
         if not pending:
             return None
         log.warning("Salida detenida: %s páginas sin verificar", len(pending))

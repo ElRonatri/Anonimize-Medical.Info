@@ -424,3 +424,56 @@ Cama 5: rosa camila gutiérrez figueroa, RUT [RUN_CL_5]. Dg: Insuficiencia card�
     assert!(!target.exists());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn combined_acceptance_is_bound_to_the_document_not_the_position() {
+    // Revisión de Codex 33f557c: aceptar 2:1 de A+B, quitar B y añadir C no acepta la página de C.
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let dir = temp_dir("combined-accept");
+    let api = api_in(&dir, None);
+    let a = api.process_text("Diagnóstico: neumonía.", json!({}))["result"]["id"].as_str().unwrap().to_string();
+    let pdf = anonimizer_pdf::writer::synthetic_text_pdf(&[]);
+    let file = |n: &str| json!({"name": n, "data": anonimizer_api::api::b64encode(&pdf)});
+    let job = api.start_batch(vec![file("b.pdf"), file("c.pdf")], json!({"ocr_mode": "off"}))["job_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let state = loop {
+        let s = api.get_job(&job, vec![]);
+        if s["done"] == json!(true) || std::time::Instant::now() > deadline {
+            break s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let b = state["items"][0]["id"].as_str().unwrap().to_string();
+    let c = state["items"][1]["id"].as_str().unwrap().to_string();
+    let combined = |ids: &[&str], accept: Value| {
+        let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+        let res = api.combine_items(ids.clone(), json!({}));
+        let text = if res["result"].is_object() { res["result"]["text"].clone() } else { res["text"].clone() };
+        json!({"id": "combined", "ids": ids, "name": "", "text": text, "edited": false, "meta": {},
+               "accept_incomplete": accept})
+    };
+    let status = |doc: &Value| {
+        let r = api.review_documents(std::slice::from_ref(doc), &json!({}));
+        (r["reviews"]["combined"]["status"].clone(), r["reviews"]["combined"]["pending_incomplete"].clone())
+    };
+    assert_eq!(status(&combined(&[&a, &b], json!([]))), (json!("gray"), json!(["2:1"])));
+    let ab = combined(&[&a, &b], json!([format!("{b}#1")]));
+    assert_eq!(status(&ab).0, json!("green"));
+    assert_eq!(api.export_document(&dir.join("ab.txt"), &ab, "txt", &json!({}))["ok"], json!(true));
+    for accept in [json!([format!("{b}#1")]), json!(["2:1"])] {
+        let ac = combined(&[&a, &c], accept.clone());
+        assert_eq!(status(&ac), (json!("gray"), json!(["2:1"])), "{accept}");
+        let target = dir.join("ac.txt");
+        assert_eq!(api.export_document(&target, &ac, "txt", &json!({}))["error"], json!("incomplete_pages"));
+        assert!(!target.exists());
+    }
+    // controles: la página de C aceptada en C sí, también tras reordenar
+    assert_eq!(status(&combined(&[&a, &c], json!([format!("{c}#1")]))).0, json!("green"));
+    assert_eq!(status(&combined(&[&c, &a], json!([format!("{c}#1")]))).0, json!("green"));
+    let _ = std::fs::remove_dir_all(dir);
+}

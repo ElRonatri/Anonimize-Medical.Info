@@ -23,6 +23,10 @@ Python (`backend/anonymizer/review.py`) y Rust (`rust/core/src/review.rs`) sigue
   - **No es un dato personal: conservar este valor**: agrega solo ese valor a las excepciones de la
     sesión. No se guarda en las preferencias.
 - Páginas grises: el botón nombra cuántas páginas acepta y vale solo para ese documento.
+- En «todo junto» la aceptación se guarda ligada al documento (`<id>#<página>`), no a su
+  posición (`2:3`). El backend (Python y Rust) solo acepta esa forma en la vista agrupada: al
+  quitar, agregar o reordenar documentos, la aceptación no pasa a la página de otro documento
+  (revisión de Codex `33f557c`). Aceptar más páginas se suma a las ya aceptadas.
 - Un punto de color por documento en la lista y un resumen del lote.
 
 No hay una confirmación general que desbloquee todo. Cada decisión es por valor o por página.

@@ -1006,12 +1006,29 @@ impl Api {
         st.items.get(document.get("id").and_then(Value::as_str).unwrap_or("")).and_then(|i| i.doc.clone()).into_iter().collect()
     }
 
-    fn accepted_of(document: &Value) -> Vec<String> {
-        document["accept_incomplete"]
+    /// Páginas sin verificar que el usuario aceptó. En «todo junto» cada una va ligada a su
+    /// documento («<id>#<página>») y se traduce a la etiqueta de la posición actual («2:3»): una
+    /// etiqueta por posición no vale, porque al quitar o reordenar documentos señalaría otra página.
+    fn accepted_of(&self, document: &Value) -> Vec<String> {
+        let raw: Vec<String> = document["accept_incomplete"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))
+            .collect();
+        if !Self::is_combined(document) {
+            return raw;
+        }
+        let wanted: Vec<String> =
+            document["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+        let (ids, _) = self.combined_docs(&wanted);
+        raw.iter()
+            .filter_map(|entry| {
+                let (doc_id, page) = entry.rsplit_once('#')?;
+                let page: u32 = page.parse().ok()?;
+                let n = ids.iter().position(|i| i == doc_id)? + 1;
+                Some(review::page_label((ids.len() > 1).then_some(n), page))
+            })
             .collect()
     }
 
@@ -1025,7 +1042,7 @@ impl Api {
             let refs: Vec<&Document> = docs.iter().map(|d| d.as_ref()).collect();
             let source = self.source_text(document);
             let text = document["text"].as_str().unwrap_or("").to_string();
-            let accepted = Self::accepted_of(document);
+            let accepted = self.accepted_of(document);
             // ante la duda, rojo: nunca verde por un error
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 review::review(&text, source.as_deref(), &refs, &whitelist, &accepted)
@@ -1040,7 +1057,7 @@ impl Api {
     fn incomplete_blocked(&self, document: &Value) -> Option<Value> {
         let docs = self.docs_of(document);
         let refs: Vec<&Document> = docs.iter().map(|d| d.as_ref()).collect();
-        let pending = review::incomplete_error(&refs, &Self::accepted_of(document));
+        let pending = review::incomplete_error(&refs, &self.accepted_of(document));
         if pending.is_empty() {
             return None;
         }

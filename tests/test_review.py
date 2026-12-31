@@ -150,3 +150,36 @@ def test_api_review_error_is_never_green(api, monkeypatch):
     monkeypatch.setattr(review, "review", boom)
     r = api.review_documents([{"id": "z", "text": "Ok"}], {})["reviews"]["z"]
     assert r["status"] == "red" and r["error"]
+
+
+def _combined(api, ids):
+    res = api.combine_items(ids, {})
+    result = res.get("result", res)
+    return {"id": "combined", "ids": ids, "name": "", "text": result["text"], "edited": False, "meta": {}}
+
+
+def test_api_combined_acceptance_is_bound_to_the_document_not_the_position(api, tmp_path):
+    """Revisión de Codex 33f557c: aceptar 2:2 de A+B, quitar B y añadir C no acepta la página de C."""
+    a = api.process_text("Diagnóstico: neumonía.", {})["item"]["id"]
+    b = _load(api, "b.pdf", _pdf_with_blank_page())["id"]
+    c = _load(api, "c.pdf", _pdf_with_blank_page())["id"]
+    ab = _combined(api, [a, b])
+    assert api.review_documents([ab], {})["reviews"]["combined"]["pending_incomplete"] == ["2:2"]
+    accepted_b = {**ab, "accept_incomplete": [f"{b}#2"]}
+    assert api.review_documents([accepted_b], {})["reviews"]["combined"]["status"] == "green"
+    assert api.export_document(tmp_path / "ab.txt", accepted_b, "txt", {})["ok"]
+
+    # la misma aceptación (de B) en A+C no vale para C; tampoco la etiqueta por posición
+    ac = _combined(api, [a, c])
+    for accept in ([f"{b}#2"], ["2:2"]):
+        doc = {**ac, "accept_incomplete": accept}
+        r = api.review_documents([doc], {})["reviews"]["combined"]
+        assert r["status"] == "gray" and r["pending_incomplete"] == ["2:2"], accept
+        target = tmp_path / "ac.txt"
+        assert api.export_document(target, doc, "txt", {})["error"] == "incomplete_pages" and not target.exists()
+    # control: aceptar la página de C, en C, sí
+    accepted_c = {**ac, "accept_incomplete": [f"{c}#2"]}
+    assert api.review_documents([accepted_c], {})["reviews"]["combined"]["status"] == "green"
+    # reordenar (C antes que A) conserva la aceptación de C
+    ca = {**_combined(api, [c, a]), "accept_incomplete": [f"{c}#2"]}
+    assert api.review_documents([ca], {})["reviews"]["combined"]["status"] == "green"

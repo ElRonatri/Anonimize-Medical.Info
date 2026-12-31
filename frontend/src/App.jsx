@@ -105,7 +105,9 @@ export default function App() {
   // «aceptar sin verificar» (esas páginas de ese documento). Nunca se guardan en preferencias.
   const [reviews, setReviews] = useState({}) // id -> { ...review, text, token }
   const [reviewKeep, setReviewKeep] = useState([])
-  const [acceptedPages, setAcceptedPages] = useState({}) // id -> ['2', ...]
+  // id -> ['2', ...]; en «todo junto», 'combined' -> ['<id>#2', ...]: ligada al documento, no a su
+  // posición, para que quitar o reordenar documentos no la traspase a otra página.
+  const [acceptedPages, setAcceptedPages] = useState({})
 
   const [message, setMessage] = useState(null) // { kind: 'error' | 'warning' | 'success', text }
   const [copied, setCopied] = useState(false)
@@ -320,7 +322,25 @@ export default function App() {
     })
     setResults(({ [id]: _r, ...rest }) => rest)
     setDrafts(({ [id]: _d, ...rest }) => rest)
-    setAcceptedPages(({ [id]: _a, ...rest }) => rest)
+    setAcceptedPages(({ [id]: _a, ...rest }) => ({
+      ...rest, ...(rest.combined ? { combined: rest.combined.filter((p) => !p.startsWith(`${id}#`)) } : {}),
+    }))
+  }
+
+  // Aceptar páginas sin verificar: se suman a las ya aceptadas. En «todo junto» la etiqueta «2:3»
+  // (documento 2, página 3) se guarda como «<id del documento 2>#3».
+  const acceptPages = (pages) => {
+    const union = (a, b) => [...new Set([...(a || []), ...b])]
+    if (!showCombined) {
+      setAcceptedPages((prev) => ({ ...prev, [selectedId]: union(prev[selectedId], pages) }))
+      return
+    }
+    const ids = combinedResult?.ids ?? []
+    const bound = pages.map((label) => {
+      const [n, p] = String(label).includes(':') ? String(label).split(':') : ['1', String(label)]
+      return ids[Number(n) - 1] ? `${ids[Number(n) - 1]}#${p}` : null
+    }).filter(Boolean)
+    setAcceptedPages((prev) => ({ ...prev, combined: union(prev.combined, bound) }))
   }
 
   const clearAll = () => {
@@ -402,7 +422,8 @@ export default function App() {
   // ---------------------------------------------------------------- semáforo
   // Se vuelve a verificar tras cualquier cambio: edición del texto, palabras a ocultar, valores
   // conservados, páginas aceptadas o nuevas opciones. Mientras tanto el estado es «verificando».
-  const tokenOf = (payload) => JSON.stringify([payload.text, payload.accept_incomplete, requestOptions.whitelist])
+  const tokenOf = (payload) =>
+    JSON.stringify([payload.text, payload.ids ?? null, payload.accept_incomplete, requestOptions.whitelist])
   const reviewPayloads = () => [...doneItems.map(docPayload), ...(showCombined && combinedResult ? [combinedPayload()] : [])]
   const reviewKey = JSON.stringify(reviewPayloads().map((p) => [p.id, tokenOf(p)]))
   useEffect(() => {
@@ -741,9 +762,7 @@ export default function App() {
               text={draft.text}
               onHide={addCensorTerm}
               onKeep={(value) => setReviewKeep((list) => (list.includes(value) ? list : [...list, value]))}
-              onAcceptPages={(pages) =>
-                setAcceptedPages((prev) => ({ ...prev, [showCombined ? 'combined' : selectedId]: pages }))
-              }
+              onAcceptPages={acceptPages}
             />
           )}
 
