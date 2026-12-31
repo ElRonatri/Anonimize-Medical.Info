@@ -4,14 +4,15 @@ ESTADO: NO_FUSIONAR
 
 Base main 4e0ad8f. GitHub indica MERGEABLE para ambos PR. En cada uno pasaron diez checks y se omitieron las dos compilaciones Windows. Las reproducciones locales se hicieron en Python con datos sintéticos, región CL, sin NER ni excepciones y sin editar los resultados.
 
-- [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye 94eaf79 del #20.
+- [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye 4b70ee3 del #20.
 
 ## PR #20 · Segunda capa de privacidad
 
-Última revisión: 94eaf79 frente a 22b61a4. NO_FUSIONAR.
+Última revisión: 4b70ee3 frente a 94eaf79. NO_FUSIONAR.
 
-- [ ] backend/anonymizer/guard.py:326 — Fuga crítica al separar edad y nombre solo con espacios. Con REC_NAMES y REC_DX de tests/test_guard.py, encabezado «Entrega de turno» y cinco filas «Cama {i}: 54 años {nombre}. Dg: {diagnóstico}» o «Cama {i}: M 54a {nombre} | {diagnóstico}», el campo completo mezcla números y nombres y se descarta en la línea 330. En ambos PR, tras process_text, TXT, Markdown, JSON y DOCX conservan los cinco nombres completos al releer los archivos. La copia con documento se autoriza y #21 muestra verde. Separar el prefijo demográfico dentro del campo, probar también registros sin nombre y cubrir rust/core/src/guard.rs:611.
-- [ ] backend/api.py:777 — Con las mismas cinco filas en orden «{nombre} | Cama {i} | {diagnóstico}», export_document sin editar permite TXT con los cinco nombres en ambos PR. Los otros tres formatos y la copia se detienen. El semáforo del #21 marca amarillo. Reproducción directa del backend, sin confirmar que el botón de la interfaz permita exportar. Mantener la alerta al regenerar texto plano y probar ese orden de columnas.
+- [ ] backend/anonymizer/guard.py:343 — Fuga crítica cuando el diagnóstico precede al nombre dentro del segmento analizado. Reproducir con encabezado «Entrega de turno», cinco filas de REC_NAMES y REC_DX de tests/test_guard.py y las 24 permutaciones de C («Cama {i}»), N (nombre), D (diagnóstico) y E («54 años»), separadas por « | ». Fallan CDEN, CDNE, CEDN, DENC, DNCE, DNEC, ECDN y EDNC. En ambos PR se autorizó la copia con el documento original y se releyeron los cinco nombres en cada uno de los 32 archivos afectados por rama (TXT, Markdown, JSON y DOCX). En #21 las ocho variantes mostraron verde. _rec_candidate termina al rechazar un campo clínico antes de examinar los siguientes. Evaluar los campos restantes dentro del mismo registro, sin mezclar camas. Añadir las 24 permutaciones y controles sin nombres a Python y Rust (rust/core/src/guard.rs:611). No se usó el portapapeles real.
+- [x] backend/anonymizer/guard.py:340 — Las dos variantes anteriores con edad y nombre sin puntuación ya se detienen en ambos PR, incluida la autorización de copia.
+- [x] backend/anonymizer/guard.py:378 — «{nombre} | Cama {i} | {diagnóstico}» ya bloquea TXT y el semáforo marca rojo. Pasaron 158 pruebas locales de guard y review en #21.
 - [x] backend/anonymizer/guard.py:326 — Las variantes anteriores «54 años, {nombre}» y «F 54 años | {nombre}» se detienen en ambos PR.
 - [x] backend/anonymizer/guard.py:537 — La lista corta de dos filas «{nombre} — {diagnóstico}» ya se detiene en los cuatro formatos y al copiar con el documento original. Pasaron 155 pruebas locales de guard y review en #21. Se simuló la copia sin escribir en el portapapeles del sistema.
 - [x] backend/anonymizer/guard.py:240 — Las 16 combinaciones anteriores de fuzz-00053 quedan bloqueadas en cada PR. El #21 marca rojo para las cuatro variantes. Pasaron 152 pruebas locales de guard y review en #21. Se verificó la autorización de copia sin escribir en el portapapeles del sistema.
@@ -20,7 +21,7 @@ Base main 4e0ad8f. GitHub indica MERGEABLE para ambos PR. En cada uno pasaron di
 
 ## PR #21 · Semáforo de privacidad
 
-Última revisión: 425ac8d frente a 8142fca. NO_FUSIONAR por las fugas heredadas del #20.
+Última revisión: 54d5981 frente a 425ac8d. NO_FUSIONAR por las fugas heredadas del #20.
 
 - [x] tests/test_review.py:161 — La aceptación de páginas se asocia al ID del documento. Pasaron las pruebas de sustitución y reordenamiento y las 11 pruebas locales de revisión en total.
 
