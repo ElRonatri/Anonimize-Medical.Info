@@ -1281,7 +1281,9 @@ impl Api {
     /// `copied`: se copió aquí. `approved` sin `copied`: no hay portapapeles nativo y la interfaz puede
     /// copiar ese mismo texto. Bloqueo, alerta pendiente o error: no se copia nada.
     pub fn copy_to_clipboard_with(&self, text: &str, options: &Value) -> Value {
-        let findings = guard::scan(text, None, "clipboard", &whitelist_of(options));
+        // `options.document` ({id} o {ids}): el documento copiado, para cruzar los nombres del original
+        let source = options.get("document").filter(|d| d.is_object()).and_then(|d| self.source_text(d));
+        let findings = guard::scan(text, source.as_deref(), "clipboard", &whitelist_of(options));
         if guard::verdict(&findings) != "pass" {
             let mut report = guard::summary(&findings);
             report["where"] = json!(["clipboard"]);

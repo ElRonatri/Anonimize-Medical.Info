@@ -379,7 +379,9 @@ export default function App() {
 
   const copy = async () => {
     if (!draft) return
-    const res = await copyText(draft.text, requestOptions)
+    // el backend cruza el texto copiado con el original de ese documento
+    const document = showCombined ? { id: 'combined', ids: combinedPayload().ids } : { id: selected?.id }
+    const res = await copyText(draft.text, { ...requestOptions, document })
     if (res.ok) {
       const reminder = takeReminder()
       if (reminder) setMessage({ kind: 'info', text: reminder })

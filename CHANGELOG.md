@@ -11,7 +11,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - Verificador: nombres en entregas de turno por estructura del registro (`bed_line`,
   `record_name`, `record_list`): con o sin RUT, con cualquier separador ASCII o Unicode, viñetas,
-  numeración, tablas (también en DOCX), saltos de línea, OCR («Carna l») y listas sin cama ni RUT.
+  numeración, tablas (también en DOCX), saltos de línea, OCR («Carna l»), edad o sexo antes del
+  nombre y listas sin cama ni RUT. Los nombres de las filas del original se buscan también en la
+  salida y en el portapapeles, aunque la salida haya unido las filas.
   También en minúsculas. Las excepciones alfanuméricas («REF137755130», correos) se comparan
   completas y ya no autorizan un RUT con los mismos dígitos.
 - Segunda capa de privacidad, independiente del motor principal (Python `guard.py` y

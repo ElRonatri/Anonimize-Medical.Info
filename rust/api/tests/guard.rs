@@ -535,6 +535,10 @@ fn rec_variants() -> Vec<(&'static str, String)> {
         ("cubículo", rows(&|i, n, _, d| format!("Cubículo {i} — {n} — {d}\n"))),
         ("sin cama", rows(&|_, n, r, d| format!("{n}, RUT {r}. Dg: {d}.\n"))),
         ("sin cama ni RUT", rows(&|_, n, _, d| format!("{n} — {d}\n"))),
+        // revisión de Codex 22b61a4
+        ("edad antes del nombre", rows(&|i, n, _, d| format!("Cama {i}: 54 años, {n}. Dg: {d}\n"))),
+        ("sexo y edad en tabla", rows(&|i, n, _, d| format!("Cama {i}: F 54 años | {n} | {d}\n"))),
+        ("lista corta", format!("Entrega de turno\n{} — {}\n{} — {}\n", names[0], dx[0], names[1], dx[1])),
     ]
 }
 
@@ -572,17 +576,17 @@ fn a_shift_handover_is_never_delivered_in_any_structure() {
         if leaked(&text) {
             // el mismo texto como capa de texto de un PDF
             let pdf = Ok((vec![("text".to_string(), text.clone())], vec![], 0));
-            assert_ne!(inspect_sections("pdf", pdf, None, None, &[], &|_| 0).verdict(), "pass", "{variant} pdf");
+            assert_ne!(inspect_sections("pdf", pdf, Some(&source), None, &[], &|_| 0).verdict(), "pass", "{variant} pdf");
         }
         copied.lock().unwrap().clear();
-        let out = api.copy_to_clipboard(&text);
+        let out = api.copy_to_clipboard_with(&text, &json!({"document": {"id": result["id"]}})); // como la interfaz
         assert!(!(out["ok"] == json!(true) && leaked(&copied.lock().unwrap().join("\n"))), "{variant} copia");
     }
     // control de falsas alarmas
     let clean = "Indicación: Amoxicilina 500 mg cada 8 horas. Nota: Escala de Barthel 85. Cama 39.\nAcompaña su esposo [X].\n\
 Cama 2: libre.\nHab. 204: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Neumonía adquirida en la comunidad.\n\
 | 1 | [PACIENTE_2] | [RUN_CL_2] | Fractura de cadera |\nPaciente 3: Insuficiencia cardíaca descompensada, en tratamiento.\n\
-Cubículo 4 — libre\nControl de signos vitales — cada 4 horas\nDolor abdominal — Colecistitis aguda\nFiebre persistente — Neumonía grave\n";
+Cubículo 4 — libre\nCama 5: 54 años, [PACIENTE_3]. Dg: Asma bronquial.\nCama 6: F 61 años | [PACIENTE_4] | Fractura de cadera\nControl de signos vitales — cada 4 horas\nDolor abdominal — Colecistitis aguda\nFiebre persistente — Neumonía grave\n";
     assert!(!anonimizer_core::guard::scan(clean, None, "text", &[]).iter().any(|f| f.rule.starts_with("record")));
     let _ = std::fs::remove_dir_all(dir);
 }

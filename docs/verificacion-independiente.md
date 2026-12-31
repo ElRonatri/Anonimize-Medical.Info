@@ -204,8 +204,15 @@ por separador (segunda revisión de Codex sobre `b725596`):
   «Fiebre persistente — Neumonía grave» no alertan.
 - En el DOCX, cada fila de tabla se lee como una línea con sus celdas separadas por «|», para ver el
   registro completo y no celdas sueltas.
+- Los campos de edad y sexo antes del nombre («54 años, nombre», «F 54 años | nombre | Dg») se
+  saltan y se revisa el campo siguiente (revisión de Codex `22b61a4`).
+- **Cruce con el original.** Los nombres que estas reglas encuentran en las filas del documento
+  original se buscan también en la salida, palabra por palabra. Así se detecta una lista corta
+  («nombre — diagnóstico» en dos filas) aunque la salida la una en un párrafo y pierda la
+  separación. Con clave o identificador en el original es crítico; con sólo la forma de lista,
+  a revisar. El portapapeles hace el mismo cruce: la interfaz envía el documento copiado.
 
-Matriz verificada (22 estructuras × TXT, Markdown, JSON, DOCX, texto de PDF y portapapeles, región
+Matriz verificada (25 estructuras × TXT, Markdown, JSON, DOCX, texto de PDF y portapapeles, región
 CL, sin NER, sin edición ni excepciones): 0 salidas con nombres. Sin la regla, 14 de las 22
 estructuras entregaban los nombres. En 2 000 documentos limpios (oráculo) la regla no alerta
 ninguno. Paridad Python/Rust: 2 406 casos, 0 distintos.

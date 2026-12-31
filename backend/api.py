@@ -1017,8 +1017,11 @@ class Api:
         """El portapapeles también es una salida: la misma verificación, y sólo si pasa se copia.
 
         `copied`: el backend lo copió. `approved` sin `copied`: no hay portapapeles nativo y la interfaz
-        puede copiar ese mismo texto. Bloqueo, alerta pendiente o error: no se copia nada."""
-        findings = guard.scan(text or "", whitelist=(options or {}).get("whitelist"))
+        puede copiar ese mismo texto. Bloqueo, alerta pendiente o error: no se copia nada.
+        `options["document"]` ({id} o {ids}): el documento copiado, para cruzar los nombres del original."""
+        document = (options or {}).get("document")
+        source = self._source_text(document) if isinstance(document, dict) else None
+        findings = guard.scan(text or "", source, whitelist=(options or {}).get("whitelist"))
         if guard.verdict(findings) != "pass":
             return _guard_blocked({**guard.summary(findings), "where": ["clipboard"],
                                    "alerts": [f.public() for f in findings]})

@@ -40,7 +40,8 @@ PIECES = ["Paciente: ", "RUT ", "13.775.513-0", "137755130", "+56 9 8765 4321", 
           "renata contreras rodríguez", " — Insuficiencia cardíaca ", "Cama 39.\n", "Acompaña su esposo ",
           "Nombre: ", "CAMA 2: AGUSTINA PÉREZ, ",
           "rosa gutiérrez figueroa — Neumonía grave\n", "renata contreras — Fractura de cadera\n",
-          "luis tapia kamau — Infección urinaria "]
+          "luis tapia kamau — Infección urinaria ", "Cama 1: 54 años, ", "F 54 años | ", "54a, ",
+          "Mujer 61 años: "]
 
 
 def cases(n: int) -> list[dict]:
@@ -52,7 +53,10 @@ def cases(n: int) -> list[dict]:
     rnd = random.Random(20261231)
     for i in range(n * 4):
         text = "".join(rnd.choice(PIECES) for _ in range(rnd.randint(2, 14)))
-        out.append({"id": f"mut-{i}", "text": text, "source": rnd.choice(["", text, "Paciente: Renata Flores"]),
+        out.append({"id": f"mut-{i}", "text": text,
+                    "source": rnd.choice(["", text, "Paciente: Renata Flores",
+                                          "Entrega de turno\nrenata contreras — Fractura de cadera\n"
+                                          "luis tapia kamau — Neumonía grave\n"]),
                     "whitelist": rnd.choice([[], ["Wanjiru Kamau"], ["Flores"], ["775"], ["13.775.513-0"],
                                              ["org"], ["1377551300"], ["REF137755130"],
                                              ["137755130@example.org"]])})
