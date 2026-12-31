@@ -7,9 +7,12 @@ parte oculta del archivo) debe bloquearse; el anonimizado correcto, no. Los dato
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import logging
 import re
+import sys
+import types
 import zipfile
 
 import pytest
@@ -523,3 +526,106 @@ Dg: Insuficiencia cardíaca.
 """
     assert not [f for f in guard.scan(rows) if f.rule == "bed_line"]
     assert guard.verdict(guard.scan(rows)) == "pass"
+
+
+# --- Entregas de turno por estructura (revisión de Codex b725596). Datos inventados. ---------------
+REC_NAMES = ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+             "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"]
+REC_RUTS = ["12.188.838-6", "17.947.574-K", "19.683.493-1", "21.038.164-3", "18.358.455-3"]
+REC_DX = ["Colecistitis aguda litiásica", "Insuficiencia cardíaca", "Fractura de radio distal",
+          "Infección urinaria baja", "Neumonía adquirida en la comunidad"]
+
+
+def _rec_each():
+    return enumerate(zip(REC_NAMES, REC_RUTS, REC_DX, strict=True))
+
+
+def _rec_rows(fmt) -> str:
+    return "entrega de turno · Sala 3\n" + "".join(fmt(i + 1, n, r, d) for i, (n, r, d) in _rec_each())
+
+
+def _split(n: str) -> str:
+    p = n.split()
+    return " ".join(p[:2]) + "\n" + " ".join(p[2:])
+
+
+REC_VARIANTS = {
+    "coma": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}: {n}, RUT {r}. Dg: {d}.\n"),
+    "sin RUT": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}: {n}. Dg: {d}.\n"),
+    "sin separador": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i} {n} RUT {r} Dg {d}\n"),
+    "punto y coma": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}; {n}; RUT {r}; Dg: {d}\n"),
+    "viñeta": lambda: _rec_rows(lambda i, n, r, d: f"- Cama {i}: {n}, RUT {r}. Dg: {d}.\n"),
+    "numerada": lambda: _rec_rows(lambda i, n, r, d: f"{i}. Cama {i}: {n}, RUT {r}. Dg: {d}.\n"),
+    "salto antes": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}:\n{n}, RUT {r}. Dg: {d}.\n"),
+    "salto después": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}: {n}\nRUT {r}\nDg: {d}\n"),
+    "nombre partido": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}: {_split(n)}, RUT {r}. Dg: {d}.\n"),
+    "tabla": lambda: _rec_rows(lambda i, n, r, d: f"| Cama {i} | {n} | RUT {r} | {d} |\n"),
+    "tabla con encabezado": lambda: "| Cama | Paciente | RUT | Diagnóstico |\n|---|---|---|---|\n" + "".join(
+        f"| {i + 1} | {n} | {r} | {d} |\n" for i, (n, r, d) in _rec_each()),
+    "tabulador": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}\t{n}\t{r}\t{d}\n"),
+    "punto medio": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i} · {n} · RUT {r} · Dg: {d}\n"),
+    "unicode": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}：{n} — RUT {r} • Dg： {d}\n"),
+    "espacio duro": lambda: _rec_rows(
+        lambda i, n, r, d: f"Cama\u00a0{i}:\u00a0{n.replace(' ', chr(0xa0))},\u00a0RUT {r}. Dg: {d}.\n"),
+    "una línea": lambda: "entrega de turno: " + " ".join(
+        f"Cama {i + 1}: {n}, RUT {r}, Dg: {d}." for i, (n, r, d) in _rec_each()),
+    "OCR": lambda: _rec_rows(
+        lambda i, n, r, d: f"Carna {'l' if i == 1 else i}: {n.replace('m', 'rn')}, RUT {r}. Dg: {d}.\n"),
+    "habitación": lambda: _rec_rows(lambda i, n, r, d: f"Hab. {200 + i}: {n}, RUT {r}. Dg: {d}.\n"),
+    "paciente N": lambda: _rec_rows(lambda i, n, r, d: f"Paciente {i}: {n}, RUT {r}. Dg: {d}.\n"),
+    "cubículo": lambda: _rec_rows(lambda i, n, r, d: f"Cubículo {i} — {n} — {d}\n"),
+    "sin cama": lambda: _rec_rows(lambda i, n, r, d: f"{n}, RUT {r}. Dg: {d}.\n"),
+    "sin cama ni RUT": lambda: _rec_rows(lambda i, n, r, d: f"{n} — {d}\n"),
+}
+
+
+def _rec_leaked(text: str) -> bool:
+    low = " ".join(text.lower().split())
+    return any(n in low or n.replace("m", "rn") in low for n in REC_NAMES)
+
+
+@pytest.mark.parametrize("variant", REC_VARIANTS)
+def test_a_shift_handover_is_never_delivered_in_any_structure(variant, tmp_path, monkeypatch):
+    """Procesar, exportar a TXT, Markdown, JSON, DOCX y PDF, releer, y copiar al portapapeles: ningún
+    nombre sale. Región CL, sin NER, sin edición ni excepciones."""
+    from api import Api
+
+    source = REC_VARIANTS[variant]()
+    api = Api()
+    res = api.process_text(source, {"region": "CL"})
+    text = res["result"]["text"]
+    doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": False, "meta": res["result"]}
+    for fmt in ["txt", "md", "json", "docx"]:
+        target = tmp_path / f"turno-{len(fmt)}.{fmt}"
+        out = api.export_document(target, doc, fmt, {})
+        if out.get("ok"):
+            parts, _, _ = file_guard.parts(fmt, target.read_bytes())
+            assert not _rec_leaked("\n".join(t for _, t in parts)), (variant, fmt)
+        else:
+            assert out["error"] in ("privacy_check_failed", "privacy_review_required"), (variant, fmt, out)
+            assert not target.exists()
+    if importlib.util.find_spec("pypdfium2") and importlib.util.find_spec("reportlab") and _rec_leaked(text):
+        # PDF: el mismo texto con fuga en un PDF (una línea por renglón) no se entrega
+        lines = [ln.replace("：", ":") for ln in text.splitlines() if ln.strip()]
+        assert file_guard.inspect("pdf", _pdf(lines)).verdict != "pass", variant
+    copied: list[str] = []
+    monkeypatch.setitem(sys.modules, "pyperclip", types.SimpleNamespace(copy=copied.append))
+    out = api.copy_to_clipboard(text, {})
+    assert not (out.get("ok") and _rec_leaked("\n".join(copied))), variant
+
+
+def test_shift_records_without_names_and_clinical_prose_do_not_alert():
+    """Control de falsas alarmas de la regla por estructura."""
+    clean = """Indicación: Amoxicilina 500 mg cada 8 horas. Nota: Escala de Barthel 85. Cama 39.
+Acompaña su esposo [X].
+Cama 2: libre.
+Hab. 204: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Neumonía adquirida en la comunidad.
+| 1 | [PACIENTE_2] | [RUN_CL_2] | Fractura de cadera |
+Paciente 3: Insuficiencia cardíaca descompensada, en tratamiento.
+Cubículo 4 — libre
+Control de signos vitales — cada 4 horas
+Dolor abdominal — Colecistitis aguda
+Fiebre persistente — Neumonía grave
+"""
+    found = [f for f in guard.scan(clean) if f.rule.startswith("record")]
+    assert not found, [(f.rule, clean[f.start:f.end]) for f in found]

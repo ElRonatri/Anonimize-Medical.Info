@@ -244,7 +244,8 @@ _BED_RE = re.compile(
     rf"(?P<name>{_BED_WORD}(?:(?:[ \t]+|[ \t]*\n[ \t]*){_BED_WORD}){{1,5}})"
     rf"(?=[ \t]*(?:[,;·|/\-–:.()\[]|\n|$|{_BED_STOP}(?![{_BED_L}])))")
 _BED_STATES = frozenset("libre libres disponible ocupada estable estables pendiente pendientes cambios "
-                        "novedad novedades aislamiento bloqueada vacia reservada limpieza".split())
+                        "novedad novedades aislamiento bloqueada vacia reservada limpieza entrega turno "
+                        "resumen sala servicio unidad".split())
 
 
 def _clinical_words() -> frozenset[str]:
@@ -260,7 +261,8 @@ def _clinical_words() -> frozenset[str]:
     return frozenset(words)
 
 
-_BED_REJECT = _COMMON | _BED_STATES | _clinical_words()
+_CLINICAL = _clinical_words()
+_BED_REJECT = _COMMON | _BED_STATES | _CLINICAL
 
 
 def _bed_lines(c: _Collector, text: str) -> None:
@@ -269,6 +271,150 @@ def _bed_lines(c: _Collector, text: str) -> None:
         if words[0] in _BED_REJECT or all(w in _BED_REJECT for w in words):
             continue  # fila sin nombre: diagnóstico o estado de la cama
         c.add("NAME", "bed_line", CRITICAL, m.start("name"), m.end("name"))
+
+
+# Registros de pacientes, por estructura (revisión de Codex b725596): no depende de un separador
+# concreto. Cada fila se corta en campos por cualquier signo (ASCII o Unicode), tabulador, dos o más
+# espacios o una palabra de campo («RUT», «Dg»…). El primer campo de palabras es el nombre si la fila:
+#   a) empieza con una clave de registro y un número («Cama 1», «Hab. 204», «Cubículo 3»,
+#      «Paciente 2:», también con OCR: «Carna l»), aunque esté a mitad de línea tras «.», «;» o «|»;
+#   b) tiene un identificador (RUT/RUN, un número con dígito verificador o su marcador);
+#   c) sin ninguna de las dos, forma una lista: dos o más filas seguidas «nombre — diagnóstico»
+#      (alerta a revisar, no crítica).
+# El campo se descarta si empieza con una palabra común, un estado de la cama o un término clínico.
+_REC_STRONG = frozenset({"cama", "box", "pieza", "camilla", "bed", "hab", "habitacion", "cubiculo", "cub", "cupo"})
+_REC_WEAK = frozenset({"paciente", "pac", "pcte", "pte", "usuario", "usuaria", "sala"})
+_REC_LABELS = frozenset({"nombre", "paciente", "pcte", "pte", "usuario", "usuaria", "nombres"})
+_REC_HEAD_RE = re.compile(rf"(?<!\w)(?P<key>[{_BED_L}]{{2,11}})\.?[ \t\u00a0]*(?:n[°º.]?[ \t\u00a0]*)?"
+                          rf"(?P<num>[\dlIoO]{{1,4}})[a-z]?(?!\w)(?P<sep>[^\w\n]*)", re.I)
+_REC_FIELD_SEP_RE = re.compile(rf"[^\w\s'’\-]+|(?<!\w)-(?!\w)|\t|\s{{2,}}|(?<!\w){_BED_STOP}(?!\w)", re.I)
+_REC_WORD_RE = re.compile(rf"[{_BED_L}][{_BED_L}'’\-]*")
+_REC_ID_RE = re.compile(r"(?<!\w)(?:rut|run|ci|dni)(?!\w)|\d{1,2}\.?\d{3}\.?\d{3}\s*-\s*[\dkK](?!\w)"
+                        r"|\[(?:RUN|RUT|DNI|CI|ID|PASAPORTE|FICHA|NHC)\w*\]", re.I)
+_REC_PREFIX_RE = re.compile(r"[^\w\n]*(?:\d{1,3}[.)][^\w\n]*)?")
+
+
+def _rec_key_ok(key: str, num: str, sep: str) -> bool:
+    k = _plain(key)
+    strong = k in _REC_STRONG or (len(k) >= 4 and _edit1(k, "cama"))
+    if not (strong or k in _REC_WEAK):
+        return False
+    if not any(ch.isdigit() for ch in num) and not strong:
+        return False  # «l» u «O» por 1 y 0 sólo tras una clave clara
+    return strong or any(ch in sep for ch in ":-–—|·;=")
+
+
+def _rec_candidate(text: str, start: int, end: int) -> tuple[int, int, int] | None:
+    """(inicio, fin, índice del campo) del primer campo de palabras entre start y end, o None."""
+    pos, index = start, 0
+    bounds = [(m.start(), m.end()) for m in _REC_FIELD_SEP_RE.finditer(text, start, end)] + [(end, end)]
+    for a, b in bounds:
+        raw = text[pos:a]
+        lead = len(raw) - len(raw.lstrip())
+        field = raw.strip()
+        fs = pos + lead
+        pos = b
+        if not field or not any(ch.isalpha() for ch in field):
+            continue
+        words = field.split()
+        if len(words) == 1 and _plain(words[0]) in _REC_LABELS:
+            index += 1
+            continue
+        if not 2 <= len(words) <= 6 or not all(_REC_WORD_RE.fullmatch(w) for w in words):
+            return None
+        plain = [_plain(w) for w in words]
+        if plain[0] in _BED_REJECT or all(w in _BED_REJECT for w in plain):
+            return None
+        if any(w in _REC_STRONG or w in _REC_WEAK for w in plain):
+            return None
+        return fs, fs + len(field), index
+    return None
+
+
+def _rec_heads(text: str, line_start: int, line_end: int) -> list[re.Match[str]]:
+    heads = []
+    for m in _REC_HEAD_RE.finditer(text, line_start, line_end):
+        if not _rec_key_ok(m.group("key"), m.group("num"), m.group("sep")):
+            continue
+        before = text[line_start:m.start()]
+        if _REC_PREFIX_RE.fullmatch(before) or before.rstrip()[-1:] in (".", ";", "|", "·", "•"):
+            heads.append(m)
+    return heads
+
+
+def _records(c: _Collector, text: str) -> None:
+    lines = []
+    pos = 0
+    for line in text.split("\n"):
+        lines.append((pos, pos + len(line)))
+        pos += len(line) + 1
+    listing: list[tuple[int, int] | None] = []
+    for i, (ls, le) in enumerate(lines):
+        heads = _rec_heads(text, ls, le)
+        found = False
+        for h, head in enumerate(heads):
+            seg_end = heads[h + 1].start() if h + 1 < len(heads) else le
+            seg_start = head.end()
+            alone = _REC_PREFIX_RE.fullmatch(text[ls:head.start()]) and "." not in head.group("sep")
+            if alone and not text[seg_start:seg_end].strip(" \t\u00a0*_:-–—|·•"):
+                # «Cama 1:» sola en su línea: el registro sigue en la siguiente línea con texto
+                for ns, ne in lines[i + 1:i + 4]:
+                    if text[ns:ne].strip(" \t\u00a0*_-•"):
+                        if not _rec_heads(text, ns, ne):
+                            seg_start, seg_end = ns, ne
+                        break
+            cand = _rec_candidate(text, seg_start, seg_end)
+            if cand:
+                c.add("NAME", "record_name", CRITICAL, cand[0], cand[1])
+            found = True
+        if found:
+            listing.append(None)
+            continue
+        cand = _rec_candidate(text, ls, le)
+        if cand and _REC_ID_RE.search(text, ls, le):
+            c.add("NAME", "record_name", CRITICAL, cand[0], cand[1])
+            listing.append(None)
+            continue
+        listed = None
+        if cand and cand[2] == 0:
+            rest = _REC_FIELD_SEP_RE.split(text[cand[1]:le])
+            if any(f.split() and _plain(f.split()[0]) in _CLINICAL for f in rest):
+                listed = (cand[0], cand[1])
+        listing.append(listed)
+    for i, item in enumerate(listing):
+        near = [listing[j] for j in (i - 1, i + 1) if 0 <= j < len(listing)]
+        if item and any(near):
+            c.add("NAME", "record_list", REVIEW, item[0], item[1])
+    _inline_list(c, text, lines)
+
+
+_INLINE_SEP_RE = re.compile(r"\s(?:—|–|-|·|•|\||;)\s")
+
+
+def _inline_list(c: _Collector, text: str, lines: list[tuple[int, int]]) -> None:
+    """La misma lista unida en un párrafo: «… nombre — Dg … nombre — Dg …». Con tres o más
+    separadores iguales seguidos de un término clínico, las 2 a 4 palabras previas a cada uno que no
+    son comunes ni clínicas son un nombre a revisar."""
+    for ls, le in lines:
+        seps = list(_INLINE_SEP_RE.finditer(text, ls, le))
+        for sep in sorted({m.group().strip() for m in seps}):
+            hits = []
+            for m in (x for x in seps if x.group().strip() == sep):
+                after = _REC_WORD_RE.match(text, m.end())
+                if not after or _plain(after.group()) not in _CLINICAL:
+                    continue
+                words = list(_REC_WORD_RE.finditer(text, ls, m.start()))
+                run = []
+                for w in reversed(words[-4:]):
+                    gap_end = run[-1].start() if run else m.start()
+                    if _plain(w.group()) in _BED_REJECT or text[w.end():gap_end].strip():
+                        break
+                    run.append(w)
+                if len(run) >= 2:
+                    hits.append((run[-1].start(), run[0].end()))
+            if len(hits) >= 3:
+                for a, b in hits:
+                    c.add("NAME", "record_list", REVIEW, a, b)
 
 
 _HONORIFIC_RE = re.compile(rf"(?<![\w])(?:Sr|Sra|Srta|Don|Doña|Mr|Mrs|Ms)\.?[ \t]+(?P<name>[{_UP}][{_LO}'’\-]+"
@@ -456,6 +602,7 @@ def scan(text: str, source: str | None = None, *, where: str = "text",
         _context_ocr(c, text)
         _honorifics(c, text)
         _bed_lines(c, text)
+        _records(c, text)
         _numbers(c, text)
         if source:
             _source_names(c, text, source)

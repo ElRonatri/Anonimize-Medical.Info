@@ -525,10 +525,17 @@ static BED_RE: LazyLock<Regex> = LazyLock::new(|| {
 static BED_REJECT: LazyLock<HashSet<String>> = LazyLock::new(|| {
     let mut words: HashSet<String> = COMMON.iter().cloned().collect();
     words.extend(
-        "libre libres disponible ocupada estable estables pendiente pendientes cambios novedad novedades aislamiento bloqueada vacia reservada limpieza"
+        "libre libres disponible ocupada estable estables pendiente pendientes cambios novedad novedades aislamiento bloqueada vacia reservada limpieza entrega turno resumen sala servicio unidad"
             .split_whitespace()
             .map(plain),
     );
+    words.extend(CLINICAL.iter().cloned());
+    words
+});
+
+/// Léxico clínico de las reglas (data/clinical_terms.txt) sin los epónimos.
+static CLINICAL: LazyLock<HashSet<String>> = LazyLock::new(|| {
+    let mut words = HashSet::new();
     let mut skip = false;
     for line in include_str!("../../../backend/anonymizer/data/clinical_terms.txt").lines() {
         if line.starts_with("# ---") {
@@ -540,6 +547,217 @@ static BED_REJECT: LazyLock<HashSet<String>> = LazyLock::new(|| {
     }
     words
 });
+
+// Registros de pacientes por estructura (como `_records` de Python): no depende de un separador
+// concreto. Ver el comentario de Python para las tres formas (clave y número, identificador, lista).
+const REC_STRONG: &[&str] = &["cama", "box", "pieza", "camilla", "bed", "hab", "habitacion", "cubiculo", "cub", "cupo"];
+const REC_WEAK: &[&str] = &["paciente", "pac", "pcte", "pte", "usuario", "usuaria", "sala"];
+const REC_LABELS: &[&str] = &["nombre", "paciente", "pcte", "pte", "usuario", "usuaria", "nombres"];
+const BED_STOP: &str = r"(?:rut|run|ci|dni|ficha|cama|box|pieza|camilla|bed|dg|dx|diag|diagn[oó]sticos?|motivo|plan|edad|sexo|alergias?|obs|observaciones|indicaciones|evoluci[oó]n|estado|tto|tratamiento|ingreso|antecedentes)";
+static REC_HEAD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(&format!(
+        r"(?i)(?<!\w)(?P<key>[{UP}{LO}]{{2,11}})\.?[ \t\u{{a0}}]*(?:n[°º.]?[ \t\u{{a0}}]*)?(?P<num>[\dlIoO]{{1,4}})[a-z]?(?!\w)(?P<sep>[^\w\n]*)"
+    ))
+});
+static REC_FIELD_SEP_RE: LazyLock<Regex> =
+    LazyLock::new(|| rx(&format!(r"(?i)[^\w\s'’\-]+|(?<!\w)-(?!\w)|\t|\s{{2,}}|(?<!\w){BED_STOP}(?!\w)")));
+static REC_WORD_RE: LazyLock<Regex> = LazyLock::new(|| rx(&format!(r"[{UP}{LO}][{UP}{LO}'’\-]*")));
+static REC_WORD_FULL_RE: LazyLock<Regex> = LazyLock::new(|| rx(&format!(r"^[{UP}{LO}][{UP}{LO}'’\-]*$")));
+static REC_ID_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?i)(?<!\w)(?:rut|run|ci|dni)(?!\w)|\d{1,2}\.?\d{3}\.?\d{3}\s*-\s*[\dkK](?!\w)|\[(?:RUN|RUT|DNI|CI|ID|PASAPORTE|FICHA|NHC)\w*\]")
+});
+static REC_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"^[^\w\n]*(?:\d{1,3}[.)][^\w\n]*)?$"));
+static INLINE_SEP_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"\s(?:—|–|-|·|•|\||;)\s"));
+
+/// Coincidencias en `s[pos..end]`, viendo lo anterior a `pos` (como `finditer(s, pos, end)`).
+fn matches_in<'t>(re: &Regex, s: &'t str, pos: usize, end: usize) -> Vec<fancy_regex::Captures<'t>> {
+    let hay = &s[..end];
+    let mut out = vec![];
+    let mut at = pos;
+    while at <= end {
+        let Ok(Some(caps)) = re.captures_from_pos(hay, at) else { break };
+        let m = caps.get(0).expect("match");
+        at = if m.end() > m.start() { m.end() } else { m.end() + hay[m.end()..].chars().next().map_or(1, char::len_utf8) };
+        out.push(caps);
+    }
+    out
+}
+
+fn rec_key_ok(key: &str, num: &str, sep: &str) -> bool {
+    let k = plain(key);
+    let kc: Vec<char> = k.chars().collect();
+    let strong = REC_STRONG.contains(&k.as_str()) || (kc.len() >= 4 && edit1(&kc, &['c', 'a', 'm', 'a']));
+    if !(strong || REC_WEAK.contains(&k.as_str())) {
+        return false;
+    }
+    if !num.chars().any(|c| c.is_numeric()) && !strong {
+        return false;
+    }
+    strong || sep.chars().any(|c| ":-–—|·;=".contains(c))
+}
+
+/// (inicio, fin, índice del campo) en bytes del primer campo de palabras de `s[start..end]`.
+fn rec_candidate(s: &str, start: usize, end: usize) -> Option<(usize, usize, usize)> {
+    let mut bounds: Vec<(usize, usize)> = matches_in(&REC_FIELD_SEP_RE, s, start, end)
+        .iter()
+        .map(|c| {
+            let m = c.get(0).expect("match");
+            (m.start(), m.end())
+        })
+        .collect();
+    bounds.push((end, end));
+    let (mut pos, mut index) = (start, 0);
+    for (a, b) in bounds {
+        let raw = &s[pos..a];
+        let fs = pos + (raw.len() - raw.trim_start().len());
+        let field = raw.trim();
+        pos = b;
+        if field.is_empty() || !field.chars().any(char::is_alphabetic) {
+            continue;
+        }
+        let words: Vec<&str> = field.split_whitespace().collect();
+        if words.len() == 1 && REC_LABELS.contains(&plain(words[0]).as_str()) {
+            index += 1;
+            continue;
+        }
+        if !(2..=6).contains(&words.len()) || !words.iter().all(|w| REC_WORD_FULL_RE.is_match(w).unwrap_or(false)) {
+            return None;
+        }
+        let p: Vec<String> = words.iter().map(|w| plain(w)).collect();
+        if BED_REJECT.contains(&p[0]) || p.iter().all(|w| BED_REJECT.contains(w)) {
+            return None;
+        }
+        if p.iter().any(|w| REC_STRONG.contains(&w.as_str()) || REC_WEAK.contains(&w.as_str())) {
+            return None;
+        }
+        return Some((fs, fs + field.len(), index));
+    }
+    None
+}
+
+fn rec_heads<'t>(s: &'t str, ls: usize, le: usize) -> Vec<fancy_regex::Captures<'t>> {
+    matches_in(&REC_HEAD_RE, s, ls, le)
+        .into_iter()
+        .filter(|m| {
+            let g = |n: &str| m.name(n).map_or("", |x| x.as_str());
+            if !rec_key_ok(g("key"), g("num"), g("sep")) {
+                return false;
+            }
+            let before = &s[ls..m.get(0).expect("match").start()];
+            REC_PREFIX_RE.is_match(before).unwrap_or(false)
+                || before.trim_end().chars().last().is_some_and(|c| ".;|·•".contains(c))
+        })
+        .collect()
+}
+
+fn records(c: &mut Collector, t: &Text) {
+    let s = t.s;
+    let mut lines = vec![];
+    let mut pos = 0;
+    for line in s.split('\n') {
+        lines.push((pos, pos + line.len()));
+        pos += line.len() + 1;
+    }
+    let strip_cont = |x: &str| x.trim_matches(|ch: char| " \t\u{a0}*_:-–—|·•".contains(ch)).to_string();
+    let mut listing: Vec<Option<(usize, usize)>> = vec![];
+    for (i, &(ls, le)) in lines.iter().enumerate() {
+        let heads = rec_heads(s, ls, le);
+        for (h, head) in heads.iter().enumerate() {
+            let m0 = head.get(0).expect("match");
+            let mut seg_end = heads.get(h + 1).map_or(le, |n| n.get(0).expect("match").start());
+            let mut seg_start = m0.end();
+            let alone = REC_PREFIX_RE.is_match(&s[ls..m0.start()]).unwrap_or(false)
+                && !head.name("sep").map_or("", |x| x.as_str()).contains('.');
+            if alone && strip_cont(&s[seg_start..seg_end]).is_empty() {
+                for &(ns, ne) in lines.iter().skip(i + 1).take(3) {
+                    if !s[ns..ne].trim_matches(|ch: char| " \t\u{a0}*_-•".contains(ch)).is_empty() {
+                        if rec_heads(s, ns, ne).is_empty() {
+                            (seg_start, seg_end) = (ns, ne);
+                        }
+                        break;
+                    }
+                }
+            }
+            if let Some((a, b, _)) = rec_candidate(s, seg_start, seg_end) {
+                c.add("NAME", "record_name", CRITICAL, t.ch(a), t.ch(b));
+            }
+        }
+        if !heads.is_empty() {
+            listing.push(None);
+            continue;
+        }
+        let cand = rec_candidate(s, ls, le);
+        if let Some((a, b, _)) = cand {
+            if !matches_in(&REC_ID_RE, s, ls, le).is_empty() {
+                c.add("NAME", "record_name", CRITICAL, t.ch(a), t.ch(b));
+                listing.push(None);
+                continue;
+            }
+        }
+        let mut listed = None;
+        if let Some((a, b, 0)) = cand {
+            let rest = &s[b..le];
+            let clinical = REC_FIELD_SEP_RE
+                .split(rest)
+                .map_while(Result::ok)
+                .any(|f| f.split_whitespace().next().is_some_and(|w| CLINICAL.contains(&plain(w))));
+            if clinical {
+                listed = Some((a, b));
+            }
+        }
+        listing.push(listed);
+    }
+    for i in 0..listing.len() {
+        let near = [i.checked_sub(1), Some(i + 1)].into_iter().flatten().any(|j| listing.get(j).is_some_and(Option::is_some));
+        if let Some((a, b)) = listing[i] {
+            if near {
+                c.add("NAME", "record_list", REVIEW, t.ch(a), t.ch(b));
+            }
+        }
+    }
+    inline_list(c, t, &lines);
+}
+
+/// La misma lista unida en un párrafo (como `_inline_list` de Python).
+fn inline_list(c: &mut Collector, t: &Text, lines: &[(usize, usize)]) {
+    let s = t.s;
+    for &(ls, le) in lines {
+        let seps = matches_in(&INLINE_SEP_RE, s, ls, le);
+        let kinds: BTreeSet<String> = seps.iter().map(|m| m.get(0).expect("match").as_str().trim().to_string()).collect();
+        for kind in kinds {
+            let mut hits = vec![];
+            for m in seps.iter().map(|x| x.get(0).expect("match")).filter(|m| m.as_str().trim() == kind) {
+                let after = REC_WORD_RE.find_from_pos(s, m.end()).ok().flatten().filter(|w| w.start() == m.end());
+                if !after.is_some_and(|w| CLINICAL.contains(&plain(w.as_str()))) {
+                    continue;
+                }
+                let words: Vec<(usize, usize, String)> = matches_in(&REC_WORD_RE, s, ls, m.start())
+                    .iter()
+                    .map(|c| {
+                        let w = c.get(0).expect("match");
+                        (w.start(), w.end(), plain(w.as_str()))
+                    })
+                    .collect();
+                let mut run: Vec<(usize, usize)> = vec![];
+                for (ws, we, wp) in words.iter().rev().take(4) {
+                    let gap_end = run.last().map_or(m.start(), |r| r.0);
+                    if BED_REJECT.contains(wp) || !s[*we..gap_end].trim().is_empty() {
+                        break;
+                    }
+                    run.push((*ws, *we));
+                }
+                if run.len() >= 2 {
+                    hits.push((run[run.len() - 1].0, run[0].1));
+                }
+            }
+            if hits.len() >= 3 {
+                for (a, b) in hits {
+                    c.add("NAME", "record_list", REVIEW, t.ch(a), t.ch(b));
+                }
+            }
+        }
+    }
+}
 
 fn bed_lines(c: &mut Collector, t: &Text) {
     for caps in captures_all(&BED_RE, t.s) {
@@ -756,6 +974,7 @@ pub fn scan(text: &str, source: Option<&str>, r#where: &str, whitelist: &[String
         context_ocr(&mut c, &t);
         honorifics(&mut c, &t);
         bed_lines(&mut c, &t);
+        records(&mut c, &t);
         numbers(&mut c, &t);
         if let Some(src) = source.filter(|s| !s.is_empty()) {
             source_names(&mut c, &t, src);

@@ -28,6 +28,9 @@ static DOCX_ALLOWED: LazyLock<Regex> = LazyLock::new(|| {
 });
 static XML_BREAK: LazyLock<Regex> =
     LazyLock::new(|| fancy(r"</w:p>|<w:br/>|<w:tab/>|</w:tc>").expect("regex"));
+// Una fila de tabla es una línea con sus celdas separadas por «|» (como `_xml_text` de Python).
+static XML_CELL: LazyLock<Regex> = LazyLock::new(|| fancy(r"</w:p>\s*</w:tc>").expect("regex"));
+static XML_ROW: LazyLock<Regex> = LazyLock::new(|| fancy(r"</w:tr>").expect("regex"));
 static XML_TAG: LazyLock<Regex> = LazyLock::new(|| fancy(r"<[^>]+>").expect("regex"));
 
 /// (dónde, texto) de cada parte revisable.
@@ -121,7 +124,9 @@ fn unescape(s: &str) -> String {
 }
 
 fn xml_text(xml: &str) -> String {
-    let broken = XML_BREAK.replace_all(xml, "\n");
+    let cells = XML_CELL.replace_all(xml, " | ");
+    let rows = XML_ROW.replace_all(&cells, "\n");
+    let broken = XML_BREAK.replace_all(&rows, "\n");
     unescape(&XML_TAG.replace_all(&broken, " "))
 }
 
