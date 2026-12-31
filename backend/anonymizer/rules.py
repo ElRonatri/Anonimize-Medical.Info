@@ -194,8 +194,8 @@ LABEL_RULES: tuple[LabelRule, ...] = (
 )
 
 _NUMBER_MARK = r"(?:\s*(?:n[°º]|no\.|nro\.?|núm\.?|num\.?|#))?"
-_SEP_REQUIRED = _NUMBER_MARK + r"\s*(?:[:：](?:\s*\|)?|\|)\s*"
-_SEP_OPTIONAL = _NUMBER_MARK + r"\s*(?:[:：#,](?:\s*\|)?|\||-\s|\s)\s*"  # "," : OCR de ":"
+_SEP_REQUIRED = _NUMBER_MARK + r"\s*(?:[:：=](?:\s*\|)?|\|)\s*"
+_SEP_OPTIONAL = _NUMBER_MARK + r"\s*(?:[:：=#,](?:\s*\|)?|\||-\s|\s)\s*"  # "," : OCR de ":"
 
 
 def _alternation(labels: Iterable[str]) -> str:
@@ -250,9 +250,9 @@ _ALL_LABELS = (PATIENT_LABELS + PROFESSIONAL_LABELS + PERSON_LABELS + RECORD_LAB
                + ID_LABELS_STRONG + ID_LABELS_WEAK + BIRTH_LABELS + PHONE_LABELS
                + ADDRESS_LABELS + EMAIL_LABELS + STOP_LABELS)
 
-# Corta el valor al comenzar otra etiqueta "Etiqueta:" en la misma línea.
+# Corta el valor al comenzar otra etiqueta "Etiqueta:" o "Etiqueta=" en la misma línea.
 NEXT_LABEL_RE = re.compile(
-    rf"(?<![\w])(?:{_alternation(_ALL_LABELS)})(?![\w]){_NUMBER_MARK}\s*[:：]", re.IGNORECASE)
+    rf"(?<![\w])(?:{_alternation(_ALL_LABELS)})(?![\w]){_NUMBER_MARK}\s*[:：=]", re.IGNORECASE)
 VALUE_STOP_RE = re.compile(r"\s{3,}|\t|\||;|\s+-\s+")
 
 # --------------------------------------------------------------------------- patrones
