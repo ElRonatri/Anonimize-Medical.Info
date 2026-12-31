@@ -1,16 +1,17 @@
 ESTADO: NO_FUSIONAR
 
-# Revisión acumulativa de los PR #20 a #24
+# Revisión acumulativa de los PR #20 a #25
 
-Base main 4e0ad8f. GitHub indica MERGEABLE para ambos PR. En cada uno pasaron diez checks y se omitieron las dos compilaciones Windows. Las reproducciones locales se hicieron en Python con datos sintéticos, región CL, sin NER ni excepciones y sin editar los resultados.
+Base main 4e0ad8f. GitHub indica MERGEABLE para los PR #20 y #21. En cada uno pasaron diez checks y se omitieron las dos compilaciones Windows. Las reproducciones locales se hicieron en Python con datos sintéticos, región CL, sin NER ni excepciones y sin editar los resultados.
 
-- [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye 4b70ee3 del #20.
+- [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye 2b7dac9 del #20.
 
 ## PR #20 · Segunda capa de privacidad
 
-Última revisión: 4b70ee3 frente a 94eaf79. NO_FUSIONAR.
+Última revisión: 2b7dac9 frente a 4b70ee3. NO_FUSIONAR.
 
-- [ ] backend/anonymizer/guard.py:343 — Fuga crítica cuando el diagnóstico precede al nombre dentro del segmento analizado. Reproducir con encabezado «Entrega de turno», cinco filas de REC_NAMES y REC_DX de tests/test_guard.py y las 24 permutaciones de C («Cama {i}»), N (nombre), D (diagnóstico) y E («54 años»), separadas por « | ». Fallan CDEN, CDNE, CEDN, DENC, DNCE, DNEC, ECDN y EDNC. En ambos PR se autorizó la copia con el documento original y se releyeron los cinco nombres en cada uno de los 32 archivos afectados por rama (TXT, Markdown, JSON y DOCX). En #21 las ocho variantes mostraron verde. _rec_candidate termina al rechazar un campo clínico antes de examinar los siguientes. Evaluar los campos restantes dentro del mismo registro, sin mezclar camas. Añadir las 24 permutaciones y controles sin nombres a Python y Rust (rust/core/src/guard.rs:611). No se usó el portapapeles real.
+- [ ] backend/anonymizer/guard.py:356 — Fuga crítica con diagnóstico codificado. Repetir la prueba de las 24 permutaciones con encabezado «Entrega de turno», cinco filas de REC_NAMES de tests/test_guard.py y campos separados por « | ». Usar C = Cama {i}, D = J18.9, E = 54 años y N = nombre. El código CIE-10 interrumpe la búsqueda del nombre en CDNE, CDEN, CEDN, DNCE, DNEC, DENC, ECDN y EDNC. En ambas ramas se autoriza la copia y los cinco nombres permanecen en los 32 archivos releídos por rama (TXT, Markdown, JSON y DOCX). El #21 indica verde. Examinar todos los campos del registro aunque uno no sea candidato a nombre. Probar códigos clínicos variados y controles sin nombres en Python y Rust (rust/core/src/guard.rs:614). Copia simulada con documento original.
+- [x] backend/anonymizer/guard.py:351 — Con los diagnósticos escritos de REC_DX, los dos PR detuvieron las cuatro exportaciones y la copia en los 24 órdenes anteriores. Pasaron 190 pruebas locales de verificación, semáforo y métricas en #21.
 - [x] backend/anonymizer/guard.py:340 — Las dos variantes anteriores con edad y nombre sin puntuación ya se detienen en ambos PR, incluida la autorización de copia.
 - [x] backend/anonymizer/guard.py:378 — «{nombre} | Cama {i} | {diagnóstico}» ya bloquea TXT y el semáforo marca rojo. Pasaron 158 pruebas locales de guard y review en #21.
 - [x] backend/anonymizer/guard.py:326 — Las variantes anteriores «54 años, {nombre}» y «F 54 años | {nombre}» se detienen en ambos PR.
@@ -21,7 +22,7 @@ Base main 4e0ad8f. GitHub indica MERGEABLE para ambos PR. En cada uno pasaron di
 
 ## PR #21 · Semáforo de privacidad
 
-Última revisión: 54d5981 frente a 425ac8d. NO_FUSIONAR por las fugas heredadas del #20.
+Última revisión: 94f65c7 frente a 54d5981. NO_FUSIONAR por las fugas heredadas del #20.
 
 - [x] tests/test_review.py:161 — La aceptación de páginas se asocia al ID del documento. Pasaron las pruebas de sustitución y reordenamiento y las 11 pruebas locales de revisión en total.
 
@@ -42,3 +43,10 @@ Base main 4e0ad8f. GitHub indica MERGEABLE para ambos PR. En cada uno pasaron di
 bf294e3 aprobado en la revisión anterior y ya fusionado. No se midió localmente el ahorro de RAM en Windows.
 
 Las aprobaciones de #22 y #23 se limitan a sus cambios. Estas ramas no incluyen la segunda capa del #20. Repetir los controles sobre la integración final.
+
+## PR #25 · Documentación Rust
+
+Última revisión: 67abcf2. NO_FUSIONAR hasta corregir la documentación. Seis checks exitosos y cuatro en curso al consultar el CI.
+
+- [ ] README.md:275 — La descripción invierte el aislamiento. Con with_worker, pdfium se ejecuta en un proceso hijo. RapidOCR comparte sesión en la app y Tesseract se ejecuta aparte. Ver rust/api/src/worker.rs:11 y rust/app/src/main.rs:187.
+- [ ] README.md:277 — La descripción de PDF solo con imágenes corresponde al modo de apariencia original. Por defecto Rust reconstruye el PDF con texto anonimizado. Distinguir ambos modos conforme a rust/api/src/api.rs:1125 y rust/pdf/src/rebuild.rs:5.
