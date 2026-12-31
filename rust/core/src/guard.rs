@@ -608,7 +608,10 @@ fn rec_key_ok(key: &str, num: &str, sep: &str) -> bool {
 }
 
 /// (inicio, fin, índice del campo) en bytes del primer campo de palabras de `s[start..end]`.
-fn rec_candidate(s: &str, start: usize, end: usize) -> Option<(usize, usize, usize)> {
+const REC_TITLES: &[&str] = &["dr", "dra", "doctor", "doctora", "enf", "eu", "tens", "kine", "klgo", "nut", "mat", "matrona", "prof", "sr", "sra", "srta", "don", "dona"];
+
+/// `skip_clinical`: en un registro de cama, salta hasta dos diagnósticos antes del nombre.
+fn rec_candidate(s: &str, start: usize, end: usize, skip_clinical: bool) -> Option<(usize, usize, usize)> {
     let mut bounds: Vec<(usize, usize)> = matches_in(&REC_FIELD_SEP_RE, s, start, end)
         .iter()
         .map(|c| {
@@ -643,7 +646,10 @@ fn rec_candidate(s: &str, start: usize, end: usize) -> Option<(usize, usize, usi
         } else {
             (fs, field, words)
         };
-        if CLINICAL.contains(&plain(words[0])) && clinical < 2 {
+        if words.len() == 1 && REC_TITLES.contains(&plain(words[0]).as_str()) {
+            return None; // «Dr. …», «Sra. …»: lo revisan las reglas de profesionales y tratamientos
+        }
+        if skip_clinical && CLINICAL.contains(&plain(words[0])) && clinical < 2 {
             // un diagnóstico antes del nombre se salta (hasta dos), como Python
             clinical += 1;
             index += 1;
@@ -701,7 +707,7 @@ fn records(c: &mut Collector, t: &Text) {
             if !REC_PREFIX_RE.is_match(before).unwrap_or(false)
                 && before.trim_end().chars().last().is_some_and(|c| "|—–-·•;,".contains(c))
             {
-                if let Some((a, b, _)) = rec_candidate(s, ls, at) {
+                if let Some((a, b, _)) = rec_candidate(s, ls, at, true) {
                     c.add("NAME", "record_name", CRITICAL, t.ch(a), t.ch(b));
                 }
             }
@@ -722,7 +728,7 @@ fn records(c: &mut Collector, t: &Text) {
                     }
                 }
             }
-            if let Some((a, b, _)) = rec_candidate(s, seg_start, seg_end) {
+            if let Some((a, b, _)) = rec_candidate(s, seg_start, seg_end, true) {
                 c.add("NAME", "record_name", CRITICAL, t.ch(a), t.ch(b));
             }
         }
@@ -730,7 +736,7 @@ fn records(c: &mut Collector, t: &Text) {
             listing.push(None);
             continue;
         }
-        let cand = rec_candidate(s, ls, le);
+        let cand = rec_candidate(s, ls, le, false);
         if let Some((a, b, _)) = cand {
             if !matches_in(&REC_ID_RE, s, ls, le).is_empty() {
                 c.add("NAME", "record_name", CRITICAL, t.ch(a), t.ch(b));
