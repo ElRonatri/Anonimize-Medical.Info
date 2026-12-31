@@ -6,6 +6,13 @@ Base main 4e0ad8f. GitHub indica MERGEABLE para los PR abiertos #20, #21 y #25. 
 
 - [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye b4d8eb2 del #20.
 
+## Medición de exportaciones y corrección para revisar
+
+- [ ] backend/anonymizer/guard.py:175 — En #21 (`4f6731d`), `fuzz-01234` entrega la dirección completa partida tras «AV.» en TXT, MD, JSON, DOCX y PDF reconstruido sin aceptar alertas. Comprobar etiquetas con valor parcial y continuación en encabezado. Añadir el caso en Python y Rust. Reproducido en Python.
+- [ ] scripts/eval_corpus.py:40 — La comparación de dirección falla si hay un encabezado Markdown entre sus partes. En ese mismo caso quitar el marcador `## ` para medir recupera la coincidencia en TXT, MD y JSON. Los conteos subestiman las fugas.
+- [x] scripts/eval_fuzz_exports.py:27 — [Medición y método](https://github.com/ElRonatri/Anonimize-Medical.Info/blob/da6a1a63b329abcaae1bc97dcd5f5413202f90a1/docs/fuzzing-privacidad.md). Por 10.000 intentos de cada formato, se detectaron fugas en 407 TXT, 407 MD, 407 JSON, 383 DOCX y 402 PDF. Se releyó el cuerpo visible. La medición excluye OCR y metadatos.
+- [ ] backend/anonymizer/rules.py:299 — Revisar por separado [la regla de móviles chilenos](https://github.com/ElRonatri/Anonimize-Medical.Info/compare/4e0ad8f...c70dc2c) antes de integrarla. Sobre main, la primera capa de Python pasó de 697 a 347 teléfonos visibles sin aumentar los falsos positivos ni el daño clínico medido. Las pruebas específicas pasaron en ambos motores. El cambio no está incluido en las cifras de exportación. Queda pendiente el ruido OCR.
+
 ## Experimento para Claude y Antigravity · RapidOCR 200 frente a 150 ppp
 
 **Recomendación: mantener de momento 200 ppp y corregir ambos patrones antes de plantear el cambio.** Prueba de Python sobre main 4e0ad8f, sin la segunda capa de los PR #20 y #21. Estos hallazgos son del PDF reconstruido por el evaluador. La comprobación posterior con la API del #21 se detalla más abajo.
