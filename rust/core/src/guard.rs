@@ -509,10 +509,13 @@ fn context_ocr(c: &mut Collector, t: &Text) {
 /// número de cama y el identificador es el paciente, con o sin mayúsculas, y con cualquier separador
 /// o ninguno («; RUT», « RUT», « - RUT», «| RUT»). Las palabras del identificador no son del nombre.
 static BED_RE: LazyLock<Regex> = LazyLock::new(|| {
+    // También con viñetas o negritas, con el nombre partido en dos líneas y con saltos de línea,
+    // viñetas o negritas antes del identificador. «Cama», «Box»… nunca son parte del nombre.
     let id = r"(?:rut|run|ci|dni|ficha)";
-    let word = format!(r"(?!{id}(?![{UP}{LO}]))[{UP}{LO}][{UP}{LO}'’\-]*");
+    let key = r"(?:cama|box|pieza|camilla|bed)";
+    let word = format!(r"(?!(?:{id}|{key})(?![{UP}{LO}]))[{UP}{LO}][{UP}{LO}'’\-]*");
     rx(&format!(
-        r"(?im)^[ \t]*(?:cama|box|pieza|camilla|bed)[ \t]*\d{{1,3}}[a-z]?(?![{UP}{LO}\d])[ \t]*[:=\-–.]?[ \t]*(?P<name>{word}(?:[ \t]+{word}){{1,5}})[ \t]*[,;:|/\-–]?[ \t]*(?:{id}(?![{UP}{LO}])|\[|\d)"
+        r"(?im)^[ \t]*(?:(?:[-*•·>+]|\d{{1,3}}[.)])[ \t]+)*(?:\*\*|__)?{key}[ \t]*\d{{1,3}}[a-z]?(?![{UP}{LO}\d])(?:\*\*|__)?[ \t]*[:=\-–.]?(?:\*\*|__)?[ \t]*(?P<name>{word}(?:(?:[ \t]+|[ \t]*\n[ \t]*){word}){{1,5}})[\s,;:|/\-–*_]*(?:{id}(?![{UP}{LO}])|\[|\d)"
     ))
 });
 

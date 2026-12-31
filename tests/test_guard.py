@@ -469,3 +469,34 @@ def test_a_shift_handover_is_not_delivered_with_any_separator(api, tmp_path, sep
         assert out["error"] == "privacy_check_failed" and not target.exists()
     found = [result["text"][f.start:f.end] for f in guard.scan(result["text"], source) if f.rule == "bed_line"]
     assert found == [n for n in SHIFT_NAMES if n in result["text"]]
+
+
+SHIFT_LAYOUTS = {
+    "salto antes del RUT": lambda s: s.replace("{sep}RUT", ",\nRUT"),
+    "viñeta": lambda s: s.replace("Cama", "- Cama").replace("{sep}", ", "),
+    "numerada": lambda s: s.replace("Cama", "1. Cama").replace("{sep}", ", "),
+    "negrita": lambda s: s.replace("Cama 1:", "**Cama 1:**").replace("{sep}", ", "),
+    "nombre partido": lambda s: s.replace(" kamau{sep}", "\nkamau, ").replace("{sep}", ", "),
+    "viñeta y salto": lambda s: s.replace("Cama", "* Cama").replace("{sep}RUT", ";\n\nRUT"),
+}
+
+
+@pytest.mark.parametrize("fmt", ["txt", "md", "json", "docx"])
+@pytest.mark.parametrize("layout", list(SHIFT_LAYOUTS))
+def test_a_shift_handover_is_not_delivered_in_any_layout(api, tmp_path, layout, fmt):
+    """Revisión de Codex b4ade02: salto de línea antes del RUT o viñetas dejaban pasar los nombres."""
+    from anonymizer import file_guard
+
+    source = SHIFT_LAYOUTS[layout](SHIFT_RAW)
+    res = api.process_text(source, {"region": "CL"})
+    item, result = res["item"], res["result"]
+    doc = {"id": item["id"], "name": "x", "text": result["text"], "edited": False, "meta": result}
+    assert guard.verdict(guard.scan(result["text"], source)) == "block"
+    target = tmp_path / f"turno.{fmt}"
+    out = api.export_document(target, doc, fmt, {})
+    if out.get("ok"):  # sólo se admite si el archivo final no contiene ningún nombre
+        texts, _, _ = file_guard.parts(fmt, target.read_bytes())
+        written = "\n".join(t for _, t in texts).lower()
+        assert not any(n.replace(" ", "") in written.replace(" ", "").replace("\n", "") for n in SHIFT_NAMES)
+    else:
+        assert out["error"] == "privacy_check_failed" and not target.exists()

@@ -173,7 +173,16 @@ Regla nueva `bed_line` (crítica): en una línea que empieza con «Cama», «Box
 un número, las palabras entre el número y un identificador (RUT, RUN, ficha, un marcador o
 dígitos) son un nombre, con o sin mayúsculas. Vale con cualquier separador antes del identificador
 («,», «;», «:», «-», «|», «/») o sin ninguno (revisión de Codex `99c072f`). Las palabras «RUT»,
-«RUN», «CI», «DNI» y «ficha» no se cuentan como parte del nombre. El hallazgo cubre solo el nombre: el
+«RUN», «CI», «DNI» y «ficha» no se cuentan como parte del nombre.
+
+También con otra disposición (revisión de Codex `b4ade02`):
+- viñetas, numeración o negritas antes de la cama («- Cama 1:», «1. Cama 1:», «**Cama 1:**»);
+- nombre partido en dos líneas;
+- saltos de línea, viñetas o negritas entre el nombre y el identificador («kamau,\n\n- **RUT»), como
+  los que deja el propio motor al dar formato.
+
+«Cama», «Box»… nunca son parte del nombre, para no unir camas distintas. Pruebas de punta a punta
+en TXT, Markdown, JSON y DOCX (Python) y TXT, Markdown y JSON (Rust). El hallazgo cubre solo el nombre: el
 diagnóstico de la misma línea no queda marcado. La exportación se bloquea y no se escribe nada.
 
 Limitación: el motor de anonimización sigue sin ocultar esos nombres. El verificador evita que se
