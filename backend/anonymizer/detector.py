@@ -405,9 +405,16 @@ _ID_VALUE_RE = re.compile(r"^[A-Za-z]{0,4}[\s.\-]?\d[\dA-Za-z.\-/]*")
 _GLUED_WORD_RE = re.compile(r"(?<=\d)[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}.*$")
 _PHONE_VALUE_RE = re.compile(r"\+?\(?\d[\d\s().\-]{5,22}\d")
 # Valor rotulado que el OCR dejó ilegible: se oculta igual (falla cerrado). Un RUT con los grupos
-# separados ("14. 029. 171-4", "17. 105. 452: 4") o un correo sin arroba ("ana.rojasSsalud cl").
+# separados ("14. 029. 171-4", "23. 613. 167 k"), un correo roto ("ana.rojasSsalud cl",
+# "ana. rojas@salud. cl") o un nombre con la primera letra en minúscula ("isabel Soto Núñez").
 _SPACED_ID_RE = re.compile(r"^\d[\d .:\-/]{3,20}[\dkK](?![\dA-Za-z])")
-_LOOSE_EMAIL_RE = re.compile(r"^[\w.+\-]{3,}[.@][\w.\-]{2,}(?:\s+[a-z]{2,3})?(?![\w])")
+
+
+def _loose_email(value: str) -> str | None:
+    v = value.strip()
+    if 5 <= len(v) <= 60 and len(v.split()) <= 4 and ("@" in v or "." in v) and any(c.isalpha() for c in v):
+        return v
+    return None
 
 
 def _cut_value(rest: str) -> str:
@@ -499,6 +506,12 @@ _SIGNATURE_RULE = rules.LabelRule("PROFESSIONAL", "name", ())
 def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> None:
     kind = rule.kind
     if kind == "name":
+        fixed = value[:1].upper() + value[1:]
+        if value[:1].islower() and not parse_name(value) and len(parse_name(fixed)) >= 2:
+            # el nombre (con mayúscula) y además el texto tal cual (los nombres sólo se buscan
+            # con mayúscula inicial, para no tomar palabras comunes)
+            knowledge.add_value(rule.category, " ".join(value.split()[:len(parse_name(fixed))]))
+            value = fixed
         knowledge.add_name(rule.category, value)
     elif kind == "date":
         date = _match_date(value)
@@ -508,10 +521,12 @@ def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> 
         if _match_date(value):
             return
         m = _ID_VALUE_RE.match(_GLUED_WORD_RE.sub("", value))
-        if m and sum(c.isdigit() for c in m.group(0)) >= 3:
-            knowledge.add_value(rule.category, m.group(0).rstrip(".-/"))
-        elif (s := _SPACED_ID_RE.match(value)) and sum(c.isdigit() for c in s.group(0)) >= 5:
-            knowledge.add_value(rule.category, s.group(0))
+        best = m.group(0).rstrip(".-/") if m and sum(c.isdigit() for c in m.group(0)) >= 3 else ""
+        s = _SPACED_ID_RE.match(value.lstrip(" ,.;:"))
+        if s and sum(c.isdigit() for c in s.group(0)) >= max(5, sum(c.isdigit() for c in best) + 1):
+            best = s.group(0)  # el OCR partió el número: se toma completo
+        if best:
+            knowledge.add_value(rule.category, best)
     elif kind == "phone":
         for m in _PHONE_VALUE_RE.finditer(value):
             if sum(c.isdigit() for c in m.group(0)) >= 7:
@@ -520,8 +535,8 @@ def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> 
         m = rules.EMAIL_RE.search(value)
         if m:
             knowledge.add_value(rule.category, m.group(0))
-        elif loose := _LOOSE_EMAIL_RE.match(value):
-            knowledge.add_value(rule.category, loose.group(0))
+        elif loose := _loose_email(value):
+            knowledge.add_value(rule.category, loose)
     elif kind == "address":
         if any(c.isalpha() for c in value) and len(value) >= 3:
             knowledge.add_value(rule.category, value)

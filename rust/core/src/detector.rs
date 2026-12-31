@@ -466,8 +466,17 @@ pub fn parse_name(raw: &str) -> Vec<String> {
 static ID_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z]{0,4}[\s.\-]?\d[\dA-Za-z.\-/]*"));
 // Valor rotulado que el OCR dejó ilegible: se oculta igual (falla cerrado).
 static SPACED_ID_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^\d[\d .:\-/]{3,20}[\dkK](?![\dA-Za-z])"));
-static LOOSE_EMAIL_RE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^[\w.+\-]{3,}[.@][\w.\-]{2,}(?:\s+[a-z]{2,3})?(?![\w])"));
+
+/// Correo rotulado que el OCR rompió ("ana.rojasSsalud cl", "ana. rojas@salud. cl").
+fn loose_email(value: &str) -> Option<&str> {
+    let v = value.trim();
+    let len = v.chars().count();
+    ((5..=60).contains(&len)
+        && v.split_whitespace().count() <= 4
+        && (v.contains('@') || v.contains('.'))
+        && v.chars().any(char::is_alphabetic))
+    .then_some(v)
+}
 static GLUED_WORD_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?<=\d)[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}.*$"));
 static PHONE_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\+?\(?\d[\d\s().\-]{5,22}\d"));
 
@@ -579,7 +588,21 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
 
 fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {
     match rule.kind {
-        "name" => knowledge.add_name(rule.category, value),
+        "name" => {
+            // OCR: la primera letra en minúscula ("isabel Soto Núñez").
+            let mut chars = value.chars();
+            let first: String = chars.next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            let fixed = first + chars.as_str();
+            let tokens = parse_name(&fixed).len();
+            if value.chars().next().is_some_and(char::is_lowercase) && parse_name(value).is_empty() && tokens >= 2 {
+                // también tal cual: los nombres sólo se buscan con mayúscula inicial
+                let raw: Vec<&str> = value.split_whitespace().take(tokens).collect();
+                knowledge.add_value(rule.category, &raw.join(" "), None);
+                knowledge.add_name(rule.category, &fixed);
+            } else {
+                knowledge.add_name(rule.category, value);
+            }
+        }
         "date" => {
             if let Some(date) = match_date(value) {
                 knowledge.add_value(rule.category, &date, None);
@@ -590,17 +613,18 @@ fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {
                 return;
             }
             let unglued = GLUED_WORD_RE.replace(value, "");
-            match ID_VALUE_RE.find(&unglued).ok().flatten() {
-                Some(m) if digit_count(m.as_str()) >= 3 => {
-                    knowledge.add_value(rule.category, m.as_str().trim_end_matches(['.', '-', '/']), None);
+            let mut best = match ID_VALUE_RE.find(&unglued).ok().flatten() {
+                Some(m) if digit_count(m.as_str()) >= 3 => m.as_str().trim_end_matches(['.', '-', '/']).to_string(),
+                _ => String::new(),
+            };
+            let trimmed = value.trim_start_matches([' ', ',', '.', ';', ':']);
+            if let Some(s) = SPACED_ID_RE.find(trimmed).ok().flatten() {
+                if digit_count(s.as_str()) >= 5.max(digit_count(&best) + 1) {
+                    best = s.as_str().to_string(); // el OCR partió el número: se toma completo
                 }
-                _ => {
-                    if let Some(s) = SPACED_ID_RE.find(value).ok().flatten() {
-                        if digit_count(s.as_str()) >= 5 {
-                            knowledge.add_value(rule.category, s.as_str(), None);
-                        }
-                    }
-                }
+            }
+            if !best.is_empty() {
+                knowledge.add_value(rule.category, &best, None);
             }
         }
         "phone" => {
@@ -613,8 +637,8 @@ fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {
         "email" => {
             if let Some(m) = rules::EMAIL_RE.find(value).ok().flatten() {
                 knowledge.add_value(rule.category, m.as_str(), None);
-            } else if let Some(m) = LOOSE_EMAIL_RE.find(value).ok().flatten() {
-                knowledge.add_value(rule.category, m.as_str(), None);
+            } else if let Some(v) = loose_email(value) {
+                knowledge.add_value(rule.category, v, None);
             }
         }
         "address" => {

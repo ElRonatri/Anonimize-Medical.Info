@@ -195,7 +195,7 @@ LABEL_RULES: tuple[LabelRule, ...] = (
 
 _NUMBER_MARK = r"(?:\s*(?:n[°º]|no\.|nro\.?|núm\.?|num\.?|#))?"
 _SEP_REQUIRED = _NUMBER_MARK + r"\s*(?:[:：](?:\s*\|)?|\|)\s*"
-_SEP_OPTIONAL = _NUMBER_MARK + r"\s*(?:[:：#](?:\s*\|)?|\||-\s|\s)\s*"
+_SEP_OPTIONAL = _NUMBER_MARK + r"\s*(?:[:：#,](?:\s*\|)?|\||-\s|\s)\s*"  # "," : OCR de ":"
 
 
 def _alternation(labels: Iterable[str]) -> str:
@@ -382,5 +382,5 @@ CONTEXT_PERSON_PATTERNS = [
     # ("Cama 2: Juan Pérez Soto, RUT ...": listados con varios pacientes).
     # (el OCR puede dejar el nombre en la línea siguiente: "derivo a" / "Pedro Álvarez Díaz")
     re.compile(rf"(?<![\w])(?:{_CONTEXT_WORDS})(?:[ \t]+|[ \t]*\n[ \t]*)(?P<name>{_NAME_SEQ_2})"),
-    re.compile(rf"(?<![\w])(?P<name>{_NAME_SEQ_2})[ \t]*[,(\-–]?[ \t]*(?:{_ID_WORDS})(?![\w])"),
+    re.compile(rf"(?<![\w])(?P<name>{_NAME_SEQ_2})[ \t]*[,.(\-–]?[ \t]*(?:{_ID_WORDS})(?![\w])"),
 ]

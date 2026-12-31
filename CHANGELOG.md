@@ -15,7 +15,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   listados con varios pacientes e interconsultas) y medición por categoría
   (`scripts/eval_corpus.py`): sensibilidad, precisión, falsos negativos e información clínica
   perdida. Pruebas en `tests/test_corpus_eval.py`, con un control que demuestra que el evaluador
-  detecta una fuga.
+  detecta una fuga. La misma prueba exporta el corpus por la API a MD, TXT, JSON, DOCX y PDF y
+  revisa el archivo final.
+- `scripts/eval_ocr_degraded.py`: el corpus como escaneo (sin capa de texto) con baja
+  resolución, inclinación, ruido, bajo contraste o todo junto; mide fugas exactas y aproximadas
+  tras OCR + anonimización + PDF reconstruido. Ver `docs/validacion-privacidad.md`.
+- `tests/test_cancel_residue.py`: cancelar un lote con OCR en curso (procesos en paralelo) no deja
+  el dato centinela en las carpetas temporales ni en la de datos (con control positivo).
+- CI de Windows (Rust): la variante `rust` prueba el OCR con el Tesseract del sistema (instalado
+  sólo en el runner, no se empaqueta) y las sondas de una sola copia y de memoria corren en las
+  dos variantes.
 
 ### Seguridad
 - Detección (Python y Rust, mismo comportamiento): nombres sin etiqueta tras «paciente», una
@@ -30,7 +39,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   separados («14. 029. 171-4», «452: 4») y correos sin arroba («ana.rojasSsalud cl»). Los dos
   motores de búsqueda (regex y Aho-Corasick) toleran ahora los mismos separadores dentro de un
   identificador, incluidos «:» y varios seguidos. Un nombre que el OCR deja en la línea siguiente
-  a «derivo a» / «su hija» también se detecta.
+  a «derivo a» / «su hija» también se detecta. También, tras su etiqueta: un número de documento
+  partido por el OCR se toma completo («14.782. 574-3»), «RUT,» vale como «RUT:», un nombre con
+  la primera letra en minúscula («isabel Soto Núñez») y un correo con espacios
+  («ana. rojas@salud. cl»). En `rust/golden` dos casos de OCR reales dejaban visible un correo
+  roto («mf.rojas' correo.cl»); ahora se oculta.
 - Publicación de releases (`scripts/publish_release.sh`, Python y Rust): un error transitorio al
   consultar el tag (p. ej. HTTP 503) se tomaba como «el tag no existe» y podía publicar con un tag
   de otro commit; ahora el tag y el release se consultan una vez, cualquier error aborta sin

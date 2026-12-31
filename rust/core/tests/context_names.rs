@@ -26,6 +26,11 @@ fn unlabelled_identifiers_are_hidden() {
         // OCR: grupos separados y correo sin arroba
         ("Cama 3: Ana Mora, RUT 14. 029. 171-4,  Dg: Fractura.", "029"),
         ("Correo: tomas.munozSsalud cl", "munozSsalud"),
+        ("Correo: tomas. munoz@salud. cl", "munoz"),
+        ("Cama 2: Ana Ruiz RUT, 23. 613. 167 k.  Dg: Neumonía", "613"),
+        ("Cama 2: Juan Rivera, RUT 14.782. 574-3.  Dg: Diabetes", "574"),
+        ("Paciente: isabel Soto Nuñez - RUT 13.775.513-0", "isabel"),
+        ("Cama 3: Cristóbal Morales Núñez. RUT 14.567.890-2. Dg: Fractura", "Morales"),
     ] {
         let got = out(text);
         assert!(!got.contains(leak), "{text:?} -> {got:?}");

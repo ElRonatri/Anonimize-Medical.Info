@@ -77,6 +77,11 @@ def _out(text: str, **options) -> str:
     # OCR: valor rotulado ilegible (grupos separados, correo sin arroba): se oculta igual
     ("Cama 3: Ana Mora, RUT 14. 029. 171-4,  Dg: Fractura.", "029"),
     ("Correo: tomas.munozSsalud cl", "munozSsalud"),
+    ("Correo: tomas. munoz@salud. cl", "munoz"),
+    ("Cama 2: Ana Ruiz RUT, 23. 613. 167 k.  Dg: Neumonía", "613"),
+    ("Cama 2: Juan Rivera, RUT 14.782. 574-3.  Dg: Diabetes", "574"),
+    ("Paciente: isabel Soto Nuñez - RUT 13.775.513-0", "isabel"),
+    ("Cama 3: Cristóbal Morales Núñez. RUT 14.567.890-2. Dg: Fractura", "Morales"),
 ])
 def test_unlabelled_identifiers_are_hidden(text, leak):
     assert leak not in _out(text)
@@ -171,7 +176,7 @@ def test_every_export_format_hides_the_annotated_values(tmp_path, monkeypatch, f
         out.mkdir()
         res = api.export_to_folder(str(out), docs, fmt, {"region": "CL"})
         assert res["ok"] and len(res["written"]) == len(cases), res
-        for case, path in zip(cases, res["written"]):
+        for case, path in zip(cases, res["written"], strict=True):
             data = Path(path).read_bytes()
             final = _final(fmt, data)
             # control: el original sí los tiene todos

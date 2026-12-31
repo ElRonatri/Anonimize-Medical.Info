@@ -205,7 +205,7 @@ pub fn sep_required() -> String {
 }
 
 pub fn sep_optional() -> String {
-    format!(r"{NUMBER_MARK}\s*(?:[:：#](?:\s*\|)?|\||-\s|\s)\s*")
+    format!(r"{NUMBER_MARK}\s*(?:[:：#,](?:\s*\|)?|\||-\s|\s)\s*") // ",": OCR de ":"
 }
 
 /// Alternativas ordenadas de la más larga a la más corta (orden estable, como `sorted` de Python).
@@ -431,7 +431,7 @@ pub static CONTEXT_PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     vec![
         // Sin etiqueta: tras «paciente», una derivación o un parentesco, o antes de un RUT/DNI.
         re(&format!(r"(?<![\w])(?:{})(?:[ \t]+|[ \t]*\n[ \t]*)(?P<name>{seq2})", context_words())),
-        re(&format!(r"(?<![\w])(?P<name>{seq2})[ \t]*[,(\-–]?[ \t]*(?:{ID_WORDS})(?![\w])")),
+        re(&format!(r"(?<![\w])(?P<name>{seq2})[ \t]*[,.(\-–]?[ \t]*(?:{ID_WORDS})(?![\w])")),
     ]
 });
 
