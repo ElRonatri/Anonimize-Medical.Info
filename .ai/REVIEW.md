@@ -6,15 +6,15 @@ El estado global corresponde a las ramas que incluyen el bloqueo pendiente. Los 
 
 ## PR #20 · Segunda capa de privacidad
 
-Última revisión: 99c072f frente a f627fa0. NO_FUSIONAR.
+Última revisión: b4ade02 frente a 99c072f. NO_FUSIONAR.
 
-- [ ] backend/anonymizer/guard.py:230 — Fuga crítica. La regla de entrega de turno exige una coma. En fuzz_corpus.corpus(54)[53] del PR #22, cambiar «, RUT» por «; RUT» o « RUT» y procesar la página con Api.process_text en región CL, sin NER ni excepciones. Api.export_document permite el TXT sin editar en ambos casos. En #21 el semáforo queda verde y al releer el archivo se conservan los cinco nombres completos junto a diagnósticos. Cubrir separadores alternativos y ausentes en ambos motores y exigir bloqueo o anonimización en la salida final. Rust exige la misma coma en rust/core/src/guard.rs:512 por inspección.
-- [x] backend/anonymizer/guard.py:230 — El caso original fuzz-00053 con coma ahora queda bloqueado. En #21 se marca rojo.
+- [ ] backend/anonymizer/guard.py:233 — Fuga crítica en entregas de turno con salto de línea o viñetas. En fuzz_corpus.corpus(54)[53] del #22 cambiar «, RUT» por coma y salto de línea antes de RUT en las cinco filas. Con Api.process_text, región CL, NER desactivado y sin editar, Api.export_document permite TXT en ambos PR. En #21 review_documents marca verde y al releer TXT, Markdown, JSON y DOCX aparecen los cinco nombres completos con sus diagnósticos. Anteponer «- » a cada «Cama» también permite TXT, Markdown y JSON, aunque DOCX se bloquea. Normalizar prefijos de lista y continuaciones dentro de cada registro, evitando unir camas diferentes. Verificar cada salida y el semáforo. Rust usa el mismo patrón en rust/core/src/guard.rs:515 por inspección.
+- [x] backend/anonymizer/guard.py:236 — Ambos PR bloquean el TXT con coma, punto y coma, espacio, barra vertical o guion antes de RUT. El #21 marca rojo en los cinco casos. También se verificó el bloqueo con punto y coma en Markdown, JSON y DOCX. Pasaron 87 pruebas locales de guard y review en #21.
 - [x] backend/anonymizer/guard.py:379 — REF137755130, 137755130@example.org y 775 ya no autorizan el RUT 13.775.513-0 en TXT ni en la verificación de copia. Pasaron las 68 pruebas locales de guard.
 
 ## PR #21 · Semáforo de privacidad
 
-Última revisión: 0e05b7c frente a 33f557c. NO_FUSIONAR por la fuga heredada del #20.
+Última revisión: 9e27908 frente a 0e05b7c. NO_FUSIONAR por la fuga heredada del #20.
 
 - [x] tests/test_review.py:161 — La aceptación de páginas se asocia al ID del documento. Pasaron las pruebas de sustitución y reordenamiento y las 11 pruebas locales de revisión en total.
 
