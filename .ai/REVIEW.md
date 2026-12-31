@@ -6,15 +6,16 @@ El estado global corresponde a las ramas que incluyen el bloqueo pendiente. Los 
 
 ## PR #20 · Segunda capa de privacidad
 
-Última revisión: b4ade02 frente a 99c072f. NO_FUSIONAR.
+Última revisión: b725596 frente a b4ade02. NO_FUSIONAR.
 
-- [ ] backend/anonymizer/guard.py:233 — Fuga crítica en entregas de turno con salto de línea o viñetas. En fuzz_corpus.corpus(54)[53] del #22 cambiar «, RUT» por coma y salto de línea antes de RUT en las cinco filas. Con Api.process_text, región CL, NER desactivado y sin editar, Api.export_document permite TXT en ambos PR. En #21 review_documents marca verde y al releer TXT, Markdown, JSON y DOCX aparecen los cinco nombres completos con sus diagnósticos. Anteponer «- » a cada «Cama» también permite TXT, Markdown y JSON, aunque DOCX se bloquea. Normalizar prefijos de lista y continuaciones dentro de cada registro, evitando unir camas diferentes. Verificar cada salida y el semáforo. Rust usa el mismo patrón en rust/core/src/guard.rs:515 por inspección.
+- [ ] backend/anonymizer/guard.py:237 — Fuga crítica en entregas de turno. Con fuzz_corpus.corpus(54)[53] del #22, probar por separado cuatro cambios en todas las filas: sustituir «, RUT» por « · RUT», usar columnas «| Cama 1 | nombre | RUT …», quitar desde «, RUT» hasta antes de «. Dg:» o sustituir cada espacio tras dos puntos por un salto de línea. Región CL, NER desactivado, sin edición ni excepciones. Api.process_text y Api.export_document entregan los cinco nombres en TXT en ambos PR. En #21 review_documents devuelve verde y al releer TXT, Markdown, JSON y DOCX aparecen los cinco nombres en las 16 combinaciones. La regla depende de un identificador posterior y de la posición de la etiqueta. Detectar el campo de nombre por registro, también sin RUT, delimitando por la cama siguiente o por campos clínicos. Probar filas sin nombre para evitar ocultar diagnósticos. Rust tiene una regla equivalente en rust/core/src/guard.rs:515 por inspección. Reproducción local en Python.
+- [x] backend/anonymizer/guard.py:237 — Las viñetas y el salto antes del RUT del informe anterior ya bloquean la exportación. En #21 el semáforo marca rojo. Pasaron 111 pruebas locales de guard y review en #21.
 - [x] backend/anonymizer/guard.py:236 — Ambos PR bloquean el TXT con coma, punto y coma, espacio, barra vertical o guion antes de RUT. El #21 marca rojo en los cinco casos. También se verificó el bloqueo con punto y coma en Markdown, JSON y DOCX. Pasaron 87 pruebas locales de guard y review en #21.
 - [x] backend/anonymizer/guard.py:379 — REF137755130, 137755130@example.org y 775 ya no autorizan el RUT 13.775.513-0 en TXT ni en la verificación de copia. Pasaron las 68 pruebas locales de guard.
 
 ## PR #21 · Semáforo de privacidad
 
-Última revisión: 9e27908 frente a 0e05b7c. NO_FUSIONAR por la fuga heredada del #20.
+Última revisión: 5e293e7 frente a 9e27908. NO_FUSIONAR por la fuga heredada del #20.
 
 - [x] tests/test_review.py:161 — La aceptación de páginas se asocia al ID del documento. Pasaron las pruebas de sustitución y reordenamiento y las 11 pruebas locales de revisión en total.
 
