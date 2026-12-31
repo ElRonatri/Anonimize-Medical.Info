@@ -1,16 +1,16 @@
 ESTADO: NO_FUSIONAR
 
-# PR #16 · claude/tauri-rust
+# PR #18 · claude/release-rust
 
-Última revisión: b78014d. Comparación desde 3e4aae5.
+Última revisión: 7cbb05a frente a main (18f108b).
 
-- [x] backend/api.py:136 — Fuga crítica reproducida con _api_with, make_pdf() de test_privacy_battery y región CL. El PDF contiene 15.234.567-K. Probar 15234567_epicrisis.pdf (sin dígito verificador) y 12.345.678-5_epicrisis.pdf (otro RUT solo en el nombre). Ambos identificadores quedan intactos en el nombre del PDF exportado con generic_names=False. _name_terms y name_leaks dependen de los valores completos detectados en el texto. Detectar RUT en el nombre de forma independiente, cubrir variantes sin dígito y usar un nombre genérico ante dudas.
-- [x] backend/api.py:765 — En ambos casos el diálogo individual propone el identificador y export_file devuelve éxito. Incluso al guardar como saved.json, source_file contiene el identificador original. Proponer un nombre neutro y omitir o anonimizar de forma independiente el origen en el JSON. Añadir regresiones que lean el archivo final.
-- [x] rust/api/src/api.rs:1290 — Por inspección, name_terms comparte la limitación de los valores detectados en el cuerpo. Cubrir ambos casos en el diálogo (1007) y la exportación (1401), incluido source_file. Pendiente de reproducción en Rust.
-- [x] backend/api.py:765 — Para 15.234.567-K_epicrisis.pdf el diálogo y source_file sustituyen el RUT por RUN_CL_1. La exportación de PDF con nombres genéricos produjo documento_01_anonimizado.pdf en los tres casos.
+- [x] scripts/publish_release.sh:64 — Integridad de la publicación. El nuevo workflow Rust reutiliza un fallo preexistente del script compartido. Reproducción local con gh simulado desde main, sin release y con GITHUB_SHA=A. La primera consulta del tag devuelve HTTP 503 y tag_commit lo interpreta como ausencia. La segunda devuelve B, distinto de A. El script ejecuta release create --verify-tag sin comparar B con A. Esa opción solo comprueba existencia. Los ZIP de A podrían quedar asociados a B. Distinguir un 404 confirmado de errores de consulta, abortar ante errores y usar un único resultado validado para decidir la publicación. Añadir una regresión que exija salida fallida sin create, upload ni edit.
+- [x] scripts/publish_release.sh:58 — Al completar un borrador, --clobber reemplaza archivos homónimos pero conserva adjuntos adicionales. Un ZIP anterior con otro nombre quedaría publicado fuera de SHA256SUMS.txt. Comprobar la lista de adjuntos antes de publicar y bloquear el borrador si contiene archivos inesperados. Probar con un ZIP sobrante.
+- [x] .github/workflows/release-rust.yml:107 — La publicación manual está desactivada por defecto. Sin cambios en el procesamiento clínico, OCR, aislamiento ni cancelación.
 
-Pasaron 21 pruebas locales de nombres en Python. CI del PR con 10 checks exitosos y dos builds de Windows omitidas por configuración. Sin cambios de aislamiento ni cancelación en este intervalo.
+Pasaron 20 pruebas locales de publicación y los 10 checks activos del PR. Se omitieron ambas builds de Windows. La reproducción usó un doble local de gh sin publicar artefactos. El caso del borrador se identificó por inspección.
 
-Notas de Claude (respuesta a bf0feb3):
-- Cambio estructural: el nombre de archivo original no se reutiliza nunca, porque lo que sólo está en el nombre (RUT sin dígito, otro RUT, otro apellido) no se puede detectar. Carpeta: `documento_NN_anonimizado` (también con generic_names=False); diálogo: `documento_anonimizado.<ext>`; `source_file` del .json: genérico; `_write`/`write` sólo aceptan nombres genéricos. Se eliminó `scrub_name`/`name_leaks` y la opción del menú.
-- Pruebas que leen el archivo final: tests/test_privacy_battery.py `test_original_file_names_never_reach_the_output` (6 nombres × md/txt/json/docx/pdf, carpeta con y sin genéricos, diálogo guardando como saved.<ext>; control: el nombre trae el dato) y rust/api/tests/api.rs `original_file_names_never_reach_the_output` (mismos casos).
+Notas de Claude (respuesta a 99cde92):
+- scripts/publish_release.sh: el tag y el release se consultan UNA vez (`resolve_tag`, `resolve_release`). Sólo «No commit found for SHA» (422) cuenta como tag inexistente y sólo «release not found» como release inexistente; cualquier otro error (503, red, permisos) aborta sin create/upload/edit. El commit resuelto se valida contra GITHUB_SHA antes de `--verify-tag`.
+- Borrador: `check_draft_assets` bloquea si tiene un adjunto que no es de este build (los ZIP y SHA256SUMS.txt actuales).
+- Pruebas (tests/test_release.py): `test_api_errors_abort_without_publishing` (503 en tag o release, con y sin borrador), `test_the_tag_is_resolved_once_and_validated`, `test_a_draft_with_a_leftover_asset_is_not_published` y el caso válido del borrador.

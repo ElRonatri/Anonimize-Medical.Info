@@ -26,6 +26,26 @@ Cada release publica las cuatro variantes de Windows (base, ocr, tesseract, ner)
    (creado en la web) se le suben los archivos y se publica. Nunca sobrescribe un release ya
    publicado ni usa un tag que apunte a otro commit (`scripts/publish_release.sh`).
 
+## Versión Rust (experimental)
+
+La versión Rust + Tauri se publica aparte, como **prerelease** con tag `rust-vX.Y.Z` (no
+reemplaza al release de Python como «latest»), con dos variantes: `windows-rust` y
+`windows-rust-ocr` (RapidOCR incluido), más `SHA256SUMS.txt`. Lo hace
+`.github/workflows/release-rust.yml`, sólo a mano:
+
+1. La versión es la misma que la de Python: `version` de `[workspace.package]` en
+   `rust/Cargo.toml` debe coincidir con `__version__` (el job «Versión y CHANGELOG» lo exige) y el
+   CHANGELOG debe tener su sección. Si sólo cambia la versión Rust, igual sube la versión en
+   `__init__.py`, `package.json`, `rust/Cargo.toml` y `rust/Cargo.lock`.
+2. **Ensayo:** *Actions → Release Rust → Run workflow* con «publish» desactivado. Compila las dos
+   variantes y corre la autoprueba, la sonda de privacidad con la ventana real y la de memoria;
+   deja los ZIP, `SHA256SUMS.txt` y las notas (`notes.md`) como artefacto.
+3. **Publicar:** lo mismo sobre `main` con «publish» activado. Si el tag `rust-vX.Y.Z` no existe,
+   GitHub lo crea en el commit compilado; nunca sobrescribe un release publicado.
+
+Las notas empiezan con un aviso (experimental, sin firma, no validada para uso clínico) y siguen
+con la sección del CHANGELOG de esa versión. Necesita WebView2 (incluido en Windows 10/11).
+
 ## Verificar una descarga
 
 En PowerShell:
