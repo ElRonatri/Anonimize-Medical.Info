@@ -404,7 +404,7 @@ def _inline_list(c: _Collector, text: str, lines: list[tuple[int, int]]) -> None
                 if not after or _plain(after.group()) not in _CLINICAL:
                     continue
                 words = list(_REC_WORD_RE.finditer(text, ls, m.start()))
-                run = []
+                run: list[re.Match[str]] = []
                 for w in reversed(words[-4:]):
                     gap_end = run[-1].start() if run else m.start()
                     if _plain(w.group()) in _BED_REJECT or text[w.end():gap_end].strip():
