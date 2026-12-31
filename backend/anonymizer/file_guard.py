@@ -77,6 +77,10 @@ class Inspection:
 
 
 def _xml_text(xml: str) -> str:
+    # Una fila de tabla es una línea con sus celdas separadas por «|»: así la segunda capa ve el
+    # registro completo («| 1 | nombre | RUT | Dg |») y no celdas sueltas.
+    xml = re.sub(r"</w:p>\s*</w:tc>", " | ", xml)
+    xml = re.sub(r"</w:tr>", "\n", xml)
     xml = re.sub(r"</w:p>|<w:br/>|<w:tab/>|</w:tc>", "\n", xml)
     return html.unescape(re.sub(r"<[^>]+>", " ", xml))
 

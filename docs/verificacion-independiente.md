@@ -184,6 +184,32 @@ después del nombre):
   la cama o un término del léxico clínico de las reglas (sin epónimos).
 - El hallazgo cubre solo el nombre. La exportación se bloquea y no se escribe nada.
 
+Reglas `record_name` (crítica) y `record_list` (a revisar), **por estructura del registro** y no
+por separador (segunda revisión de Codex sobre `b725596`):
+
+- Cada línea se corta en campos por cualquier signo, ASCII o Unicode («,», «;», «·», «•», «—», «：»,
+  «|»), un tabulador, dos o más espacios o una palabra de campo («RUT», «Dg»…). El primer campo de
+  palabras (2 a 6) es el nombre si la línea:
+  1. tiene una clave de registro y un número: «Cama», «Box», «Pieza», «Camilla», «Hab.»,
+     «Cubículo», «Cupo» y, con «:» o «-», «Paciente 2» o «Sala 1». También con OCR («Carna l») y
+     a mitad de línea tras «.», «;» o «|» (varias camas en un párrafo). Si «Cama 1:» queda sola en
+     su línea, el registro sigue en la próxima línea con texto;
+  2. o tiene un identificador: «RUT», «RUN», un número con dígito verificador o su marcador
+     («[RUN_CL_1]»). Cubre filas sin cama y tablas con encabezado («| 1 | nombre | RUT | Dg |»);
+  3. o, sin clave ni identificador, forma una lista: dos o más líneas seguidas «nombre —
+     diagnóstico» (o el mismo patrón tres veces en un párrafo). Es una alerta **a revisar**: el
+     semáforo queda amarillo y la exportación espera la revisión.
+- Se descarta el campo si empieza con una palabra común, un estado de la cama («libre», «estable»)
+  o un término del léxico clínico. Así «Cama 3: Neumonía…», «Cama 39.» al final de una frase o
+  «Fiebre persistente — Neumonía grave» no alertan.
+- En el DOCX, cada fila de tabla se lee como una línea con sus celdas separadas por «|», para ver el
+  registro completo y no celdas sueltas.
+
+Matriz verificada (22 estructuras × TXT, Markdown, JSON, DOCX, texto de PDF y portapapeles, región
+CL, sin NER, sin edición ni excepciones): 0 salidas con nombres. Sin la regla, 14 de las 22
+estructuras entregaban los nombres. En 2 000 documentos limpios (oráculo) la regla no alerta
+ninguno. Paridad Python/Rust: 2 406 casos, 0 distintos.
+
 Pruebas de punta a punta (procesar, exportar y releer) en Python y Rust, con todas las
 disposiciones que encontró Codex y filas sin nombre como control. En 10 000 documentos sintéticos,
 los TXT con fuga bajan de 654 a 529 y ningún documento limpio queda bloqueado.

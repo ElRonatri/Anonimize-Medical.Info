@@ -487,3 +487,102 @@ Cama 3: Neumonía adquirida en la comunidad, en tratamiento.\nCama 4:\nDg: Insuf
     assert!(!guard::scan(rows, None, "text", &[]).iter().any(|f| f.rule == "bed_line"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Variantes de entrega de turno de `tests/test_guard.py::REC_VARIANTS` (datos inventados).
+fn rec_variants() -> Vec<(&'static str, String)> {
+    let names = ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+                 "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"];
+    let ruts = ["12.188.838-6", "17.947.574-K", "19.683.493-1", "21.038.164-3", "18.358.455-3"];
+    let dx = ["Colecistitis aguda litiásica", "Insuficiencia cardíaca", "Fractura de radio distal",
+              "Infección urinaria baja", "Neumonía adquirida en la comunidad"];
+    let rows = |f: &dyn Fn(usize, &str, &str, &str) -> String| -> String {
+        let mut s = String::from("entrega de turno · Sala 3\n");
+        for i in 0..5 {
+            s.push_str(&f(i + 1, names[i], ruts[i], dx[i]));
+        }
+        s
+    };
+    let split = |n: &str| {
+        let p: Vec<&str> = n.split(' ').collect();
+        format!("{}\n{}", p[..2].join(" "), p[2..].join(" "))
+    };
+    let mut header = String::from("| Cama | Paciente | RUT | Diagnóstico |\n|---|---|---|---|\n");
+    let mut one = String::from("entrega de turno: ");
+    for i in 0..5 {
+        header.push_str(&format!("| {} | {} | {} | {} |\n", i + 1, names[i], ruts[i], dx[i]));
+        one.push_str(&format!("{}Cama {}: {}, RUT {}, Dg: {}.", if i > 0 { " " } else { "" }, i + 1, names[i], ruts[i], dx[i]));
+    }
+    vec![
+        ("coma", rows(&|i, n, r, d| format!("Cama {i}: {n}, RUT {r}. Dg: {d}.\n"))),
+        ("sin RUT", rows(&|i, n, _, d| format!("Cama {i}: {n}. Dg: {d}.\n"))),
+        ("sin separador", rows(&|i, n, r, d| format!("Cama {i} {n} RUT {r} Dg {d}\n"))),
+        ("punto y coma", rows(&|i, n, r, d| format!("Cama {i}; {n}; RUT {r}; Dg: {d}\n"))),
+        ("viñeta", rows(&|i, n, r, d| format!("- Cama {i}: {n}, RUT {r}. Dg: {d}.\n"))),
+        ("numerada", rows(&|i, n, r, d| format!("{i}. Cama {i}: {n}, RUT {r}. Dg: {d}.\n"))),
+        ("salto antes", rows(&|i, n, r, d| format!("Cama {i}:\n{n}, RUT {r}. Dg: {d}.\n"))),
+        ("salto después", rows(&|i, n, r, d| format!("Cama {i}: {n}\nRUT {r}\nDg: {d}\n"))),
+        ("nombre partido", rows(&|i, n, r, d| format!("Cama {i}: {}, RUT {r}. Dg: {d}.\n", split(n)))),
+        ("tabla", rows(&|i, n, r, d| format!("| Cama {i} | {n} | RUT {r} | {d} |\n"))),
+        ("tabla con encabezado", header),
+        ("tabulador", rows(&|i, n, r, d| format!("Cama {i}\t{n}\t{r}\t{d}\n"))),
+        ("punto medio", rows(&|i, n, r, d| format!("Cama {i} · {n} · RUT {r} · Dg: {d}\n"))),
+        ("unicode", rows(&|i, n, r, d| format!("Cama {i}：{n} — RUT {r} • Dg： {d}\n"))),
+        ("espacio duro", rows(&|i, n, r, d| format!("Cama\u{a0}{i}:\u{a0}{},\u{a0}RUT {r}. Dg: {d}.\n", n.replace(' ', "\u{a0}")))),
+        ("una línea", one),
+        ("OCR", rows(&|i, n, r, d| format!("Carna {}: {}, RUT {r}. Dg: {d}.\n", if i == 1 { "l".into() } else { i.to_string() }, n.replace('m', "rn")))),
+        ("habitación", rows(&|i, n, r, d| format!("Hab. {}: {n}, RUT {r}. Dg: {d}.\n", 200 + i))),
+        ("paciente N", rows(&|i, n, r, d| format!("Paciente {i}: {n}, RUT {r}. Dg: {d}.\n"))),
+        ("cubículo", rows(&|i, n, _, d| format!("Cubículo {i} — {n} — {d}\n"))),
+        ("sin cama", rows(&|_, n, r, d| format!("{n}, RUT {r}. Dg: {d}.\n"))),
+        ("sin cama ni RUT", rows(&|_, n, _, d| format!("{n} — {d}\n"))),
+    ]
+}
+
+#[test]
+fn a_shift_handover_is_never_delivered_in_any_structure() {
+    // Revisión de Codex b725596: detección por estructura del registro, no por separador.
+    use anonimizer_core::file_guard::{inspect_sections, text_parts};
+    let names = ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+                 "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"];
+    let leaked = |t: &str| {
+        let low = t.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+        names.iter().any(|n| low.contains(n) || low.contains(&n.replace('m', "rn")))
+    };
+    let dir = temp_dir("shift-structure");
+    let copied = Arc::new(Mutex::new(vec![]));
+    let api = api_in(&dir, Some(Clip(copied.clone())));
+    for (variant, source) in rec_variants() {
+        let result = api.process_text(&source, json!({"region": "CL"}))["result"].clone();
+        let text = result["text"].as_str().unwrap().to_string();
+        let doc = json!({"id": result["id"], "name": "x", "text": text, "edited": false, "meta": result});
+        for fmt in ["txt", "md", "json", "docx"] {
+            let target = dir.join(format!("turno.{fmt}"));
+            let _ = std::fs::remove_file(&target);
+            let out = api.export_document(&target, &doc, fmt, &json!({}));
+            if out["ok"] == json!(true) {
+                let (parts, _) = text_parts(fmt, &std::fs::read(&target).unwrap()).unwrap();
+                let all: Vec<String> = parts.into_iter().map(|(_, t)| t).collect();
+                assert!(!leaked(&all.join("\n")), "{variant} {fmt}");
+            } else {
+                assert!(["privacy_check_failed", "privacy_review_required"].contains(&out["error"].as_str().unwrap()),
+                        "{variant} {fmt}: {out}");
+                assert!(!target.exists(), "{variant} {fmt}");
+            }
+        }
+        if leaked(&text) {
+            // el mismo texto como capa de texto de un PDF
+            let pdf = Ok((vec![("text".to_string(), text.clone())], vec![], 0));
+            assert_ne!(inspect_sections("pdf", pdf, None, None, &[], &|_| 0).verdict(), "pass", "{variant} pdf");
+        }
+        copied.lock().unwrap().clear();
+        let out = api.copy_to_clipboard(&text);
+        assert!(!(out["ok"] == json!(true) && leaked(&copied.lock().unwrap().join("\n"))), "{variant} copia");
+    }
+    // control de falsas alarmas
+    let clean = "Indicación: Amoxicilina 500 mg cada 8 horas. Nota: Escala de Barthel 85. Cama 39.\nAcompaña su esposo [X].\n\
+Cama 2: libre.\nHab. 204: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Neumonía adquirida en la comunidad.\n\
+| 1 | [PACIENTE_2] | [RUN_CL_2] | Fractura de cadera |\nPaciente 3: Insuficiencia cardíaca descompensada, en tratamiento.\n\
+Cubículo 4 — libre\nControl de signos vitales — cada 4 horas\nDolor abdominal — Colecistitis aguda\nFiebre persistente — Neumonía grave\n";
+    assert!(!anonimizer_core::guard::scan(clean, None, "text", &[]).iter().any(|f| f.rule.starts_with("record")));
+    let _ = std::fs::remove_dir_all(dir);
+}

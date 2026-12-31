@@ -33,7 +33,14 @@ PIECES = ["Paciente: ", "RUT ", "13.775.513-0", "137755130", "+56 9 8765 4321", 
           "Cama 4 ", "maría pérez-cotapos | RUN [RUN_CL_4]", "- Cama 5: ", "**Cama 6:** ",
           "rosa gutiérrez,\n\n- **RUT [RUN_CL_5]", "cristóbal tapia\nkamau, RUT [RUN_CL_1]", "1. ",
           "| Cama 7 | ", " | ", "renata contreras · RUT ", "Cama 8:\n", ". Dg: ", "Cama 9: libre.",
-          "Neumonía adquirida, ", "paciente estable, "]
+          "Neumonía adquirida, ", "paciente estable, ",
+          # registros por estructura
+          "Hab. 204: ", "Cubículo 3 — ", "Paciente 2: ", "Carna l: ", "rosa gutiérrez figueroa — ",
+          "Colecistitis aguda ", "| 1 | ", "12.188.838-6", "Cama\u00a03:\u00a0", "：", " • ", "\t",
+          "renata contreras rodríguez", " — Insuficiencia cardíaca ", "Cama 39.\n", "Acompaña su esposo ",
+          "Nombre: ", "CAMA 2: AGUSTINA PÉREZ, ",
+          "rosa gutiérrez figueroa — Neumonía grave\n", "renata contreras — Fractura de cadera\n",
+          "luis tapia kamau — Infección urinaria "]
 
 
 def cases(n: int) -> list[dict]:
