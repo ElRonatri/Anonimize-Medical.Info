@@ -1,12 +1,11 @@
-ESTADO: APROBADO_PARA_FUSION
+ESTADO: NO_FUSIONAR
 
-# PR #18 · claude/release-rust
+# PR #19 · claude/privacy-validation
 
-Última revisión: e90cf88. Comparación desde 7cbb05a.
+Última revisión: 7813160 frente a main ce1f320.
 
-- [x] scripts/publish_release.sh:35 — El script consulta el tag una vez, valida el SHA y aborta ante un 503 o un commit diferente antes de publicar.
-- [x] scripts/publish_release.sh:72 — El script bloquea el borrador si hay adjuntos ajenos a la compilación antes de subir archivos o editar el release.
+- [ ] backend/anonymizer/rules.py:384 — Fuga de identidad reproducida con un PDF sintético de texto «Acude con su madre isabel Flores para control de salud.». Con región CL y OCR desactivado, anonymize_with_redactor y rebuild_pdf permiten exportar el nombre completo. Al releer los bytes con PDFium, «isabel flores» también queda visible y «Isabel Flores» sí se sustituye por [PERSONA_1]. Cubrir ambas variantes en contexto de parentesco, comprobar el PDF final y añadir la misma regresión en Rust (rust/core/src/rules.rs:433, riesgo por inspección). Probar controles negativos con frases clínicas.
+- [ ] scripts/eval_ocr_degraded.py:119 — Se descartan los bytes de rebuild_pdf y se evalúa result["text"] incluso tras PrivacyCheckError. Esto mezcla identificadores del texto intermedio con fugas de archivos que sí se entregan. Separar métricas de detección y exportación, releer cada PDF generado y excluir los casos bloqueados del conteo de fugas exportadas. Probar un bloqueo forzado y páginas vacías o parciales.
+- [x] tests/test_cancel_residue.py:1 — Pasaron 33 pruebas locales entre test_corpus_eval.py y test_cancel_residue.py.
 
-Pasaron 27 pruebas locales y tres simulaciones adicionales con la configuración Rust. Un 503 con y sin borrador y un ZIP antiguo en el borrador interrumpieron la publicación sin escrituras. Sin cambios en OCR, aislamiento ni cancelación.
-
-CI de e90cf88 con 10 checks exitosos. Las dos compilaciones de Windows se omitieron por configuración. No se ejecutó una publicación real.
+CI al revisar: seis checks exitosos y cuatro en curso. La fuga reproducida impide aprobar incluso si termina en verde.
