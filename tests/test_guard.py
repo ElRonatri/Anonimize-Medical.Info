@@ -173,13 +173,19 @@ def _pdf(text_lines: list[str], *, title: str | None = None, annotation: str | N
     c.showPage()
     c.save()
     data = buf.getvalue()
-    if attachment is not None:
-        from pypdf import PdfReader, PdfWriter
+    if attachment is not None:  # con pypdfium2 (dependencia del proyecto)
+        import ctypes
 
-        w = PdfWriter(clone_from=PdfReader(io.BytesIO(data)))
-        w.add_attachment("adjunto.txt", attachment)
+        import pypdfium2 as pdfium
+        import pypdfium2.raw as raw
+
+        pdf = pdfium.PdfDocument(data)
+        name = ctypes.create_string_buffer("adjunto.txt\0".encode("utf-16-le"))  # FPDF_WIDESTRING
+        handle = raw.FPDFDoc_AddAttachment(pdf, ctypes.cast(name, ctypes.POINTER(raw.FPDF_WCHAR)))
+        assert raw.FPDFAttachment_SetFile(handle, pdf, attachment, len(attachment))
         out = io.BytesIO()
-        w.write(out)
+        pdf.save(out)
+        pdf.close()
         data = out.getvalue()
     return data
 
