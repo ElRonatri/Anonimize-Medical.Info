@@ -37,15 +37,24 @@ fn main() {
     let after_load = status("VmRSS:");
     let mut times = vec![];
     let mut lines = 0;
+    let mut digest: u64 = 0xcbf29ce484222325; // FNV-1a del texto y las coordenadas exactas
     for _ in 0..reps {
         let t = Instant::now();
-        lines = rapid.run(&image).expect("ocr").len();
+        let found = rapid.run(&image).expect("ocr");
+        lines = found.len();
+        digest = 0xcbf29ce484222325;
+        for (quad, text) in &found {
+            let coords: Vec<u8> = quad.iter().flat_map(|p| p.iter().flat_map(|v| v.to_bits().to_le_bytes())).collect();
+            for b in text.as_bytes().iter().chain(&coords) {
+                digest = (digest ^ *b as u64).wrapping_mul(0x100000001b3);
+            }
+        }
         times.push((t.elapsed().as_secs_f64() * 100.0).round() / 100.0);
     }
     let after_run = status("VmRSS:");
     drop(rapid);
     println!(
-        "{{\"threads\":{threads},\"width\":{w},\"height\":{h},\"load_s\":{:.2},\"run_s\":{times:?},\"lines\":{lines},\
+        "{{\"threads\":{threads},\"width\":{w},\"height\":{h},\"load_s\":{:.2},\"run_s\":{times:?},\"lines\":{lines},\"digest\":\"{digest:016x}\",\
 \"rss_base_mb\":{base},\"rss_after_load_mb\":{after_load},\"rss_after_runs_mb\":{after_run},\
 \"rss_after_release_mb\":{},\"peak_mb\":{}}}",
         load_s,

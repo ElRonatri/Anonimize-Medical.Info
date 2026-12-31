@@ -36,6 +36,33 @@ La aplicación usa 200 ppp (`RAPID_DPI`, igual que Python). Conclusiones:
 - **Carga diferida:** cargar los modelos tarda 0,15 s, así que cargarlos de forma diferida casi no
   cuesta. La aplicación ya los carga al primer uso.
 
+## Cambio 1: sin «memory pattern» de ONNX Runtime
+
+**Qué cambia.** ONNX Runtime, con el memory pattern, planifica y reserva de una vez todos los
+tensores intermedios desde la segunda inferencia. Se desactiva con `with_memory_pattern(false)`
+en `rust/ocr/src/rapid.rs`. Solo cambia cómo se reserva la memoria; el cálculo es el mismo.
+
+**Medición.** Misma página de 200 ppp y 4 hilos; `peak_mb` y `rss_after_runs_mb` de
+`ocr_memory`.
+
+| Páginas en el proceso | Pico antes | Pico después | Retenido antes | Retenido después |
+|---|---|---|---|---|
+| 1 | 505 MB | 505 MB | 117 MB | 117 MB |
+| 2 | 569 MB | 509 MB | 152 MB | 118 MB |
+| 3 | 580 MB | 505 MB | 152 MB | 119 MB |
+| 6 | 580 MB | 509 MB | 152 MB | 118 MB |
+
+**Resultado.** En un lote de más de una página, el pico baja unos 70 MB (−12 %) y lo retenido
+entre páginas, unos 34 MB.
+
+**Tiempo.** No se ve una diferencia mayor que el ruido del contenedor: mediana de 2,8 s contra
+2,9 s por página.
+
+**Equivalencia.** Se comparó un hash FNV de todas las detecciones (texto y coordenadas exactas en
+`f64`) en 50 corridas: la página de 200 ppp más 4 casos del corpus con las 6 degradaciones, con 1
+y 4 hilos. Las 50 son idénticas. `rust/ocr/tests/golden_ocr.rs` también pasa. No cambia lo que se
+lee ni lo que se oculta.
+
 ## ¿Por qué «Ahorro de recursos» fue más rápido en el ensayo?
 
 En el CI de Windows, la sonda de memoria corre primero en modo normal y después en ahorro, con 4

@@ -12,6 +12,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   prueba las variantes `rust` y `rust-ocr` y las publica como prerelease `rust-vX.Y.Z` con
   `SHA256SUMS.txt`, sin reemplazar al release de Python. Ver `docs/release.md`.
 
+### Rendimiento
+- Rust con OCR (RapidOCR): sin el «memory pattern» de ONNX Runtime, el pico de memoria baja unos
+  70 MB por proceso desde la segunda página de un lote (580 → 507 MB a 200 ppp en Linux) y se
+  retienen 34 MB menos. El texto y las coordenadas reconocidas son idénticos (50 comparaciones
+  exactas). Medición reproducible con `scripts/bench_ocr_rust.py`; ver `docs/rendimiento-rust.md`.
+
 ### Seguridad
 - Publicación de releases (`scripts/publish_release.sh`, Python y Rust): un error transitorio al
   consultar el tag (p. ej. HTTP 503) se tomaba como «el tag no existe» y podía publicar con un tag

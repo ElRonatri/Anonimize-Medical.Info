@@ -117,9 +117,14 @@ impl Rapid {
         let open = |path: &Path| -> Result<Session, String> {
             // Sin arena de memoria de la CPU, como RapidOCR (`enable_cpu_mem_arena: false`): la
             // arena conserva el pico de cada imagen (en Windows, +~500 MB tras un lote de OCR).
+            // Sin «memory pattern»: reservar de antemano todos los tensores intermedios sumaba
+            // ~70 MB al pico por página (docs/rendimiento-rust.md). Sólo cambia cómo se reserva
+            // la memoria, no el cálculo: el texto reconocido es el mismo.
             let mut b = Session::builder()
                 .map_err(err)?
                 .with_optimization_level(GraphOptimizationLevel::Level3)
+                .map_err(err)?
+                .with_memory_pattern(false)
                 .map_err(err)?
                 .with_execution_providers([CPUExecutionProvider::default().with_arena_allocator(false).build()])
                 .map_err(err)?;
