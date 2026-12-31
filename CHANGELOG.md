@@ -27,6 +27,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   sólo en el runner, no se empaqueta) y las sondas de una sola copia y de memoria corren en las
   dos variantes.
 
+### Rendimiento
+- Rust con OCR (RapidOCR): sin el «memory pattern» de ONNX Runtime, el pico de memoria baja unos
+  70 MB por proceso desde la segunda página de un lote (580 → 507 MB a 200 ppp en Linux) y se
+  retienen 34 MB menos. El texto y las coordenadas reconocidas son idénticos (50 comparaciones
+  exactas). Medición reproducible con `scripts/bench_ocr_rust.py`; ver `docs/rendimiento-rust.md`.
+
 ### Seguridad
 - Detección (Python y Rust, mismo comportamiento): nombres sin etiqueta tras «paciente», una
   derivación («derivo a ...») o un parentesco («su hija ...»), y nombres justo antes de un RUT/DNI
