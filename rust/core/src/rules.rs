@@ -303,6 +303,10 @@ pub static ID_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ]
 });
 
+// Celular chileno sin +, con el número local en un solo bloque.
+pub static MOBILE_CL_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?<![\w+.,-])56[ \t]+9[ \t]+[0-9]{8}(?!\w|[.,-]\d)"));
+
 pub static PHONE_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     vec![
         re(r"(?<![\w+])\+\d{1,3}[\s.\-]?(?:\(?\d{1,4}\)?[\s.\-]?){2,5}\d{2,4}(?![\w])"),
