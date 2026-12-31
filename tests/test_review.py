@@ -203,3 +203,42 @@ def test_a_shift_handover_with_residual_names_is_never_green():
     res = api.process_text(clean, {"region": "CL"})
     doc = {"id": res["item"]["id"], "name": "x", "text": res["result"]["text"], "edited": False, "meta": res["result"]}
     assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green"
+
+
+def test_a_shift_handover_with_several_codes_is_red_and_keeps_the_codes():
+    """Revisión de Codex 4f6731d: con «J18.9 | I10 | E11.9 | N18.3» el semáforo daba verde en 8 de 24
+    órdenes. Los nombres deben dar rojo y los códigos clínicos deben quedar en la salida."""
+    import itertools
+
+    from api import Api
+    from test_guard import _rec_each, _rec_leaked
+
+    api = Api()
+    codes = "J18.9 | I10 | E11.9 | N18.3"
+    for order in itertools.permutations("CNDE"):
+        rows = "".join(" | ".join({"C": f"Cama {i + 1}", "N": n, "D": codes, "E": "54 años"}[k] for k in order) + "\n"
+                       for i, (n, _r, _d) in _rec_each())
+        res = api.process_text("Entrega de turno\n" + rows, {"region": "CL"})
+        doc = {"id": res["item"]["id"], "name": "x", "text": res["result"]["text"], "edited": False,
+               "meta": res["result"]}
+        status = api.review_documents([doc], {})["reviews"][doc["id"]]["status"]
+        o = "".join(order)
+        assert all(c in doc["text"] for c in ("J18.9", "I10", "E11.9", "N18.3")), o
+        if _rec_leaked(doc["text"]):
+            assert status == "red", o
+    clean = "Entrega de turno\nCama 1 | J18.9 | I10 | E11.9 | N18.3 | 54 años | [PACIENTE_1]\n"
+    res = api.process_text(clean, {"region": "CL"})
+    doc = {"id": res["item"]["id"], "name": "x", "text": res["result"]["text"], "edited": False, "meta": res["result"]}
+    assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green"
+
+
+def test_a_surname_left_next_to_the_patient_marker_is_red():
+    """Revisión de Codex 4f6731d: tres PDF con OCR en verde con «[PACIENTE_1] Núñez· RUT …»."""
+    from api import Api
+
+    api = Api()
+    res = api.process_text("Paciente: Isabel Soto\nDiagnóstico: Neumonía", {"region": "CL"})
+    for text, expected in [("[PACIENTE_1] Núñez· RUT [RUN_CL_1]\nDiagnóstico: Neumonía", "red"),
+                           ("[PACIENTE_1] · RUT [RUN_CL_1]\nDiagnóstico: Neumonía", "green")]:
+        doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": True, "meta": res["result"]}
+        assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == expected, text

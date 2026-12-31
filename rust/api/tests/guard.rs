@@ -723,8 +723,48 @@ fn a_shift_handover_with_residual_names_is_never_green() {
             assert!(st == json!("red") || st == json!("yellow"), "{variant}: {st}");
         }
     }
+    // revisión de Codex 4f6731d: con varios códigos CIE-10, rojo en los 24 órdenes y los códigos quedan
+    let cells = |i: usize, n: &str, k: char| match k {
+        'C' => format!("Cama {i}"),
+        'N' => n.to_string(),
+        'D' => "J18.9 | I10 | E11.9 | N18.3".to_string(),
+        _ => "54 años".to_string(),
+    };
+    let rows = ["Cristóbal Tapia Kamau", "Renata Contreras Rodríguez", "Agustina Carmen Castro Pérez"];
+    let mut orders: Vec<Vec<char>> = vec![];
+    for a in "CNDE".chars() {
+        for b in "CNDE".chars().filter(|&b| b != a) {
+            for c in "CNDE".chars().filter(|&c| c != a && c != b) {
+                let d = "CNDE".chars().find(|&d| d != a && d != b && d != c).unwrap();
+                orders.push(vec![a, b, c, d]);
+            }
+        }
+    }
+    for order in &orders {
+        let mut source = String::from("Entrega de turno\n");
+        for (i, n) in rows.iter().enumerate() {
+            let line: Vec<String> = order.iter().map(|&k| cells(i + 1, n, k)).collect();
+            source.push_str(&format!("{}\n", line.join(" | ")));
+        }
+        let (st, text) = status(&source);
+        let o: String = order.iter().collect();
+        assert!(["J18.9", "I10", "E11.9", "N18.3"].iter().all(|c| text.contains(c)), "{o}");
+        if leaked(&text) {
+            assert_eq!(st, json!("red"), "{o}");
+        }
+    }
+    // resto de un apellido junto al marcador (OCR a 200 ppp)
+    let result = api.process_text("Paciente: Isabel Soto\nDiagnóstico: Neumonía", json!({"region": "CL"}))["result"].clone();
+    for (text, expected) in [("[PACIENTE_1] Núñez· RUT [RUN_CL_1]\nDiagnóstico: Neumonía", "red"),
+                             ("[PACIENTE_1] · RUT [RUN_CL_1]\nDiagnóstico: Neumonía", "green")] {
+        let doc = json!({"id": result["id"], "name": "x", "text": text, "edited": true, "meta": result});
+        let r = api.review_documents(std::slice::from_ref(&doc), &json!({}));
+        assert_eq!(r["reviews"][result["id"].as_str().unwrap()]["status"], json!(expected), "{text}");
+    }
     // control: sin nombres puede quedar verde
     let (st, _) = status("entrega de turno · Sala 3\nCama 1: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Colecistitis aguda.\n");
+    assert_eq!(st, json!("green"));
+    let (st, _) = status("Entrega de turno\nCama 1 | J18.9 | I10 | E11.9 | N18.3 | 54 años | [PACIENTE_1]\n");
     assert_eq!(st, json!("green"));
     let _ = std::fs::remove_dir_all(dir);
 }
