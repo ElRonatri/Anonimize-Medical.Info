@@ -541,8 +541,8 @@ def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> 
         m = rules.EMAIL_RE.search(value)
         if m:
             knowledge.add_value(rule.category, m.group(0))
-        elif loose := _loose_email(value):
-            knowledge.add_value(rule.category, loose)
+        elif guess := _loose_email(value):
+            knowledge.add_value(rule.category, guess)
     elif kind == "address":
         if any(c.isalpha() for c in value) and len(value) >= 3:
             knowledge.add_value(rule.category, value)
