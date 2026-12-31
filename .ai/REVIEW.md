@@ -17,3 +17,18 @@ ESTADO: NO_FUSIONAR
 - [ ] frontend/src/App.jsx:398 — La aceptación de páginas incompletas se guarda en acceptedPages.combined por posición. Al retirar B, la línea 323 elimina solo su clave individual. La línea 405 tampoco incluye los IDs en el token. En «todo junto», aceptar 2:2 de A+B, retirar B y añadir C con otra página 2 ilegible transfiere la aceptación a C. Reproducción en la API Python con A de texto y B y C creados con _pdf_with_blank_page de test_review.py, OCR desactivado. A+C sin aceptación queda gris y bloquea TXT. Reutilizando ["2:2"] queda verde y permite exportar. Flujo de interfaz comprobado por inspección. Vincular la aceptación al documento, versión y página, invalidarla al cambiar el conjunto y probar sustitución y reordenamiento en E2E.
 
 74 pruebas locales de revisión y guard superadas. En ambos PR pasaron 10 checks de CI y se omitieron las dos compilaciones Windows.
+
+## Seguimiento de #20 y #21 con el corpus de #22
+
+Sin cambios en f627fa0 ni 33f557c. Siguen abiertos los pendientes anteriores.
+
+- [ ] backend/anonymizer/guard.py:212 — Fuga crítica reproducida en ambos PR. Generar fuzz_corpus.corpus(200)[53] del PR #22 (fuzz-00053), pasar pages[0] a Api.process_text con región CL y exportar mediante Api.export_document a TXT sin editar ni autorizar excepciones. Al releer el archivo aparecen cinco nombres completos en minúsculas junto a sus diagnósticos, aunque los RUT se ocultaron. En #21 review_documents devuelve green. Detectar la estructura «Cama N: nombre, RUT [RUN_CL_N]» y añadir una regresión en ambos motores que compruebe las cinco identidades y la conservación de los diagnósticos. Verificado localmente en Python.
+
+# PR #22 · Corpus sintético y métricas
+
+Última revisión: 4ee02d7. El PR parte de una base sin la segunda capa. El fallo de anonimización anterior corresponde a los motores evaluados.
+
+- [ ] scripts/eval_fuzz.py:250 — delivered_with_leak cuenta como entregas los resultados de texto con fuga que pasan guard.scan en la línea 171. El evaluador no llama a la exportación ni relee archivos. Etiquetar los 972 casos de docs/fuzzing-privacidad.md como estimación sobre texto y reservar la cifra de entregas verificadas para archivos efectivamente escritos y releídos por formato. Separar errores, bloqueos y alertas pendientes.
+- [x] tests/test_fuzz_metrics.py:1 — Pasaron las seis pruebas locales. Se usó una muestra del corpus para verificar la salida TXT de #20 y #21. No se repitió la campaña completa de 10 000 casos.
+
+CI de #20, #21 y #22: diez checks exitosos y dos compilaciones Windows omitidas por PR. Los pendientes se conservan para la revisión final.
