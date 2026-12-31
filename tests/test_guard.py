@@ -580,6 +580,10 @@ REC_VARIANTS = {
     "edad antes del nombre": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}: 54 años, {n}. Dg: {d}\n"),
     "sexo y edad en tabla": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}: F 54 años | {n} | {d}\n"),
     "lista corta": lambda: "Entrega de turno\n" + "".join(f"{n} — {d}\n" for i, (n, r, d) in _rec_each() if i < 2),
+    # revisión de Codex 94eaf79
+    "edad y nombre con espacio": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}: 54 años {n}. Dg: {d}\n"),
+    "sexo, edad y nombre": lambda: _rec_rows(lambda i, n, r, d: f"Cama {i}: M 54a {n} | {d}\n"),
+    "nombre antes de la cama": lambda: _rec_rows(lambda i, n, r, d: f"{n} | Cama {i} | {d}\n"),
 }
 
 
@@ -629,6 +633,13 @@ Paciente 3: Insuficiencia cardíaca descompensada, en tratamiento.
 Cubículo 4 — libre
 Cama 5: 54 años, [PACIENTE_3]. Dg: Asma bronquial.
 Cama 6: F 61 años | [PACIENTE_4] | Fractura de cadera
+Cama 7: 54 años [PACIENTE_5]. Dg: Asma.
+Cama 8: M 54a [PACIENTE_6] | Fractura de cadera
+[PACIENTE_7] | Cama 9 | Neumonía grave
+Dolor abdominal. Cama 10: [PACIENTE_8].
+Cama 11: 54 años libre
+Control - Cama 12 - Asma
+Validado por | Camila Soto
 Control de signos vitales — cada 4 horas
 Dolor abdominal — Colecistitis aguda
 Fiebre persistente — Neumonía grave

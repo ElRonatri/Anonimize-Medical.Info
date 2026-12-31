@@ -204,22 +204,29 @@ por separador (segunda revisión de Codex sobre `b725596`):
   «Fiebre persistente — Neumonía grave» no alertan.
 - En el DOCX, cada fila de tabla se lee como una línea con sus celdas separadas por «|», para ver el
   registro completo y no celdas sueltas.
-- Los campos de edad y sexo antes del nombre («54 años, nombre», «F 54 años | nombre | Dg») se
-  saltan y se revisa el campo siguiente (revisión de Codex `22b61a4`).
+- La edad y el sexo antes del nombre se saltan, en su propio campo («54 años, nombre»,
+  «F 54 años | nombre») o en el mismo («54 años nombre», «M 54a nombre») (revisiones de Codex
+  `22b61a4` y `94eaf79`).
+- Con el nombre antes de la clave («nombre | Cama 1 | Dg»), se revisa el campo previo si lo separa
+  un signo (no un punto: «Dolor abdominal. Cama 3» no alerta).
+- Un número escrito como letra por OCR («Carna l:») exige un signo de campo detrás; así «Camila»
+  no se lee como «Cama 1».
 - **Cruce con el original.** Los nombres que estas reglas encuentran en las filas del documento
   original se buscan también en la salida, palabra por palabra. Así se detecta una lista corta
   («nombre — diagnóstico» en dos filas) aunque la salida la una en un párrafo y pierda la
   separación. Con clave o identificador en el original es crítico; con sólo la forma de lista,
-  a revisar. El portapapeles hace el mismo cruce: la interfaz envía el documento copiado.
+  a revisar. Este cruce se hace antes de las listas a revisar, para que un nombre crítico
+  no quede tapado por una alerta a revisar sobre el mismo texto (el TXT rehace las líneas y el
+  texto en pantalla puede estar unido en un párrafo: los dos deben bloquear). El portapapeles hace el mismo cruce: la interfaz envía el documento copiado.
 
-Matriz verificada (25 estructuras × TXT, Markdown, JSON, DOCX, texto de PDF y portapapeles, región
+Matriz verificada (28 estructuras × TXT, Markdown, JSON, DOCX, texto de PDF y portapapeles, región
 CL, sin NER, sin edición ni excepciones): 0 salidas con nombres. Sin la regla, 14 de las 22
 estructuras entregaban los nombres. En 2 000 documentos limpios (oráculo) la regla no alerta
 ninguno. Paridad Python/Rust: 2 406 casos, 0 distintos.
 
 Pruebas de punta a punta (procesar, exportar y releer) en Python y Rust, con todas las
 disposiciones que encontró Codex y filas sin nombre como control. En 10 000 documentos sintéticos,
-los TXT con fuga bajan de 654 a 529 y ningún documento limpio queda bloqueado.
+los TXT con fuga bajan de 654 a 409 y ningún documento limpio queda bloqueado.
 
 Limitación: el motor de anonimización sigue sin ocultar esos nombres. El verificador evita que se
 entreguen; corregirlo en el motor queda para el PR de mejoras de reglas.

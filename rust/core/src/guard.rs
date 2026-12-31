@@ -601,8 +601,8 @@ fn rec_key_ok(key: &str, num: &str, sep: &str) -> bool {
     if !(strong || REC_WEAK.contains(&k.as_str())) {
         return false;
     }
-    if !num.chars().any(|c| c.is_numeric()) && !strong {
-        return false;
+    if !num.chars().any(|c| c.is_numeric()) && !(strong && sep.chars().any(|c| ":-–—|·;=".contains(c))) {
+        return false; // «l» u «O» por 1 y 0 sólo tras una clave clara y con signo de campo («Carna l:»)
     }
     strong || sep.chars().any(|c| ":-–—|·;=".contains(c))
 }
@@ -631,10 +631,18 @@ fn rec_candidate(s: &str, start: usize, end: usize) -> Option<(usize, usize, usi
             index += 1;
             continue;
         }
-        if words.iter().all(|w| demographic(w)) {
+        let lead = words.iter().take_while(|w| demographic(w)).count();
+        if lead == words.len() {
             index += 1; // edad o sexo: el nombre puede venir en el campo siguiente
             continue;
         }
+        let (fs, field, words) = if lead > 0 {
+            // «54 años nombre», «M 54a nombre»: el nombre empieza tras la edad
+            let cut = field.split_whitespace().nth(lead).map_or(0, |w| w.as_ptr() as usize - field.as_ptr() as usize);
+            (fs + cut, &field[cut..], words[lead..].to_vec())
+        } else {
+            (fs, field, words)
+        };
         if !(2..=6).contains(&words.len()) || !words.iter().all(|w| REC_WORD_FULL_RE.is_match(w).unwrap_or(false)) {
             return None;
         }
@@ -677,6 +685,18 @@ fn records(c: &mut Collector, t: &Text) {
     let mut listing: Vec<Option<(usize, usize)>> = vec![];
     for (i, &(ls, le)) in lines.iter().enumerate() {
         let heads = rec_heads(s, ls, le);
+        if let Some(first) = heads.first() {
+            // «nombre | Cama 1 | Dg»: el nombre antes de la clave, separado por un signo (no por «.»)
+            let at = first.get(0).expect("match").start();
+            let before = &s[ls..at];
+            if !REC_PREFIX_RE.is_match(before).unwrap_or(false)
+                && before.trim_end().chars().last().is_some_and(|c| "|—–-·•;,".contains(c))
+            {
+                if let Some((a, b, _)) = rec_candidate(s, ls, at) {
+                    c.add("NAME", "record_name", CRITICAL, t.ch(a), t.ch(b));
+                }
+            }
+        }
         for (h, head) in heads.iter().enumerate() {
             let m0 = head.get(0).expect("match");
             let mut seg_end = heads.get(h + 1).map_or(le, |n| n.get(0).expect("match").start());
@@ -995,11 +1015,12 @@ pub fn scan(text: &str, source: Option<&str>, r#where: &str, whitelist: &[String
         context_ocr(&mut c, &t);
         honorifics(&mut c, &t);
         bed_lines(&mut c, &t);
-        records(&mut c, &t);
-        numbers(&mut c, &t);
+        // antes de las listas a revisar (como Python)
         if let Some(src) = source.filter(|s| !s.is_empty()) {
             source_names(&mut c, &t, src);
         }
+        records(&mut c, &t);
+        numbers(&mut c, &t);
         capitalized_names(&mut c, &t);
         let mut out: Vec<Finding> = c
             .findings
