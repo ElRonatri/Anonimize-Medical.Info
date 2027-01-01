@@ -686,17 +686,71 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
             if rule.kind == "name" {
                 name_spans.push((m.end(), span_end));
             }
-            if rule.kind == "address" && street_prefix_only(&value) && line_end < length {
-                // «Domicilio: Av.» + salto: la dirección sigue en la línea siguiente (como Python)
-                let next_end = text[line_end + 1..].find('\n').map_or(length, |i| line_end + 1 + i);
-                let cont = cut_value(&text[line_end + 1..next_end]);
-                if !cont.is_empty() {
-                    sink(rule, &cont);
+            if rule.kind == "address" && !value.chars().any(|c| c.is_ascii_digit()) && line_end < length {
+                // «Domicilio: Av.» / «Av. Pedro» + salto (y hasta dos líneas en blanco): la dirección sigue
+                // abajo, sólo si la línea parece una dirección, nunca otro campo ni un valor clínico (como Python)
+                let cont = next_line(text, line_end);
+                match continuation_kind(&cont) {
+                    Some("sure") => sink(rule, &cont),
+                    Some("maybe") if street_prefix_only(&value) => sink(rule, &cont),
+                    _ => {}
                 }
             }
         }
     }
     name_spans
+}
+
+/// La siguiente línea con texto, saltando hasta dos líneas en blanco (como Python).
+fn next_line(text: &str, line_end: usize) -> String {
+    let mut pos = line_end;
+    for _ in 0..3 {
+        if pos >= text.len() {
+            return String::new();
+        }
+        let nxt = text[pos + 1..].find('\n').map_or(text.len(), |i| pos + 1 + i);
+        let line = &text[pos + 1..nxt];
+        if !line.trim().is_empty() {
+            return cut_value(line);
+        }
+        pos = nxt;
+    }
+    String::new()
+}
+
+static CONT_LABEL_RE: LazyLock<Regex> =
+    LazyLock::new(|| crate::rx::fancy(r"^[^\W\d_][\w .()/]{0,30}:").expect("regex"));
+static CONT_CLINICAL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"(?i)\d[ \t]*(?:mg|mcg|ug|g|kg|ml|dl|l|mmhg|mm|cm|ui|u|meq|mmol|lpm|rpm|%|x|hrs?|horas?|d[ií]as?|semanas?",
+        r"|meses|años?)(?![^\W\d_])|\d[ \t]*/[ \t]*\d"
+    ))
+    .expect("regex")
+});
+const CONT_PARTICLES: &[&str] = &["de", "del", "la", "las", "los", "el", "y"];
+
+/// «sure»: parece el resto de una dirección (palabras y número); «maybe»: sólo palabras (como Python).
+fn continuation_kind(line: &str) -> Option<&'static str> {
+    let v = line.trim();
+    if v.is_empty()
+        || v.starts_with('[')
+        || CONT_LABEL_RE.is_match(v).unwrap_or(true)
+        || CONT_CLINICAL_RE.is_match(v).unwrap_or(true)
+    {
+        return None;
+    }
+    let words: Vec<String> = v.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).map(norm).collect();
+    let head = words.iter().find(|w| !CONT_PARTICLES.contains(&w.as_str()))?;
+    if CONTEXT_REJECTS.contains(head) || NON_NAME_NORM.contains(head) {
+        return None;
+    }
+    if v.chars().any(|c| c.is_ascii_digit()) {
+        Some("sure")
+    } else if words.len() >= 2 {
+        Some("maybe")
+    } else {
+        None
+    }
 }
 
 /// Tipo de vía sin el resto de la dirección («Domicilio: Av.»). Igual que Python.

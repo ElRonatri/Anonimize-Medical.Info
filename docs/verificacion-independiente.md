@@ -239,6 +239,11 @@ por separador (segunda revisión de Codex sobre `b725596`):
     aprobado.
   - 10 000 documentos: TXT con fuga 407 → 376; limpios entregados 4 581 → 4 838, ninguno
     bloqueado. Oráculo 2 000: 0 bloqueados, en revisión 640 → 572.
+- Dirección partida (revisión de Codex `9291a09`): si el valor de «Domicilio» no tiene número, se
+  mira la siguiente línea con texto (hasta dos líneas en blanco). Con número («BRASIL 1234», «DE
+  VALDIVIA 2552, …») es crítica y la detección la oculta; sólo con palabras («PEDRO DE VALDIVIA»),
+  a revisar. Nunca otro campo («Diagnóstico: …») ni un valor clínico con unidad o fracción
+  («Glucosa 92 mg/dL», «PA 120/80 mmHg», «20 mg»), que se conservan.
 - Un campo que termina en una etiqueta («Nombre», «epicrisis pcte», «datos del paciente») se toma
   como etiqueta del campo siguiente, también en líneas con RUT sin cama.
 - Limitación conocida: en un registro de cama, texto libre que no está en el léxico («régimen

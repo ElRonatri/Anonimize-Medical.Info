@@ -713,3 +713,21 @@ fn claude_review_f4e6f21_labels_filenames_headings_and_short_surnames() {
     assert!(scan("Control con Gil mañana.", Some(source), "text", &[]).iter().any(|f| f.rule == "source_name"));
     assert!(!scan("Control con [PACIENTE_1] mañana.", Some(source), "text", &[]).iter().any(|f| f.rule == "source_name"));
 }
+
+#[test]
+fn an_address_continuation_blocks_or_is_reviewed_but_clinical_lines_pass() {
+    // revisión de Codex 9291a09 (como Python)
+    use anonimizer_core::guard::{scan, verdict};
+    for (text, expected) in [
+        ("- **DOMICILIO:** AV.\n\n## BRASIL 1234\n\n- **Diagnóstico:** HTA\n", "block"),
+        ("- **DOMICILIO:** [DIRECCION_1]\n\n## DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n", "block"),
+        ("- **DOMICILIO:** AV.\n\n## PEDRO DE VALDIVIA\n", "review"),
+        ("- **DOMICILIO:** AV.\n- **Diagnóstico:** Neumonía\n", "pass"),
+        ("- **DOMICILIO:** AV.\n\nGlucosa 92 mg/dL\n", "pass"),
+        ("- **DOMICILIO:** AV.\n\nPA 120/80 mmHg\n", "pass"),
+        ("- **DOMICILIO:** AV.\n\nAtorvastatina 20 mg en la noche\n", "pass"),
+        ("- **Domicilio:** [DIRECCION_1]\n\n## INDICACIONES\n", "pass"),
+    ] {
+        assert_eq!(verdict(&scan(text, None, "text", &[])), expected, "{text}");
+    }
+}

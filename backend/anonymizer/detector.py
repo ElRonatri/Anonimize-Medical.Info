@@ -499,13 +499,51 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
             _register_value(knowledge, rule, value)
             if rule.kind == "name":
                 name_spans.append((m.end(), span_end))
-            if rule.kind == "address" and _street_prefix_only(value) and line_end < length:
-                # «Domicilio: Av.» + salto: la dirección sigue en la línea siguiente
-                next_end = text.find("\n", line_end + 1)
-                cont = _cut_value(text[line_end + 1: length if next_end < 0 else next_end])
-                if cont:
+            if rule.kind == "address" and not any(ch.isdigit() for ch in value) and line_end < length:
+                # «Domicilio: Av.» / «Domicilio: Av. Pedro» + salto (y hasta dos líneas en blanco): la
+                # dirección sigue abajo. Sólo si la línea parece una dirección: nunca otro campo
+                # («Diagnóstico: …») ni un valor clínico («Glucosa 92 mg/dL») (revisión de Codex 9291a09).
+                cont = _next_line(text, line_end)
+                kind = _continuation_kind(cont)
+                if kind == "sure" or kind == "maybe" and _street_prefix_only(value):
                     _register_value(knowledge, rule, cont)
     return name_spans
+
+
+def _next_line(text: str, line_end: int) -> str:
+    """La siguiente línea con texto, saltando hasta dos líneas en blanco."""
+    pos = line_end
+    for _ in range(3):
+        if pos >= len(text):
+            return ""
+        nxt = text.find("\n", pos + 1)
+        line = text[pos + 1: len(text) if nxt < 0 else nxt]
+        if line.strip():
+            return _cut_value(line)
+        pos = len(text) if nxt < 0 else nxt
+    return ""
+
+
+_CONT_LABEL_RE = re.compile(r"^[^\W\d_][\w .()/]{0,30}:")
+# Un número con unidad o una fracción («92 mg/dL», «120/80», «20 mg», «3 días»): un valor clínico.
+_CONT_CLINICAL_RE = re.compile(
+    r"\d[ \t]*(?:mg|mcg|ug|g|kg|ml|dl|l|mmhg|mm|cm|ui|u|meq|mmol|lpm|rpm|%|x|hrs?|horas?|d[ií]as?|semanas?"
+    r"|meses|años?)(?![^\W\d_])|\d[ \t]*/[ \t]*\d", re.IGNORECASE)
+_CONT_PARTICLES = frozenset({"de", "del", "la", "las", "los", "el", "y"})
+
+
+def _continuation_kind(line: str) -> str | None:
+    """«sure»: parece el resto de una dirección (palabras y número); «maybe»: sólo palabras."""
+    v = line.strip()
+    if not v or v.startswith("[") or _CONT_LABEL_RE.match(v) or _CONT_CLINICAL_RE.search(v):
+        return None
+    words = [norm(w) for w in re.findall(r"[^\W\d_]+", v)]
+    head = next((w for w in words if w not in _CONT_PARTICLES), "")
+    if not head or head in _context_rejects() or head in _NON_NAME_NORM:
+        return None
+    if any(ch.isdigit() for ch in v):
+        return "sure"
+    return "maybe" if len(words) >= 2 else None
 
 
 # Tipo de vía sin el resto de la dirección («Domicilio: Av.»): la dirección sigue en otra línea.
