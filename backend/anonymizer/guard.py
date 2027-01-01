@@ -109,8 +109,15 @@ _LABELS = [
      r"|acompa[ñn]ante|cuidador[a]?(?:[ \t]+principal)?|familiar(?:[ \t]+responsable)?", "NAME"),
 ]
 _LABEL_RE = re.compile(
-    r"(?im)(?:^|(?<=[\s|]))(?P<label>" + "|".join(f"(?:{p})" for p, _ in _LABELS) + r")[ \t]*[:=#][ \t]*"
+    # «**Domicilio:** …», «**Domicilio**: …»: la negrita de Markdown no esconde el valor
+    r"(?im)(?:^|(?<=[\s|*]))(?P<label>" + "|".join(f"(?:{p})" for p, _ in _LABELS) + r")(?:\*\*|__)?[ \t]*[:=#]"
+    r"(?:\*\*|__)?[ \t]*"
     r"(?P<value>[^\n|]{1,120})")
+# Campo siguiente en la misma línea: una etiqueta conocida («Fecha de nacimiento:») o la palabra justo
+# antes de «:» («Comuna:»). Antes se cortaba en hasta cuatro palabras y «Los Aromos 1234 Comuna:»
+# quedaba en «Los» (revisión de Claude sobre f4e6f21).
+_NEXT_FIELD_RE = re.compile(
+    r"(?i)(?<=[ \t])(?:" + "|".join(f"(?:{p})" for p, _ in _LABELS) + r"|[\w.]{2,25})[ \t]*:")
 _LABEL_CATS = [(re.compile(rf"^(?:{p})$", re.IGNORECASE), c) for p, c in _LABELS]
 _EMPTY_VALUE_RE = re.compile(
     r"^(?:[-–—_.*/\s]*|no[ \t]+(?:aplica|informad[oa]|registra|refiere|tiene)|sin[ \t]+datos?|n/?a|ninguno"
@@ -180,7 +187,7 @@ def _labeled(c: _Collector, text: str) -> None:
         value = re.split(r"[ \t]{3,}|\t|[ \t]+[·•;*:|][ \t]+|[ \t]+-[ \t]+(?=[\w ]{1,30}:)|\*\*", value)[0]
         if PLACEHOLDER_RE.match(value.lstrip()):
             continue  # el valor ya está oculto; lo que sigue es otro campo o ruido del OCR
-        nxt = re.search(r"(?<=[ \t])[\w.]{2,25}(?:[ \t][\w.]{2,25}){0,3}[ \t]*:", value)
+        nxt = _NEXT_FIELD_RE.search(value)
         if nxt:
             value = value[:nxt.start()]
         stripped = PLACEHOLDER_RE.sub("", value)
@@ -203,10 +210,35 @@ def _labeled(c: _Collector, text: str) -> None:
             if "@" not in stripped and "." not in stripped:
                 continue
         elif category == "ADDRESS":
+            if words and all(_plain(w) in _STREET_PREFIXES for w in words) and not digits:
+                _address_continuation(c, text, m.end("value"), label)
+                continue
             if not (digits or len(words) >= 2):
                 continue
         start = m.start("value") + (len(value) - len(value.lstrip()))
         c.add(category, f"label:{_plain(label)}", CRITICAL, start, start + len(stripped.rstrip()))
+
+
+# «Domicilio: Av.» y la dirección en la línea siguiente, aunque la salida haya puesto un encabezado,
+# una viñeta o una línea en blanco entre ambas («## PEDRO DE VALDIVIA 2552»).
+_STREET_PREFIXES = frozenset(
+    "av avda avenida calle pasaje psje pje camino pob poblacion villa jiron jr calzada diagonal carrera cra "
+    "street st road rd avenue ave".split())
+_CONTINUATION_RE = re.compile(
+    r"(?:[ \t]*\n){1,3}[ \t]*(?:#{1,6}[ \t]+|[-*•][ \t]+|>[ \t]*)?(?:\*\*|__)?(?P<value>[^\n]+)")
+
+
+def _address_continuation(c: _Collector, text: str, pos: int, label: str) -> None:
+    m = _CONTINUATION_RE.match(text, pos)
+    if not m:
+        return
+    value = m.group("value").rstrip(" *_")
+    if PLACEHOLDER_RE.match(value) or _LABEL_RE.match(value):
+        return
+    stripped = PLACEHOLDER_RE.sub("", value)
+    words = _WORD_RE.findall(stripped)
+    if _ndigits(stripped) and len(words) >= 2 or len(words) >= 3 and _plain(words[0]) not in _COMMON:
+        c.add("ADDRESS", f"label:{_plain(label)}", CRITICAL, m.start("value"), m.start("value") + len(value))
 
 
 def _context_names(c: _Collector, text: str) -> None:
@@ -565,6 +597,9 @@ def _capitalized_names(c: _Collector, text: str) -> None:
         words = [w for w in m.group(0).split() if w.lower() not in ("de", "del", "la", "los", "las", "y", "van", "von")]
         if sum(_plain(w) not in _COMMON for w in words) < 2 or _plain(words[0]) in _TERM_HEADS:
             continue
+        if sum(_plain(w) not in _COMMON and _plain(w) not in _CLINICAL for w in words) < 2 \
+                and not _ID_AFTER_RE.match(text[m.end():m.end() + 24]):
+            continue  # «Signos Vitales», «Plan Terapéutico»: títulos clínicos, no nombres
         before = text[max(0, m.start() - 24):m.start()]
         if _PRO_BEFORE_RE.search(before):
             continue  # profesional: se conserva por defecto
@@ -590,7 +625,8 @@ def _source_names(c: _Collector, text: str, source: str) -> None:
             continue
         severity = REVIEW if f.rule == "record_list" else CRITICAL
         for w in _WORD_RE.findall(source[f.start:f.end]):
-            if len(w) >= 4 and _plain(w) not in _COMMON and _plain(w) not in _CLINICAL:
+            # también apellidos cortos («Paz», «Gil», «Rey»): revisión de Claude sobre f4e6f21
+            if len(w) >= 3 and _plain(w) not in _COMMON and _plain(w) not in _CLINICAL:
                 if tokens.get(_plain(w)) != CRITICAL:
                     tokens[_plain(w)] = severity
     if not tokens:
@@ -703,10 +739,12 @@ def summary(findings: list[Finding]) -> dict[str, object]:
 
 def scan_filename(name: str) -> list[Finding]:
     """El nombre del archivo de salida no debe llevar datos personales (sólo genéricos)."""
-    stem = Path(name).stem.replace("_", " ").replace("-", " ")
+    # una fecha («informe_2027-01-15») no es un identificador (revisión de Claude sobre f4e6f21)
+    stem = _FILENAME_DATE_RE.sub(" ", Path(name).stem).replace("_", " ").replace("-", " ")
     found = [Finding(f.category, f.rule, CRITICAL, 0, 0, None, "filename")
              for f in scan(stem) if f.category != "NAME" or f.rule != "capitalized_sequence"]
-    words = [w for w in _WORD_RE.findall(stem) if _plain(w) not in _COMMON and _plain(w) not in _GENERIC_NAME_WORDS]
+    words = [w for w in _WORD_RE.findall(stem) if _plain(w) not in _COMMON and _plain(w) not in _GENERIC_NAME_WORDS
+             and _plain(w) not in _CLINICAL and _plain(w) not in _BED_STATES]
     if len(words) >= 2:  # dos palabras que no son genéricas («juan_perez.pdf»)
         found.append(Finding("NAME", "filename_words", CRITICAL, 0, 0, None, "filename"))
     if _ndigits(stem) >= 7:
@@ -717,4 +755,7 @@ def scan_filename(name: str) -> list[Finding]:
 _GENERIC_NAME_WORDS = frozenset("""
 documento documentos anonimizado anonimizada anonimo todo junto agrupado copia final nuevo nueva
 resultado resultados informe archivo export exportado salida pdf txt md json docx version
+noche dia tarde manana lab results report notes receta borrador revisado
 """.split())
+_FILENAME_DATE_RE = re.compile(
+    r"(?<!\d)(?:(?:19|20)\d{2}[-_.]\d{1,2}[-_.]\d{1,2}|\d{1,2}[-_.]\d{1,2}[-_.](?:19|20)\d{2})(?!\d)")

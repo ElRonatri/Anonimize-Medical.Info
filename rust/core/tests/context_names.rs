@@ -114,3 +114,10 @@ fn a_sign_glued_to_the_surname_by_ocr_does_not_leave_it_visible() {
         assert!(!o.contains("Núñez") && !o.contains("Espinoza") && !o.contains("Soto"), "{text} -> {o}");
     }
 }
+
+#[test]
+fn a_split_address_after_av_is_hidden() {
+    // fuzz-01234 (revisión de Codex f4e6f21): «DOMICILIO : AV.» y la dirección en la línea siguiente
+    let o = out("RECETA MÉDICA\nRp: Atorvastatina 20 mg en la noche\nDOMICILIO : AV.\nPEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n");
+    assert!(!o.contains("VALDIVIA") && o.contains("Atorvastatina 20 mg"), "{o}");
+}

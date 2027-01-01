@@ -1032,5 +1032,7 @@ class Api:
         try:
             pyperclip.copy(text)
             return {"ok": True, "approved": True, "copied": True}
-        except Exception as exc:
-            return _error("clipboard_error", str(exc))
+        except Exception:
+            # pyperclip sin portapapeles del sistema (Linux sin xclip/xsel): el texto ya pasó el
+            # control, así que la interfaz puede copiarlo ella misma (revisión de Claude sobre f4e6f21)
+            return {"ok": True, "approved": True, "copied": False}

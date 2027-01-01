@@ -16,6 +16,7 @@ psiquiatria cirugia general enfermeria kinesiologia nutricion farmacia radiologi
 dermatologia urologia nefrologia gastroenterologia endocrinologia hematologia infectologia
 neumologia reumatologia oftalmologia otorrinolaringologia geriatria anestesia anestesiologia
 neonatologia odontologia fonoaudiologia psicologia matroneria
+signos vitales terapeutico terapeutica morbidos quirurgicos farmacologicos hallazgos
 paciente pacientes usuario sr sra srta dr dra doctor doctora medico medica tratante residente
 interno interna enfermera enfermero kinesiologo kinesiologa matrona tecnologo
 lunes martes miercoles jueves viernes sabado domingo enero febrero marzo abril mayo junio julio
