@@ -803,3 +803,43 @@ def test_without_a_system_clipboard_pyperclip_lets_the_interface_copy(api, monke
     monkeypatch.setitem(sys.modules, "pyperclip", types.SimpleNamespace(copy=broken))
     assert api.copy_to_clipboard("Paciente: [PACIENTE_1]") == {"ok": True, "approved": True, "copied": False}
     assert not api.copy_to_clipboard("RUT: 13.775.513-0")["ok"]  # control: el bloqueo se mantiene
+
+
+# --------------------------------------------------------------------------- revisión de Codex 9291a09
+
+ADDRESS_SPLIT = {
+    "blank_line": ("DOMICILIO : AV.\n\nBRASIL 1234\nDiagnóstico: HTA", "BRASIL 1234"),
+    "street_cut": ("DOMICILIO : AV. PEDRO\nDE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\nDiagnóstico: HTA", "VALDIVIA 2552"),
+}
+CLINICAL_AFTER_ADDRESS = ["Diagnóstico: Neumonía", "Glucosa 92 mg/dL", "PA 120/80 mmHg",
+                          "Atorvastatina 20 mg en la noche"]
+
+
+@pytest.mark.parametrize("case", sorted(ADDRESS_SPLIT))
+def test_a_split_address_is_never_delivered_in_any_format(api, tmp_path, case):
+    source, leak = ADDRESS_SPLIT[case]
+    res = api.process_text(source, {"region": "CL"})
+    text = res["result"]["text"]
+    assert leak not in text and "HTA" in text
+    doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": False, "meta": res["result"]}
+    for fmt in ("txt", "md", "json", "docx"):
+        target = tmp_path / f"a.{fmt}"
+        if api.export_document(target, doc, fmt, {}).get("ok"):
+            assert leak not in "\n".join(t for _, t in file_guard.parts(fmt, target.read_bytes())[0]), fmt
+    # la segunda capa detiene la salida anterior (el resto de la dirección visible)
+    old = {"blank_line": "- **DOMICILIO:** AV.\n\n## BRASIL 1234\n\n- **Diagnóstico:** HTA\n",
+           "street_cut": "- **DOMICILIO:** [DIRECCION_1]\n\n## DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n"}[case]
+    assert guard.verdict(guard.scan(old)) == "block"
+
+
+@pytest.mark.parametrize("line", CLINICAL_AFTER_ADDRESS)
+def test_clinical_data_after_an_incomplete_address_is_kept(api, line):
+    text = api.process_text(f"DOMICILIO : AV.\n{line}", {"region": "CL"})["result"]["text"]
+    kept = line.split(": ")[-1]
+    assert kept in text and "[DIRECCION" not in text
+    assert guard.verdict(guard.scan(text)) == "pass"
+
+
+def test_an_address_continuation_without_a_number_is_reviewed():
+    assert guard.verdict(guard.scan("- **DOMICILIO:** AV.\n\n## PEDRO DE VALDIVIA\n")) == "review"
+    assert guard.verdict(guard.scan("- **Domicilio:** [DIRECCION_1]\n\n## INDICACIONES\n")) == "pass"

@@ -186,6 +186,9 @@ def _labeled(c: _Collector, text: str) -> None:
         # se recorta en el siguiente campo ("Nombre: X   RUT: Y", "Paciente: X · RUT: Y")
         value = re.split(r"[ \t]{3,}|\t|[ \t]+[·•;*:|][ \t]+|[ \t]+-[ \t]+(?=[\w ]{1,30}:)|\*\*", value)[0]
         if PLACEHOLDER_RE.match(value.lstrip()):
+            if any(rx.match(label) for rx, cat in _LABEL_CATS if cat == "ADDRESS") \
+                    and not _ndigits(PLACEHOLDER_RE.sub("", value)):
+                _address_continuation(c, text, m.end("value"), label)  # «[DIRECCION_1]» + resto abajo
             continue  # el valor ya está oculto; lo que sigue es otro campo o ruido del OCR
         nxt = _NEXT_FIELD_RE.search(value)
         if nxt:
@@ -210,8 +213,9 @@ def _labeled(c: _Collector, text: str) -> None:
             if "@" not in stripped and "." not in stripped:
                 continue
         elif category == "ADDRESS":
-            if words and all(_plain(w) in _STREET_PREFIXES for w in words) and not digits:
+            if not digits:  # sin número: el resto puede seguir abajo («Av. Pedro» + «de Valdivia 2552»)
                 _address_continuation(c, text, m.end("value"), label)
+            if words and all(_plain(w) in _STREET_PREFIXES for w in words) and not digits:
                 continue
             if not (digits or len(words) >= 2):
                 continue
@@ -228,17 +232,36 @@ _CONTINUATION_RE = re.compile(
     r"(?:[ \t]*\n){1,3}[ \t]*(?:#{1,6}[ \t]+|[-*•][ \t]+|>[ \t]*)?(?:\*\*|__)?(?P<value>[^\n]+)")
 
 
+_CONT_LABEL_RE = re.compile(r"^[^\W\d_][\w .()/]{0,30}:")
+# Un número con unidad o una fracción («92 mg/dL», «120/80», «20 mg», «3 días»): un valor clínico.
+_CONT_CLINICAL_RE = re.compile(
+    r"\d[ \t]*(?:mg|mcg|ug|g|kg|ml|dl|l|mmhg|mm|cm|ui|u|meq|mmol|lpm|rpm|%|x|hrs?|horas?|d[ií]as?|semanas?"
+    r"|meses|años?)(?![^\W\d_])|\d[ \t]*/[ \t]*\d", re.IGNORECASE)
+_CONT_PARTICLES = frozenset({"de", "del", "la", "las", "los", "el", "y"})
+
+
 def _address_continuation(c: _Collector, text: str, pos: int, label: str) -> None:
+    """Resto de una dirección en la línea siguiente (revisión de Codex 9291a09): con número, crítico;
+    sólo palabras, a revisar. Nunca otro campo («Diagnóstico: …») ni un valor clínico («92 mg/dL»)."""
     m = _CONTINUATION_RE.match(text, pos)
     if not m:
         return
     value = m.group("value").rstrip(" *_")
-    if PLACEHOLDER_RE.match(value) or _LABEL_RE.match(value):
+    if PLACEHOLDER_RE.match(value) or _LABEL_RE.match(value) or _CONT_LABEL_RE.match(value) \
+            or _CONT_CLINICAL_RE.search(value):
         return
     stripped = PLACEHOLDER_RE.sub("", value)
     words = _WORD_RE.findall(stripped)
-    if _ndigits(stripped) and len(words) >= 2 or len(words) >= 3 and _plain(words[0]) not in _COMMON:
-        c.add("ADDRESS", f"label:{_plain(label)}", CRITICAL, m.start("value"), m.start("value") + len(value))
+    head = next((_plain(w) for w in words if _plain(w) not in _CONT_PARTICLES), "")
+    if not head or head in _COMMON or head in _CLINICAL:
+        return
+    if _ndigits(stripped):
+        severity = CRITICAL
+    elif len(words) >= 2:
+        severity = REVIEW
+    else:
+        return
+    c.add("ADDRESS", f"label:{_plain(label)}", severity, m.start("value"), m.start("value") + len(value))
 
 
 def _context_names(c: _Collector, text: str) -> None:

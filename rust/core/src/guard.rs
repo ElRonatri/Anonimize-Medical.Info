@@ -371,6 +371,10 @@ fn labeled(c: &mut Collector, t: &Text) {
             value = &value[..m.start()];
         }
         if is_match(&PLACEHOLDER_START_RE, value.trim_start()) {
+            let address = LABEL_CATS.iter().any(|(re, cat)| *cat == "ADDRESS" && is_match(re, &label));
+            if address && ndigits(&PLACEHOLDER_RE.replace_all(value, "")) == 0 {
+                address_continuation(c, t, vm.end(), &label); // «[DIRECCION_1]» + resto abajo
+            }
             continue; // el valor ya está oculto; lo que sigue es otro campo o ruido del OCR
         }
         if let Some(m) = ok(NEXT_FIELD_RE.find(value)) {
@@ -386,11 +390,11 @@ fn labeled(c: &mut Collector, t: &Text) {
             .map_or("LABELED", |(_, cat)| *cat);
         let words: Vec<&str> = find_all(&WORD_RE, &stripped).map(|m| m.as_str()).collect();
         let digits = ndigits(&stripped);
-        if category == "ADDRESS" && !words.is_empty() && digits == 0
-            && words.iter().all(|w| STREET_PREFIXES.contains(&plain(w).as_str()))
-        {
-            address_continuation(c, t, vm.end(), &label);
-            continue;
+        if category == "ADDRESS" && digits == 0 {
+            address_continuation(c, t, vm.end(), &label); // «Av. Pedro» + «de Valdivia 2552» (como Python)
+            if !words.is_empty() && words.iter().all(|w| STREET_PREFIXES.contains(&plain(w).as_str())) {
+                continue;
+            }
         }
         let keep = match category {
             // «Paciente: ingresa por …»: una frase, no un nombre
@@ -432,19 +436,43 @@ static CONTINUATION_RE: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"^(?:[ \t]*\n){1,3}[ \t]*(?:#{1,6}[ \t]+|[-*•][ \t]+|>[ \t]*)?(?:\*\*|__)?(?P<value>[^\n]+)")
 });
 
+static CONT_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"^[^\W\d_][\w .()/]{0,30}:"));
+static CONT_CLINICAL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(concat!(
+        r"(?i)\d[ \t]*(?:mg|mcg|ug|g|kg|ml|dl|l|mmhg|mm|cm|ui|u|meq|mmol|lpm|rpm|%|x|hrs?|horas?|d[ií]as?|semanas?",
+        r"|meses|años?)(?![^\W\d_])|\d[ \t]*/[ \t]*\d"
+    ))
+});
+const CONT_PARTICLES: &[&str] = &["de", "del", "la", "las", "los", "el", "y"];
+
+/// Resto de una dirección en la línea siguiente: con número, crítico; sólo palabras, a revisar. Nunca
+/// otro campo ni un valor clínico (como Python).
 fn address_continuation(c: &mut Collector, t: &Text, pos: usize, label: &str) {
     let Some(caps) = ok(CONTINUATION_RE.captures(&t.s[pos..])) else { return };
     let vm = caps.name("value").expect("value");
     let value = vm.as_str().trim_end_matches([' ', '*', '_']);
-    if is_match(&PLACEHOLDER_START_RE, value) || ok(LABEL_RE.find(value)).is_some_and(|m| m.start() == 0) {
+    if is_match(&PLACEHOLDER_START_RE, value)
+        || ok(LABEL_RE.find(value)).is_some_and(|m| m.start() == 0)
+        || is_match(&CONT_LABEL_RE, value)
+        || is_match(&CONT_CLINICAL_RE, value)
+    {
         return;
     }
     let stripped = PLACEHOLDER_RE.replace_all(value, "").into_owned();
     let words: Vec<&str> = find_all(&WORD_RE, &stripped).map(|m| m.as_str()).collect();
-    if (ndigits(&stripped) > 0 && words.len() >= 2) || (words.len() >= 3 && !COMMON.contains(&plain(words[0]))) {
-        let start = t.ch(pos + vm.start());
-        c.add("ADDRESS", &format!("label:{}", plain(label)), CRITICAL, start, start + value.chars().count());
+    let Some(head) = words.iter().map(|w| plain(w)).find(|w| !CONT_PARTICLES.contains(&w.as_str())) else { return };
+    if COMMON.contains(&head) || CLINICAL.contains(&head) {
+        return;
     }
+    let severity = if ndigits(&stripped) > 0 {
+        CRITICAL
+    } else if words.len() >= 2 {
+        REVIEW
+    } else {
+        return;
+    };
+    let start = t.ch(pos + vm.start());
+    c.add("ADDRESS", &format!("label:{}", plain(label)), severity, start, start + value.chars().count());
 }
 
 fn context_names(c: &mut Collector, t: &Text) {
