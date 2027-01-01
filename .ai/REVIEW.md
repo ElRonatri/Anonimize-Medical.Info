@@ -4,11 +4,11 @@ ESTADO: NO_FUSIONAR
 
 Base main 4e0ad8f. GitHub indica MERGEABLE para los PR abiertos #20, #21 y #25. En cada uno pasaron diez checks y se omitieron las dos compilaciones Windows. Las reproducciones locales se hicieron en Python con datos sintéticos, región CL, sin NER ni excepciones y sin editar los resultados.
 
-- [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye b4d8eb2 del #20.
+- [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye f4e6f21 del #20.
 
 ## Medición de exportaciones y corrección para revisar
 
-- [ ] backend/anonymizer/guard.py:175 — En #21 (`4f6731d`), `fuzz-01234` entrega la dirección completa partida tras «AV.» en TXT, MD, JSON, DOCX y PDF reconstruido sin aceptar alertas. Comprobar etiquetas con valor parcial y continuación en encabezado. Añadir el caso en Python y Rust. Reproducido en Python.
+- [ ] backend/anonymizer/guard.py:175 — Crítico en #20 y #21. Con la primera página de fuzz_corpus.corpus(1235)[1234] (fuzz-01234), región CL y sin editar, process_text → export_document sigue entregando la dirección completa partida tras «AV.» en TXT, MD, JSON y DOCX. En #21 también se confirmó en el PDF reconstruido con el evaluador de exportaciones. Revisar la continuación del domicilio en un encabezado y añadir regresiones en ambos motores. Reproducción local en Python.
 - [ ] scripts/eval_corpus.py:40 — La comparación de dirección falla si hay un encabezado Markdown entre sus partes. En ese mismo caso quitar el marcador `## ` para medir recupera la coincidencia en TXT, MD y JSON. Los conteos subestiman las fugas.
 - [x] scripts/eval_fuzz_exports.py:27 — [Medición y método](https://github.com/ElRonatri/Anonimize-Medical.Info/blob/da6a1a63b329abcaae1bc97dcd5f5413202f90a1/docs/fuzzing-privacidad.md). Por 10.000 intentos de cada formato, se detectaron fugas en 407 TXT, 407 MD, 407 JSON, 383 DOCX y 402 PDF. Se releyó el cuerpo visible. La medición excluye OCR y metadatos.
 - [ ] backend/anonymizer/rules.py:299 — Revisar por separado [la regla de móviles chilenos](https://github.com/ElRonatri/Anonimize-Medical.Info/compare/4e0ad8f...c70dc2c) antes de integrarla. Sobre main, la primera capa de Python pasó de 697 a 347 teléfonos visibles sin aumentar los falsos positivos ni el daño clínico medido. Las pruebas específicas pasaron en ambos motores. El cambio no está incluido en las cifras de exportación. Queda pendiente el ruido OCR.
@@ -28,7 +28,7 @@ Base main 4e0ad8f. GitHub indica MERGEABLE para los PR abiertos #20, #21 y #25. 
 
 Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 páginas y 288 anotaciones de identidad por resolución. Se reutilizaron los mismos bytes por par y se alternó el orden. 150 ppp ahorró un 22,3 % de tiempo, pero en la degradación combinada el CER pasó de 15,57 % a 20,98 %. Una cadena ausente puede reflejar formato, reconocimiento o censura. Los conteos no miden personas distintas ni garantizan ausencia de otras fugas.
 
-- [ ] scripts/eval_ocr_degraded.py:84 — A 200 ppp, sint-001 (limpio, inclinado y bajo contraste) y sint-005 (limpio y bajo contraste) conservan un apellido legible después de [PACIENTE_1] en las dos páginas. El punto medio pegado al apellido produce una distancia de edición de uno. Normalizar puntuación y evaluar componentes de nombres además del nombre completo. Probar la captura del último apellido del encabezado de laboratorio antes de RUT.
+- [x] scripts/eval_ocr_degraded.py:85 — El evaluador separa la puntuación y busca también componentes exactos de nombres de al menos cinco caracteres. El #21 corrige los cinco casos a 200 ppp del experimento histórico en main. Ver comprobación de los PDF abajo.
 - [ ] scripts/synth_corpus.py:209 — A 150 ppp, escenario todo, sint-003 y sint-007 conservan nombre y primer apellido en «Se adjuntan antecedentes…» de la página 2. Comprobar propagación entre páginas frente a errores de OCR en la primera. Añadir regresiones en ambas resoluciones antes de ajustar la configuración.
 - [x] scripts/eval_ocr_degraded.py:108 — Se repitieron las siete combinaciones con alerta y se confirmó el texto en los PDF mediante PDFium. Sin cambios de configuración ni código de la aplicación.
 
@@ -38,9 +38,9 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 
 ## PR #20 · Segunda capa de privacidad
 
-Última revisión: b4d8eb2 frente a 2b7dac9. NO_FUSIONAR.
+Última revisión: f4e6f21 frente a b4d8eb2. NO_FUSIONAR por la dirección partida.
 
-- [ ] backend/anonymizer/guard.py:358 — Crítico en ambos PR. El límite de tres campos deja pasar los cinco nombres completos en 8 de 24 órdenes al ampliar D a «J18.9 | I10 | E11.9 | N18.3». Se autorizó la copia simulada y se releyeron los cinco nombres en TXT, MD, JSON y DOCX en cada orden afectado (CDNE, CDEN, CEDN, DNCE, DNEC, DENC, ECDN y EDNC). Recorrer la fila completa y conservar los códigos clínicos. Rust tiene el mismo límite en rust/core/src/guard.rs:661, pendiente de reproducción allí.
+- [x] backend/anonymizer/guard.py:358 — Eliminado el límite de tres campos en Python y Rust. Repetí en Python las 24 permutaciones de la prueba siguiente con D = «J18.9 | I10 | E11.9 | N18.3». Ambos PR denegaron la copia simulada y la exportación a TXT, MD, JSON y DOCX en todos los órdenes, incluidos los ocho que fallaban.
 - [x] backend/anonymizer/guard.py:358 — Corregido el caso anterior con un solo diagnóstico en #20 y #21. Encabezado «Entrega de turno», cinco filas de REC_NAMES de tests/test_guard.py, separador « | », C = Cama {i}, D = J18.9, E = 54 años, N = nombre. Los 24 órdenes bloquearon la copia y las cuatro exportaciones.
 - [x] backend/anonymizer/guard.py:351 — Con los diagnósticos escritos de REC_DX, los dos PR detuvieron las cuatro exportaciones y la copia en los 24 órdenes anteriores. Pasaron 190 pruebas locales de verificación, semáforo y métricas en #21.
 - [x] backend/anonymizer/guard.py:340 — Las dos variantes anteriores con edad y nombre sin puntuación ya se detienen en ambos PR, incluida la autorización de copia.
@@ -53,11 +53,12 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 
 ## PR #21 · Semáforo de privacidad
 
-Última revisión: 4f6731d frente a 94f65c7. NO_FUSIONAR por las fugas heredadas del #20.
+Última revisión: dddc2d3 frente a 4f6731d. NO_FUSIONAR por la dirección partida. Pasaron 406 pruebas locales de guard, review, eval_ocr_degraded y fuzz_metrics.
 
-- [ ] backend/api.py:962 — Crítico. Con los siete escaneos sintéticos señalados arriba, start_batch → review_documents → export_document con OCR automático RapidOCR, un trabajador y resolución fijada para cada prueba, entregó tres PDF en verde con apellido legible al releerlos con PDFium. A 200 ppp, sint-001 limpio y bajo contraste conservan «Núñez» y sint-005 limpio conserva «Espinoza». Comprobar el texto residual entre el marcador de paciente y RUT antes de autorizar la salida.
-- [ ] backend/api.py:744 — El semáforo también da verde en los ocho órdenes con varios códigos del #20. Añadir regresiones que exijan que el semáforo y la exportación detecten los nombres sin ocultar los diagnósticos.
-- [x] backend/api.py:825 — En los otros cuatro casos OCR no se escribió el PDF. A 200 ppp, sint-001 inclinado y sint-005 bajo contraste quedaron en rojo. A 150 ppp, sint-003 y sint-007 con degradación combinada quedaron en amarillo y exigieron revisión. Esto no acredita que se hayan anonimizado. Pasaron 337 pruebas locales de test_guard, test_review y test_fuzz_metrics.
+- [x] backend/api.py:962 — Repetí el recorrido start_batch → review_documents → export_document con RapidOCR a 200 ppp y un trabajador. Los cinco PDF de sint-001 (limpio, inclinado y bajo contraste) y sint-005 (limpio y bajo contraste) salieron en verde. Al releerlos con PDFium no aparecieron los apellidos «Núñez» ni «Espinoza» que motivaron la revisión.
+- [x] backend/api.py:744 — Los 24 órdenes con varios códigos dieron rojo. La prueba de regresión también verifica que se conserven los cuatro códigos clínicos.
+- [x] backend/api.py:825 — A 150 ppp, sint-003 y sint-007 con degradación combinada continúan en amarillo. No se escribió ningún PDF sin aceptar las alertas. Sigue pendiente la anonimización antes de la revisión manual.
+- [ ] backend/api.py:744 — El semáforo da verde a fuzz-01234 con la dirección visible. Comprobar que la revisión y la entrega final detengan este caso sin ocultar el tratamiento.
 - [x] tests/test_review.py:161 — La aceptación de páginas se asocia al ID del documento. Pasaron las pruebas de sustitución y reordenamiento y las 11 pruebas locales de revisión en total.
 
 ## PR #22 · Métricas del corpus
