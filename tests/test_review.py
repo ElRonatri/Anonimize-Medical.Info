@@ -259,3 +259,31 @@ def test_a_split_address_after_av_is_not_green_and_keeps_the_treatment():
                            (text.replace("[DIRECCION_1]", "PEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO"), "red")]:
         doc = {"id": res["item"]["id"], "name": "x", "text": body, "edited": body != text, "meta": res["result"]}
         assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == expected
+
+
+def test_split_addresses_are_red_and_clinical_lines_stay_green(tmp_path):
+    """Revisión de Codex 5353e2e: verde con «BRASIL 1234» o «DE VALDIVIA 2552» visibles y con el
+    diagnóstico reemplazado. El resultado no los muestra, el semáforo da rojo si quedaran y la entrega
+    se detiene; los datos clínicos siguen y quedan en verde."""
+    from api import Api
+
+    api = Api()
+    for source, leak, old in [
+        ("DOMICILIO : AV.\n\nBRASIL 1234\nDiagnóstico: HTA", "BRASIL 1234",
+         "- **DOMICILIO:** AV.\n\n## BRASIL 1234\n\n- **Diagnóstico:** HTA\n"),
+        ("DOMICILIO : AV. PEDRO\nDE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\nDiagnóstico: HTA", "VALDIVIA 2552",
+         "- **DOMICILIO:** [DIRECCION_1]\n\n## DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n\n- **Diagnóstico:** HTA\n"),
+    ]:
+        res = api.process_text(source, {"region": "CL"})
+        text = res["result"]["text"]
+        assert leak not in text and "HTA" in text
+        doc = {"id": res["item"]["id"], "name": "x", "text": old, "edited": True, "meta": res["result"]}
+        assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "red"
+        assert not api.export_document(tmp_path / "a.txt", doc, "txt", {}).get("ok")
+        assert not (tmp_path / "a.txt").exists()
+    for line in ("Diagnóstico: Neumonía", "Glucosa 92 mg/dL", "PA 120/80 mmHg", "Atorvastatina 20 mg en la noche"):
+        res = api.process_text(f"DOMICILIO : AV.\n{line}", {"region": "CL"})
+        doc = {"id": res["item"]["id"], "name": "x", "text": res["result"]["text"], "edited": False,
+               "meta": res["result"]}
+        assert line.split(": ")[-1] in doc["text"]
+        assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green", line
