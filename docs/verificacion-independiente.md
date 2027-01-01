@@ -225,6 +225,20 @@ por separador (segunda revisión de Codex sobre `b725596`):
   entre un marcador de persona y un identificador («[PACIENTE_1] Núñez· RUT …»). Aparece cuando el
   OCR pega un signo al apellido y la detección corta el nombre. La detección también separa ahora
   «·», «•» y «|» pegados a una palabra (revisión de Codex `4f6731d`, RapidOCR a 200 ppp).
+- Revisión propia de Claude sobre `f4e6f21` (no sustituye la de Codex):
+  - Valores rotulados en negrita de Markdown («- **Domicilio:** …», «**Nombre**: …») se revisan.
+  - El valor se corta en el campo siguiente sólo en una etiqueta conocida o en la palabra justo
+    antes de «:» («Los Aromos 1234 Comuna: Ñuñoa» → «Los Aromos 1234»).
+  - «Domicilio: Av.» sigue en la línea siguiente, aunque haya un encabezado entre ambas
+    (fuzz-01234); también en la detección.
+  - Se cruzan apellidos cortos del original («Paz», «Gil»).
+  - Títulos clínicos («Signos Vitales», «Plan Terapéutico») no se marcan como nombres.
+  - Nombre de archivo: fechas («_2027-01-15») y palabras clínicas no bloquean.
+  - Rust: una regla que no se puede evaluar (límite de retrocesos) da `guard_error` y bloquea.
+  - Portapapeles: si pyperclip no tiene portapapeles del sistema, la interfaz copia el texto ya
+    aprobado.
+  - 10 000 documentos: TXT con fuga 407 → 376; limpios entregados 4 581 → 4 838, ninguno
+    bloqueado. Oráculo 2 000: 0 bloqueados, en revisión 640 → 572.
 - Un campo que termina en una etiqueta («Nombre», «epicrisis pcte», «datos del paciente») se toma
   como etiqueta del campo siguiente, también en líneas con RUT sin cama.
 - Limitación conocida: en un registro de cama, texto libre que no está en el léxico («régimen

@@ -844,3 +844,46 @@ fn the_rest_of_a_name_between_a_marker_and_an_identifier_blocks() {
         assert!(!scan(t, None, "text", &[]).iter().any(|f| f.rule == "marker_residue"), "{t}");
     }
 }
+
+#[test]
+fn claude_review_f4e6f21_labels_filenames_headings_and_short_surnames() {
+    use anonimizer_core::guard::{scan, scan_filename, verdict};
+    // valores en negrita de Markdown, campo siguiente en la línea y dirección partida tras «AV.»
+    for (text, value) in [
+        ("- **Domicilio:** Los Olmos 1623, La Florida\n", "Los Olmos 1623, La Florida"),
+        ("**Domicilio**: Los Olmos 1623\n", "Los Olmos 1623"),
+        ("- **Nombre:** Juan Pérez Soto\n", "Juan Pérez Soto"),
+        ("Domicilio: Los Aromos 1234 Comuna: Ñuñoa\n", "Los Aromos 1234"),
+        ("Nombre: Juan Pérez Fecha de nacimiento: 12/03/1970\n", "Juan Pérez"),
+        ("- **DOMICILIO:** AV.\n\n## PEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n", "PEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO"),
+    ] {
+        let f = scan(text, None, "text", &[]);
+        let chars: Vec<char> = text.chars().collect();
+        let found: Vec<String> = f
+            .iter()
+            .filter(|f| f.rule.starts_with("label:"))
+            .map(|f| chars[f.start..f.end].iter().collect())
+            .collect();
+        assert!(found.iter().any(|v| v == value) && verdict(&f) == "block", "{text}: {found:?}");
+    }
+    // controles: sin datos o títulos clínicos
+    for text in [
+        "- **Diagnóstico:** Neumonía\n", "- **Domicilio:** [DIRECCION_1]\n", "- **Domicilio:** AV.\n\n## [DIRECCION_1]\n",
+        "- **Paciente:** [PACIENTE_1]\n- **Edad:** 54 años\n", "## Signos Vitales\n", "Plan Terapéutico: reposo\n",
+        "Domicilio: Av.\n\n## INDICACIONES\n",
+    ] {
+        assert!(scan(text, None, "text", &[]).is_empty(), "{text}");
+    }
+    // nombres de archivo: fechas y palabras clínicas no bloquean; nombres y números sí
+    for (name, blocked) in [
+        ("resumen_2027-01-15.txt", false), ("epicrisis_15-01-2027.docx", false), ("notas_turno_noche.md", false),
+        ("lab_results.pdf", false), ("rosa_tapia_2027-01-15.txt", true), ("informe_12345678.txt", true),
+        ("juan_perez_epicrisis.pdf", true),
+    ] {
+        assert_eq!(verdict(&scan_filename(name)) == "block", blocked, "{name}");
+    }
+    // apellidos cortos del original
+    let source = "Paciente: Ana Paz Gil\nDiagnóstico: Neumonía\n";
+    assert!(scan("Control con Gil mañana.", Some(source), "text", &[]).iter().any(|f| f.rule == "source_name"));
+    assert!(!scan("Control con [PACIENTE_1] mañana.", Some(source), "text", &[]).iter().any(|f| f.rule == "source_name"));
+}

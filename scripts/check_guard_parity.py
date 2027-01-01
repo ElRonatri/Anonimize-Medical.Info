@@ -47,7 +47,9 @@ PIECES = ["Paciente: ", "RUT ", "13.775.513-0", "137755130", "+56 9 8765 4321", 
           "J18.9 | ", "(K81.0) | ", "E11 | ", "Barthel 85 | ",
           "epicrisis pcte - renata martínez carrasco r.u.t.= ", "datos del paciente: ",
           "J18.9 | I10 | E11.9 | N18.3 | ", "[PACIENTE_1] Núñez· RUT ",
-          "[PACIENTE_2] Paciente RUT ", "[PATIENT_1] Smith | DNI "]
+          "[PACIENTE_2] Paciente RUT ", "[PATIENT_1] Smith | DNI ",
+          "- **Domicilio:** Los Olmos 1623\n", "Domicilio: Los Aromos 1234 Comuna: ", "DOMICILIO: AV.\n\n## ",
+          "## Signos Vitales\n", "Control con Gil ", "Paciente: Ana Paz Gil\n"]
 
 
 def cases(n: int) -> list[dict]:

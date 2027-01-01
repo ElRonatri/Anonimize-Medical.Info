@@ -499,7 +499,24 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
             _register_value(knowledge, rule, value)
             if rule.kind == "name":
                 name_spans.append((m.end(), span_end))
+            if rule.kind == "address" and _street_prefix_only(value) and line_end < length:
+                # «Domicilio: Av.» + salto: la dirección sigue en la línea siguiente
+                next_end = text.find("\n", line_end + 1)
+                cont = _cut_value(text[line_end + 1: length if next_end < 0 else next_end])
+                if cont:
+                    _register_value(knowledge, rule, cont)
     return name_spans
+
+
+# Tipo de vía sin el resto de la dirección («Domicilio: Av.»): la dirección sigue en otra línea.
+STREET_PREFIXES = frozenset(
+    "av avda avenida calle pasaje psje pje camino pob poblacion villa jiron jr calzada diagonal carrera cra "
+    "street st road rd avenue ave".split())
+
+
+def _street_prefix_only(value: str) -> bool:
+    words = [norm(w) for w in re.findall(r"[^\W\d_]+", value)]
+    return 1 <= len(words) <= 2 and all(w in STREET_PREFIXES for w in words) and not any(c.isdigit() for c in value)
 
 
 _SIGNATURE_RULE = rules.LabelRule("PROFESSIONAL", "name", ())

@@ -686,9 +686,34 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
             if rule.kind == "name" {
                 name_spans.push((m.end(), span_end));
             }
+            if rule.kind == "address" && street_prefix_only(&value) && line_end < length {
+                // «Domicilio: Av.» + salto: la dirección sigue en la línea siguiente (como Python)
+                let next_end = text[line_end + 1..].find('\n').map_or(length, |i| line_end + 1 + i);
+                let cont = cut_value(&text[line_end + 1..next_end]);
+                if !cont.is_empty() {
+                    sink(rule, &cont);
+                }
+            }
         }
     }
     name_spans
+}
+
+/// Tipo de vía sin el resto de la dirección («Domicilio: Av.»). Igual que Python.
+pub const STREET_PREFIXES: &[&str] = &[
+    "av", "avda", "avenida", "calle", "pasaje", "psje", "pje", "camino", "pob", "poblacion", "villa", "jiron", "jr",
+    "calzada", "diagonal", "carrera", "cra", "street", "st", "road", "rd", "avenue", "ave",
+];
+
+fn street_prefix_only(value: &str) -> bool {
+    let words: Vec<String> = value
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .map(norm)
+        .collect();
+    (1..=2).contains(&words.len())
+        && words.iter().all(|w| STREET_PREFIXES.contains(&w.as_str()))
+        && !value.chars().any(|c| c.is_ascii_digit())
 }
 
 fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {

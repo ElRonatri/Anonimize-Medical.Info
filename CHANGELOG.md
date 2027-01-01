@@ -24,6 +24,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Verificador: todos los campos de un registro de cama (también varios códigos CIE-10) y el resto
   de un nombre entre un marcador de persona y un identificador (`marker_residue`). La detección
   separa «·», «•» y «|» pegados por el OCR a un apellido («Núñez·RUT»).
+- Verificador: valores en negrita de Markdown, dirección partida tras «Av.», apellidos cortos y
+  fallo cerrado de las reglas en Rust. Menos alertas innecesarias (títulos clínicos, fechas en el
+  nombre del archivo). Portapapeles: la interfaz copia si pyperclip no tiene portapapeles.
 - Segunda capa de privacidad, independiente del motor principal (Python `guard.py` y
   `file_guard.py`; Rust `core/src/guard.rs`, `core/src/file_guard.rs` y `pdf/src/inspect.rs`, con
   paridad comprobada por `scripts/check_guard_parity.py`). Revisa el archivo final **en memoria**

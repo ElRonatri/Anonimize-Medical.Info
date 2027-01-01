@@ -94,6 +94,9 @@ def test_the_whitelist_is_per_value():
     ("documento_anonimizado.pdf", False), ("documento_03_anonimizado_2.docx", False),
     ("todo_junto_anonimizado.md", False), ("juan_perez_epicrisis.pdf", True),
     ("epicrisis 15234567K.pdf", True), ("13.775.513-0.txt", True),
+    # revisión de Claude sobre f4e6f21: fechas y palabras clínicas no son datos personales
+    ("resumen_2027-01-15.txt", False), ("epicrisis_15-01-2027.docx", False), ("notas_turno_noche.md", False),
+    ("lab_results.pdf", False), ("rosa_tapia_2027-01-15.txt", True), ("informe_12345678.txt", True),
 ])
 def test_filenames(name, blocked):
     assert (guard.verdict(guard.scan_filename(name)) == "block") is blocked
@@ -737,3 +740,66 @@ def test_the_rest_of_a_name_between_a_marker_and_an_identifier_blocks(text):
 ])
 def test_a_marker_followed_by_a_sign_or_a_common_word_does_not_alert(text):
     assert not [f for f in guard.scan(text) if f.rule == "marker_residue"]
+
+
+
+# --------------------------------------------------------------------------- revisión de Claude sobre f4e6f21
+
+@pytest.mark.parametrize("text,value", [
+    ("- **Domicilio:** Los Olmos 1623, La Florida\n", "Los Olmos 1623, La Florida"),
+    ("**Domicilio**: Los Olmos 1623\n", "Los Olmos 1623"),
+    ("- **Nombre:** Juan Pérez Soto\n", "Juan Pérez Soto"),
+    ("Domicilio: Los Aromos 1234 Comuna: Ñuñoa\n", "Los Aromos 1234"),
+    ("Nombre: Juan Pérez Fecha de nacimiento: 12/03/1970\n", "Juan Pérez"),
+    ("- **DOMICILIO:** AV.\n\n## PEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n",
+     "PEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO"),
+])
+def test_labeled_values_in_markdown_next_fields_and_split_addresses_are_found(text, value):
+    found = [text[f.start:f.end] for f in guard.scan(text) if f.rule.startswith("label:")]
+    assert value in found and guard.verdict(guard.scan(text)) == "block"
+
+
+@pytest.mark.parametrize("text", [
+    "- **Diagnóstico:** Neumonía\n", "- **Domicilio:** [DIRECCION_1]\n", "- **Domicilio:** AV.\n\n## [DIRECCION_1]\n",
+    "- **Paciente:** [PACIENTE_1]\n- **Edad:** 54 años\n", "## Signos Vitales\n", "Plan Terapéutico: reposo\n",
+    "Domicilio: Av.\n\n## INDICACIONES\n",
+])
+def test_markdown_fields_without_data_and_clinical_headings_do_not_alert(text):
+    assert guard.scan(text) == []
+
+
+def test_a_split_address_after_av_is_never_delivered(api, tmp_path):
+    """fuzz-01234: «DOMICILIO : AV.» y el resto de la dirección en la línea siguiente."""
+    source = ("RECETA MÉDICA\nPACIENTE:\tGASPAR SILVA OKONKWO\nEdad: 54 años\n"
+              "Rp: Atorvastatina 20 mg en la noche\nDOMICILIO : AV.\nPEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n"
+              "Control con Dr. Ignacio Morales.\n")
+    res = api.process_text(source, {"region": "CL"})
+    text = res["result"]["text"]
+    assert "VALDIVIA" not in text and "Atorvastatina 20 mg" in text
+    doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": False, "meta": res["result"]}
+    for fmt in ("txt", "md", "json", "docx"):
+        target = tmp_path / f"receta.{fmt}"
+        if api.export_document(target, doc, fmt, {}).get("ok"):
+            body = "\n".join(t for _, t in file_guard.parts(fmt, target.read_bytes())[0])
+            assert "VALDIVIA" not in body, fmt
+    # la salida anterior (dirección visible bajo un encabezado) se detiene en la segunda capa
+    leaked = text.replace("[DIRECCION_1]", "PEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO")
+    assert guard.verdict(guard.scan(leaked, source)) == "block"
+
+
+def test_short_surnames_of_the_original_are_searched_in_the_output():
+    source = "Paciente: Ana Paz Gil\nDiagnóstico: Neumonía\n"
+    assert any(f.rule == "source_name" for f in guard.scan("Control con Gil mañana.", source))
+    assert not any(f.rule == "source_name" for f in guard.scan("Control con [PACIENTE_1] mañana.", source))
+
+
+def test_without_a_system_clipboard_pyperclip_lets_the_interface_copy(api, monkeypatch):
+    import sys
+    import types
+
+    def broken(_text):
+        raise RuntimeError("sin xclip")
+
+    monkeypatch.setitem(sys.modules, "pyperclip", types.SimpleNamespace(copy=broken))
+    assert api.copy_to_clipboard("Paciente: [PACIENTE_1]") == {"ok": True, "approved": True, "copied": False}
+    assert not api.copy_to_clipboard("RUT: 13.775.513-0")["ok"]  # control: el bloqueo se mantiene

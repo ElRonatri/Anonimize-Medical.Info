@@ -7,7 +7,7 @@
 //! crítico `guard_error`: ante la duda, bloquear.
 
 use crate::normalize::strip_accents;
-use crate::rx::{captures_all, fancy, find_all};
+use crate::rx::fancy;
 use fancy_regex::Regex;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -90,7 +90,8 @@ reflejo fenómeno ley técnica método criterios clasificación índice score pu
 
 static GENERIC_NAME_WORDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     "documento documentos anonimizado anonimizada anonimo todo junto agrupado copia final nuevo nueva
-resultado resultados informe archivo export exportado salida pdf txt md json docx version"
+resultado resultados informe archivo export exportado salida pdf txt md json docx version
+noche dia tarde manana lab results report notes receta borrador revisado"
         .split_whitespace()
         .collect()
 });
@@ -146,7 +147,7 @@ const LABELS: &[(&str, &str)] = &[
 static LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
     let alts: Vec<String> = LABELS.iter().map(|(p, _)| format!("(?:{p})")).collect();
     rx(&format!(
-        r"(?im)(?:^|(?<=[\s|]))(?P<label>{})[ \t]*[:=#][ \t]*(?P<value>[^\n|]{{1,120}})",
+        r"(?im)(?:^|(?<=[\s|*]))(?P<label>{})(?:\*\*|__)?[ \t]*[:=#](?:\*\*|__)?[ \t]*(?P<value>[^\n|]{{1,120}})",
         alts.join("|")
     ))
 });
@@ -160,8 +161,11 @@ static VALUE_SPLIT_RE: LazyLock<Regex> =
     LazyLock::new(|| rx(r"[ \t]{3,}|\t|[ \t]+[·•;*:|][ \t]+|[ \t]+-[ \t]+(?=[\w ]{1,30}:)|\*\*"));
 static PLACEHOLDER_START_RE: LazyLock<Regex> =
     LazyLock::new(|| rx(r"^(?:\[[A-ZÁÉÍÓÚÑ_]+(?:_\d+)?\]|█+)"));
-static NEXT_FIELD_RE: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?<=[ \t])[\w.]{2,25}(?:[ \t][\w.]{2,25}){0,3}[ \t]*:"));
+/// Campo siguiente: una etiqueta conocida o la palabra justo antes de «:» (como Python).
+static NEXT_FIELD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    let alts: Vec<String> = LABELS.iter().map(|(p, _)| format!("(?:{p})")).collect();
+    rx(&format!(r"(?i)(?<=[ \t])(?:{}|[\w.]{{2,25}})[ \t]*:", alts.join("|")))
+});
 static WORDCHAR_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"[\w]"));
 static EMPTY_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| {
     rx(concat!(
@@ -233,8 +237,25 @@ static PATIENT_BEFORE_RE: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?i)(?:\b(?:la|el|al|del)[ \t]+paciente|\bsr\.?|\bsra\.?|\bdon|\bdoña)[ \t]+$")
 });
 
+// Revisión de Claude sobre f4e6f21: un error de una regla (p. ej., límite de retrocesos) no puede
+// contar como «sin coincidencia». Se convierte en un pánico que `scan` captura y entrega como
+// `guard_error` crítico: ante la duda, bloquear (Python no tiene ese límite). El mensaje no lleva texto.
+const REGEX_FAILED: &str = "guard: regla no evaluada";
+
+fn ok<T>(r: Result<T, fancy_regex::Error>) -> T {
+    r.unwrap_or_else(|_| panic!("{REGEX_FAILED}"))
+}
+
 fn is_match(re: &Regex, s: &str) -> bool {
-    re.is_match(s).unwrap_or(false)
+    ok(re.is_match(s))
+}
+
+fn find_all<'r, 't>(re: &'r Regex, s: &'t str) -> impl Iterator<Item = fancy_regex::Match<'t>> + use<'r, 't> {
+    re.find_iter(s).map(ok)
+}
+
+fn captures_all<'r, 't>(re: &'r Regex, s: &'t str) -> impl Iterator<Item = fancy_regex::Captures<'t>> + use<'r, 't> {
+    re.captures_iter(s).map(ok)
 }
 
 fn rut_ok(digits: &str) -> bool {
@@ -346,13 +367,13 @@ fn labeled(c: &mut Collector, t: &Text) {
         };
         let label = lm.as_str().split_whitespace().collect::<Vec<_>>().join(" ");
         let mut value = vm.as_str();
-        if let Ok(Some(m)) = VALUE_SPLIT_RE.find(value) {
+        if let Some(m) = ok(VALUE_SPLIT_RE.find(value)) {
             value = &value[..m.start()];
         }
         if is_match(&PLACEHOLDER_START_RE, value.trim_start()) {
             continue; // el valor ya está oculto; lo que sigue es otro campo o ruido del OCR
         }
-        if let Ok(Some(m)) = NEXT_FIELD_RE.find(value) {
+        if let Some(m) = ok(NEXT_FIELD_RE.find(value)) {
             value = &value[..m.start()];
         }
         let stripped = PLACEHOLDER_RE.replace_all(value, "").into_owned();
@@ -365,6 +386,12 @@ fn labeled(c: &mut Collector, t: &Text) {
             .map_or("LABELED", |(_, cat)| *cat);
         let words: Vec<&str> = find_all(&WORD_RE, &stripped).map(|m| m.as_str()).collect();
         let digits = ndigits(&stripped);
+        if category == "ADDRESS" && !words.is_empty() && digits == 0
+            && words.iter().all(|w| STREET_PREFIXES.contains(&plain(w).as_str()))
+        {
+            address_continuation(c, t, vm.end(), &label);
+            continue;
+        }
         let keep = match category {
             // «Paciente: ingresa por …»: una frase, no un nombre
             "NAME" => {
@@ -392,6 +419,31 @@ fn labeled(c: &mut Collector, t: &Text) {
             start,
             start + stripped.trim_end().chars().count(),
         );
+    }
+}
+
+/// «Domicilio: Av.» y la dirección en la línea siguiente, aunque haya un encabezado, una viñeta o una
+/// línea en blanco entre ambas (como Python).
+const STREET_PREFIXES: &[&str] = &[
+    "av", "avda", "avenida", "calle", "pasaje", "psje", "pje", "camino", "pob", "poblacion", "villa", "jiron", "jr",
+    "calzada", "diagonal", "carrera", "cra", "street", "st", "road", "rd", "avenue", "ave",
+];
+static CONTINUATION_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"^(?:[ \t]*\n){1,3}[ \t]*(?:#{1,6}[ \t]+|[-*•][ \t]+|>[ \t]*)?(?:\*\*|__)?(?P<value>[^\n]+)")
+});
+
+fn address_continuation(c: &mut Collector, t: &Text, pos: usize, label: &str) {
+    let Some(caps) = ok(CONTINUATION_RE.captures(&t.s[pos..])) else { return };
+    let vm = caps.name("value").expect("value");
+    let value = vm.as_str().trim_end_matches([' ', '*', '_']);
+    if is_match(&PLACEHOLDER_START_RE, value) || ok(LABEL_RE.find(value)).is_some_and(|m| m.start() == 0) {
+        return;
+    }
+    let stripped = PLACEHOLDER_RE.replace_all(value, "").into_owned();
+    let words: Vec<&str> = find_all(&WORD_RE, &stripped).map(|m| m.as_str()).collect();
+    if (ndigits(&stripped) > 0 && words.len() >= 2) || (words.len() >= 3 && !COMMON.contains(&plain(words[0]))) {
+        let start = t.ch(pos + vm.start());
+        c.add("ADDRESS", &format!("label:{}", plain(label)), CRITICAL, start, start + value.chars().count());
     }
 }
 
@@ -490,7 +542,7 @@ fn context_ocr(c: &mut Collector, t: &Text) {
         if word.len() < 6 || !CONTEXT_OCR_PLAIN.iter().any(|w| edit1(&word, w)) {
             continue;
         }
-        let Ok(Some(caps)) = AFTER_CONTEXT_RE.captures(&t.s[m.end()..]) else {
+        let Some(caps) = ok(AFTER_CONTEXT_RE.captures(&t.s[m.end()..])) else {
             continue;
         };
         let Some(n) = caps.name("name") else { continue };
@@ -592,7 +644,7 @@ fn matches_in<'t>(re: &Regex, s: &'t str, pos: usize, end: usize) -> Vec<fancy_r
     let mut out = vec![];
     let mut at = pos;
     while at <= end {
-        let Ok(Some(caps)) = re.captures_from_pos(hay, at) else { break };
+        let Some(caps) = ok(re.captures_from_pos(hay, at)) else { break };
         let m = caps.get(0).expect("match");
         at = if m.end() > m.start() { m.end() } else { m.end() + hay[m.end()..].chars().next().map_or(1, char::len_utf8) };
         out.push(caps);
@@ -658,7 +710,7 @@ fn rec_candidate(s: &str, start: usize, end: usize, skip_clinical: bool) -> Opti
         let p: Vec<String> = words.iter().map(|w| plain(w)).collect();
         let rejected = (skip_clinical && CLINICAL.contains(&p[0]))
             || !(2..=6).contains(&words.len())
-            || !words.iter().all(|w| REC_WORD_FULL_RE.is_match(w).unwrap_or(false))
+            || !words.iter().all(|w| is_match(&REC_WORD_FULL_RE, w))
             || BED_REJECT.contains(&p[0])
             || p.iter().all(|w| BED_REJECT.contains(w))
             || (skipped > 0 && p.iter().any(|w| BED_REJECT.contains(w)))
@@ -686,7 +738,7 @@ fn rec_heads<'t>(s: &'t str, ls: usize, le: usize) -> Vec<fancy_regex::Captures<
                 return false;
             }
             let before = &s[ls..m.get(0).expect("match").start()];
-            REC_PREFIX_RE.is_match(before).unwrap_or(false)
+            is_match(&REC_PREFIX_RE, before)
                 || before.trim_end().chars().last().is_some_and(|c| ".;|·•".contains(c))
         })
         .collect()
@@ -708,7 +760,7 @@ fn records(c: &mut Collector, t: &Text) {
             // «nombre | Cama 1 | Dg»: el nombre antes de la clave, separado por un signo (no por «.»)
             let at = first.get(0).expect("match").start();
             let before = &s[ls..at];
-            if !REC_PREFIX_RE.is_match(before).unwrap_or(false)
+            if !is_match(&REC_PREFIX_RE, before)
                 && before.trim_end().chars().last().is_some_and(|c| "|—–-·•;,".contains(c))
             {
                 if let Some((a, b, _)) = rec_candidate(s, ls, at, true) {
@@ -720,7 +772,7 @@ fn records(c: &mut Collector, t: &Text) {
             let m0 = head.get(0).expect("match");
             let mut seg_end = heads.get(h + 1).map_or(le, |n| n.get(0).expect("match").start());
             let mut seg_start = m0.end();
-            let alone = REC_PREFIX_RE.is_match(&s[ls..m0.start()]).unwrap_or(false)
+            let alone = is_match(&REC_PREFIX_RE, &s[ls..m0.start()])
                 && !head.name("sep").map_or("", |x| x.as_str()).contains('.');
             if alone && strip_cont(&s[seg_start..seg_end]).is_empty() {
                 for &(ns, ne) in lines.iter().skip(i + 1).take(3) {
@@ -924,6 +976,10 @@ fn capitalized_names(c: &mut Collector, t: &Text) {
             continue;
         }
         let (s, e) = (t.ch(m.start()), t.ch(m.end()));
+        let named = words.iter().filter(|w| !COMMON.contains(&plain(w)) && !CLINICAL.contains(&plain(w))).count();
+        if named < 2 && !is_match(&ID_AFTER_RE, t.slice(e, e + 24)) {
+            continue; // «Signos Vitales», «Plan Terapéutico»: títulos clínicos (como Python)
+        }
         let before = t.slice(s.saturating_sub(24), s);
         if is_match(&PRO_BEFORE_RE, before) {
             continue;
@@ -952,7 +1008,8 @@ fn source_names(c: &mut Collector, t: &Text, source: &str) {
         let severity = if f.rule == "record_list" { REVIEW } else { CRITICAL };
         for w in find_all(&WORD_RE, st.slice(f.start, f.end)) {
             let p = plain(w.as_str());
-            if w.as_str().chars().count() >= 4 && !COMMON.contains(&p) && !CLINICAL.contains(&p)
+            // también apellidos cortos («Paz», «Gil»), como Python
+            if w.as_str().chars().count() >= 3 && !COMMON.contains(&p) && !CLINICAL.contains(&p)
                 && tokens.get(&p) != Some(&CRITICAL)
             {
                 tokens.insert(p, severity);
@@ -1106,13 +1163,18 @@ pub fn summary(findings: &[Finding]) -> Value {
 }
 
 /// El nombre del archivo de salida no debe llevar datos personales (sólo genéricos).
+static FILENAME_DATE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?<!\d)(?:(?:19|20)\d{2}[-_.]\d{1,2}[-_.]\d{1,2}|\d{1,2}[-_.]\d{1,2}[-_.](?:19|20)\d{2})(?!\d)")
+});
+
 pub fn scan_filename(name: &str) -> Vec<Finding> {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let stem = match base.rfind('.') {
         Some(i) if i > 0 => &base[..i],
         _ => base,
     };
-    let stem = stem.replace(['_', '-'], " ");
+    // una fecha («informe_2027-01-15») no es un identificador (como Python)
+    let stem = FILENAME_DATE_RE.replace_all(stem, " ").replace(['_', '-'], " ");
     let mk = |category: &'static str, rule: &str| Finding {
         category,
         rule: rule.into(),
@@ -1130,7 +1192,8 @@ pub fn scan_filename(name: &str) -> Vec<Finding> {
     let words = find_all(&WORD_RE, &stem)
         .filter(|w| {
             let p = plain(w.as_str());
-            !COMMON.contains(&p) && !GENERIC_NAME_WORDS.contains(p.as_str())
+            !COMMON.contains(&p) && !GENERIC_NAME_WORDS.contains(p.as_str()) && !CLINICAL.contains(&p)
+                && !BED_REJECT.contains(&p)
         })
         .count();
     if words >= 2 {
@@ -1145,6 +1208,18 @@ pub fn scan_filename(name: &str) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_that_cannot_be_evaluated_blocks_instead_of_passing() {
+        // revisión de Claude sobre f4e6f21: antes un error de la regex contaba como «sin coincidencia»
+        let tight = fancy_regex::RegexBuilder::new(r"(?:a|a)*(?=b)").backtrack_limit(10).build().unwrap();
+        let text = "a".repeat(40);
+        assert!(std::panic::catch_unwind(|| find_all(&tight, &text).count()).is_err());
+        assert!(std::panic::catch_unwind(|| is_match(&tight, &text)).is_err());
+        assert!(std::panic::catch_unwind(|| captures_all(&tight, &text).count()).is_err());
+        // control: una regex que sí se evalúa devuelve sus coincidencias
+        assert_eq!(find_all(&WORD_RE, "Juan Pérez").count(), 2);
+    }
 
     #[test]
     fn uncensored_blocks_and_clinical_passes() {
