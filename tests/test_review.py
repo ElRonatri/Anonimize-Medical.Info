@@ -242,3 +242,20 @@ def test_a_surname_left_next_to_the_patient_marker_is_red():
                            ("[PACIENTE_1] · RUT [RUN_CL_1]\nDiagnóstico: Neumonía", "green")]:
         doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": True, "meta": res["result"]}
         assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == expected, text
+
+
+def test_a_split_address_after_av_is_not_green_and_keeps_the_treatment():
+    """Revisión de Codex dddc2d3 (fuzz-01234): verde con la dirección visible bajo un encabezado."""
+    from api import Api
+
+    api = Api()
+    source = ("RECETA MÉDICA\nPACIENTE:\tGASPAR SILVA OKONKWO\nEdad: 54 años\n"
+              "Rp: Atorvastatina 20 mg en la noche\nDOMICILIO : AV.\nPEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n"
+              "Control con Dr. Ignacio Morales.\n")
+    res = api.process_text(source, {"region": "CL"})
+    text = res["result"]["text"]
+    assert "Atorvastatina 20 mg" in text and "VALDIVIA" not in text
+    for body, expected in [(text, "green"),
+                           (text.replace("[DIRECCION_1]", "PEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO"), "red")]:
+        doc = {"id": res["item"]["id"], "name": "x", "text": body, "edited": body != text, "meta": res["result"]}
+        assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == expected
