@@ -2,18 +2,18 @@ ESTADO: NO_FUSIONAR
 
 # Revisión acumulativa de los PR #20 a #25
 
-Base main 4e0ad8f. GitHub indica MERGEABLE para los PR abiertos #20, #21 y #25. En cada uno pasaron diez checks y se omitieron las dos compilaciones Windows. Las reproducciones locales se hicieron en Python con datos sintéticos, región CL, sin NER ni excepciones y sin editar los resultados.
+Base main 38e8a95 tras la fusión del #25. Los PR #20 y #21 están sin conflictos, con diez checks exitosos y dos compilaciones Windows omitidas por PR. Pruebas sintéticas CL, sin NER ni ediciones. En Python se releyeron TXT, MD, JSON, DOCX y PDF reconstruido. En Rust se comprobaron el texto y el veredicto del núcleo.
 
-- [x] CHANGELOG.md:10 — Resueltos ambos conflictos. El PR #21 incluye f4e6f21 del #20.
+- [x] CHANGELOG.md:10 — El #21 incluye 9291a09 del #20.
 
 ## Medición de exportaciones y corrección para revisar
 
-- [ ] backend/anonymizer/guard.py:175 — Crítico en #20 y #21. Con la primera página de fuzz_corpus.corpus(1235)[1234] (fuzz-01234), región CL y sin editar, process_text → export_document sigue entregando la dirección completa partida tras «AV.» en TXT, MD, JSON y DOCX. En #21 también se confirmó en el PDF reconstruido con el evaluador de exportaciones. Revisar la continuación del domicilio en un encabezado y añadir regresiones en ambos motores. Reproducción local en Python.
-- [ ] scripts/eval_corpus.py:40 — La comparación de dirección falla si hay un encabezado Markdown entre sus partes. En ese mismo caso quitar el marcador `## ` para medir recupera la coincidencia en TXT, MD y JSON. Los conteos subestiman las fugas.
+- [x] backend/anonymizer/detector.py:502 — fuzz-01234 ya oculta la dirección en los cinco formatos en ambos PR. En Rust la calle y el número también desaparecen del texto.
+- [x] scripts/eval_corpus.py:43 — present detecta la dirección partida por el encabezado Markdown de fuzz-01234 en ambos PR.
 - [x] scripts/eval_fuzz_exports.py:27 — [Medición y método](https://github.com/ElRonatri/Anonimize-Medical.Info/blob/da6a1a63b329abcaae1bc97dcd5f5413202f90a1/docs/fuzzing-privacidad.md). Por 10.000 intentos de cada formato, se detectaron fugas en 407 TXT, 407 MD, 407 JSON, 383 DOCX y 402 PDF. Se releyó el cuerpo visible. La medición excluye OCR y metadatos.
 - [ ] backend/anonymizer/rules.py:299 — Revisar por separado [la regla de móviles chilenos](https://github.com/ElRonatri/Anonimize-Medical.Info/compare/4e0ad8f...c70dc2c) antes de integrarla. Sobre main, la primera capa de Python pasó de 697 a 347 teléfonos visibles sin aumentar los falsos positivos ni el daño clínico medido. Las pruebas específicas pasaron en ambos motores. El cambio no está incluido en las cifras de exportación. Queda pendiente el ruido OCR.
 
-## Experimento para Claude y Antigravity · RapidOCR 200 frente a 150 ppp
+## Experimento para Claude y Codex · RapidOCR 200 frente a 150 ppp
 
 **Recomendación: mantener de momento 200 ppp y corregir ambos patrones antes de plantear el cambio.** Prueba de Python sobre main 4e0ad8f, sin la segunda capa de los PR #20 y #21. Estos hallazgos son del PDF reconstruido por el evaluador. La comprobación posterior con la API del #21 se detalla más abajo.
 
@@ -32,13 +32,17 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 - [ ] scripts/synth_corpus.py:209 — A 150 ppp, escenario todo, sint-003 y sint-007 conservan nombre y primer apellido en «Se adjuntan antecedentes…» de la página 2. Comprobar propagación entre páginas frente a errores de OCR en la primera. Añadir regresiones en ambas resoluciones antes de ajustar la configuración.
 - [x] scripts/eval_ocr_degraded.py:108 — Se repitieron las siete combinaciones con alerta y se confirmó el texto en los PDF mediante PDFium. Sin cambios de configuración ni código de la aplicación.
 
-**QA sugerido para Antigravity:** repetir las siete entradas en Windows con los motores Python y Rust y la segunda capa activa. Separar PDF bloqueados, entregados y enviados a revisión. Verificar visualmente la página 2 y el semáforo.
+**QA pendiente de Codex:** repetir las siete entradas en Windows con los motores Python y Rust y la segunda capa activa. Separar PDF bloqueados, entregados y enviados a revisión. Verificar visualmente la página 2 y el semáforo.
 
 [Método y scripts](experimentos/rapidocr-4e0ad8f/) · [Resumen por escenario](experimentos/rapidocr-4e0ad8f/resumen.csv) · [96 mediciones](experimentos/rapidocr-4e0ad8f/resultados.jsonl) · [Repetición de alertas](experimentos/rapidocr-4e0ad8f/contrastes.txt)
 
 ## PR #20 · Segunda capa de privacidad
 
-Última revisión: f4e6f21 frente a b4d8eb2. NO_FUSIONAR por la dirección partida.
+Última revisión: 9291a09 frente a f4e6f21. NO_FUSIONAR. Los tres casos siguientes afectan también al #21.
+
+- [ ] backend/anonymizer/guard.py:240 — Fuga crítica. Con «DOMICILIO : AV.\n\nBRASIL 1234», la línea vacía impide detectar la continuación y el verificador exige al menos dos palabras aunque haya número. Los cinco archivos contienen BRASIL 1234. Rust devuelve pass (rust/core/src/guard.rs:435).
+- [ ] backend/anonymizer/guard.py:213 — Fuga crítica. Con «DOMICILIO : AV. PEDRO\nDE VALDIVIA 2552, BLOCK 1, PUENTE ALTO» solo se oculta la primera parte. Quedan calle, número y comuna en los cinco formatos. Rust también devuelve pass. Revisar continuaciones tras un marcador de dirección.
+- [ ] backend/anonymizer/detector.py:502 — Regresión clínica. «DOMICILIO : AV.\nDiagnóstico: Neumonía» reemplaza el diagnóstico entero por [DIRECCION_1] en los cinco formatos. En TXT también desaparecen Glucosa 92 mg/dL, PA 120/80 mmHg o Atorvastatina 20 mg en la noche al sustituir la segunda línea. dddc2d3 conservaba los cuatro. Rust reproduce la pérdida del diagnóstico y la glucosa (rust/core/src/detector.rs:689). Preservar campos clínicos y exigir revisión si la continuación es ambigua.
 
 - [x] backend/anonymizer/guard.py:358 — Eliminado el límite de tres campos en Python y Rust. Repetí en Python las 24 permutaciones de la prueba siguiente con D = «J18.9 | I10 | E11.9 | N18.3». Ambos PR denegaron la copia simulada y la exportación a TXT, MD, JSON y DOCX en todos los órdenes, incluidos los ocho que fallaban.
 - [x] backend/anonymizer/guard.py:358 — Corregido el caso anterior con un solo diagnóstico en #20 y #21. Encabezado «Entrega de turno», cinco filas de REC_NAMES de tests/test_guard.py, separador « | », C = Cama {i}, D = J18.9, E = 54 años, N = nombre. Los 24 órdenes bloquearon la copia y las cuatro exportaciones.
@@ -53,12 +57,12 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 
 ## PR #21 · Semáforo de privacidad
 
-Última revisión: dddc2d3 frente a 4f6731d. NO_FUSIONAR por la dirección partida. Pasaron 406 pruebas locales de guard, review, eval_ocr_degraded y fuzz_metrics.
+Última revisión: 5353e2e frente a dddc2d3. NO_FUSIONAR por los hallazgos del #20. Pasaron 493 pruebas locales de guard, review, fuzz_metrics y corpus_eval.
 
 - [x] backend/api.py:962 — Repetí el recorrido start_batch → review_documents → export_document con RapidOCR a 200 ppp y un trabajador. Los cinco PDF de sint-001 (limpio, inclinado y bajo contraste) y sint-005 (limpio y bajo contraste) salieron en verde. Al releerlos con PDFium no aparecieron los apellidos «Núñez» ni «Espinoza» que motivaron la revisión.
 - [x] backend/api.py:744 — Los 24 órdenes con varios códigos dieron rojo. La prueba de regresión también verifica que se conserven los cuatro códigos clínicos.
 - [x] backend/api.py:825 — A 150 ppp, sint-003 y sint-007 con degradación combinada continúan en amarillo. No se escribió ningún PDF sin aceptar las alertas. Sigue pendiente la anonimización antes de la revisión manual.
-- [ ] backend/api.py:744 — El semáforo da verde a fuzz-01234 con la dirección visible. Comprobar que la revisión y la entrega final detengan este caso sin ocultar el tratamiento.
+- [ ] backend/api.py:744 — El semáforo deja en verde ambas fugas nuevas y la pérdida de datos clínicos descritas en #20. Añadir regresiones sobre el resultado y la autorización de entrega.
 - [x] tests/test_review.py:161 — La aceptación de páginas se asocia al ID del documento. Pasaron las pruebas de sustitución y reordenamiento y las 11 pruebas locales de revisión en total.
 
 ## PR #22 · Métricas del corpus
