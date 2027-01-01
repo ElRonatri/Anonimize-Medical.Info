@@ -278,3 +278,12 @@ def test_the_final_pdf_hides_unknown_names_and_damaged_ruts(line, leaks):
 def test_kinship_followed_by_clinical_text_is_kept(sentence):
     out = anonymize_document(load_text(sentence, "x.txt"), {"region": "CL"})["text"]
     assert out.replace("- **", "").replace(":**", ":").strip() == sentence  # sólo cambia el formato Markdown
+
+
+def test_a_value_split_by_a_markdown_heading_is_still_counted():
+    """Revisión de Codex: «- **DOMICILIO:** AV.» + «## PEDRO DE VALDIVIA 2552» no se contaba como fuga."""
+    from eval_corpus import present
+
+    value = "Av. Pedro de Valdivia 2552, Block 1, Puente Alto"
+    assert present(value, "ADDRESS", "- **DOMICILIO:** AV.\n\n## PEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n")
+    assert not present(value, "ADDRESS", "- **DOMICILIO:** AV.\n\n## [DIRECCION_1]\n")
