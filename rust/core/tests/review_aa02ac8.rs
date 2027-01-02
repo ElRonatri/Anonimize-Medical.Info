@@ -1,0 +1,46 @@
+//! Revisión de Codex aa02ac8 (como tests/test_review_aa02ac8.py). Datos inventados.
+
+use anonimizer_core::detector::Options;
+use anonimizer_core::document::{Block, Document, Page};
+use anonimizer_core::guard;
+use anonimizer_core::pipeline::anonymize_document;
+use serde_json::json;
+
+fn out(text: &str) -> String {
+    let page = Page { number: 1, blocks: text.lines().map(Block::line).collect(), ocr: false, ocr_failed: false };
+    let doc = Document { name: "x.txt".into(), pages: vec![page], ..Default::default() };
+    anonymize_document(&doc, &Options::from_value(&json!({"region": "CL"})))["text"].as_str().unwrap().to_string()
+}
+
+fn verdict(text: &str) -> &'static str {
+    guard::verdict(&guard::scan(text, None, "text", &[]))
+}
+
+#[test]
+fn the_name_that_continues_below_the_label_is_hidden_and_a_diagnosis_is_kept() {
+    let o = out("Nombre: Jara\nRojas, Diego\nPA 120/80");
+    assert!(!["Jara", "Rojas", "Diego"].iter().any(|h| o.contains(h)) && o.contains("PA 120/80"), "{o}");
+    let o = out("Nombre: Juan Pérez\nDiabetes Mellitus tipo 2");
+    assert!(o.contains("Diabetes Mellitus tipo 2"), "{o}");
+}
+
+#[test]
+fn a_result_after_the_address_is_kept_and_the_address_hidden() {
+    for result in ["Na+=139", "Cl-=103", "HCO3-=24", "SpO₂=98%", "K: 4,1", "T°=37,2"] {
+        let o = out(&format!("Domicilio: Los Aromos 2345 {result}\nPA 120/80"));
+        assert!(o.contains(result) && !o.contains("Aromos") && !o.contains("2345"), "{o}");
+    }
+    let o = out("Domicilio: Los Aromos 2345 Dpto=5\nPA 120/80");
+    assert!(!o.lines().any(|l| l.contains("Dpto") && l.contains('5')), "{o}");
+}
+
+#[test]
+fn the_guard_checks_a_name_below_and_the_rest_of_a_street() {
+    assert_ne!(verdict("Nombre: [PACIENTE_1]\nRojas, Diego\nPA 120/80"), "pass");
+    assert_eq!(verdict("Nombre: [PACIENTE_1]\nDiabetes Mellitus\nPA 120/80"), "pass");
+    assert_eq!(verdict("[DIRECCION_1] de Julio 4532\nPA 120/80"), "block");
+    assert_eq!(verdict("[DIRECCION_1] de Mayo 12"), "block");
+    for text in ["[DIRECCION_1] 5U de insulina", "[DIRECCION_1] de Metformina 850 mg", "Domicilio: [DIRECCION_1] de Ñuñoa"] {
+        assert_ne!(verdict(text), "block", "{text}");
+    }
+}
