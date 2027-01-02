@@ -110,7 +110,84 @@ La estimación sobre el texto da la misma cifra (654).
 - Antes de la regla `bed_line` (entrega de turno), los TXT con fuga eran 972.
 - Las alertas en documentos limpios vienen casi todas de un profesional que se conserva
   («Validado por | Constanza Yáñez») y de números largos («Lote 202405123»).
-- Solo se verificó TXT. Los demás formatos pasan por el mismo verificador, pero no se midieron aquí.
+- Esa medición inicial solo verificó TXT.
+
+## Segunda capa en cinco formatos
+
+Prueba de Python en el PR #21 (`4f6731d`, incluye #20). Los datos anteriores
+sobre TXT son históricos. Esta medición usa los mismos 10.000 documentos por
+formato, semilla 20270101, CL, sin NER y sin aceptar alertas. No incluye
+la corrección de celulares de la rama `codex/telefono-cl`.
+
+```bash
+python scripts/eval_fuzz_exports.py -n 10000 --workers 4 > entregas.json
+```
+
+Cada intento parte del documento sintético en memoria. TXT, MD, JSON y DOCX
+pasan por `Api._write` sin metadatos opcionales, como en el control TXT anterior.
+PDF pasa por `rebuild_pdf`, `Api._guard_pdf` y `Api._commit`. Se relee el
+archivo temporal entregado antes de borrarlo. Se evalúan el texto UTF-8, el
+campo `text` decodificado en JSON, los párrafos del cuerpo de Word (incluidas
+tablas) y el texto que extrae PDFium. Se usa el mismo criterio de fuga por
+anotación de `eval_fuzz.leaks`, incluidos nombres parciales.
+
+El grupo de cada fila depende de si ya había una fuga detectable en el texto
+antes de exportar. Las columnas son excluyentes. «Revisión» significa que una
+alerta pendiente impidió la entrega. «Bloqueo» corresponde a
+`privacy_check_failed`. Se distingue el rechazo previo de la reconstrucción
+del PDF. Una salida vacía inesperada o un archivo escrito tras un bloqueo
+detienen la prueba.
+
+| Formato | Texto inicial | Bloqueo | Revisión | Rechazo previo | Entregas sin fuga detectada | Entregas con fuga | Otros errores |
+|---|---|---:|---:|---:|---:|---:|---:|
+| TXT | Con fuga | 2146 | 328 | 0 | 0 | 407 | 0 |
+| TXT | Sin fuga detectada | 0 | 2538 | 0 | 4581 | 0 | 0 |
+| MD | Con fuga | 2146 | 328 | 0 | 0 | 407 | 0 |
+| MD | Sin fuga detectada | 0 | 2538 | 0 | 4581 | 0 | 0 |
+| JSON | Con fuga | 2146 | 328 | 0 | 0 | 407 | 0 |
+| JSON | Sin fuga detectada | 0 | 2538 | 0 | 4581 | 0 | 0 |
+| DOCX | Con fuga | 2176 | 325 | 0 | 7 | 373 | 0 |
+| DOCX | Sin fuga detectada | 0 | 2538 | 0 | 4571 | 10 | 0 |
+| PDF | Con fuga | 2208 | 282 | 0 | 0 | 391 | 0 |
+| PDF | Sin fuga detectada | 0 | 2375 | 0 | 4733 | 11 | 0 |
+
+Se detectaron fugas en 407 de 4.988 entregas de cada formato de texto
+(TXT, MD y JSON), 383 de 4.961 DOCX y 402 de 5.135 PDF. Con 10.000 intentos
+por formato representan 4,07 %, 3,83 % y 4,02 %, respectivamente.
+
+**Falso negativo reproducido.** En 10 DOCX y 11 PDF se detectaron coincidencias
+ausentes de la medición del texto inicial. En `fuzz-01234` la dirección partida
+tras «AV.» llega al destinatario en los cinco formatos. El encabezado Markdown
+`## ` antes de la calle interrumpe la búsqueda de `eval_corpus.present` en
+TXT, MD y el campo de JSON. Quitar solo ese marcador para la comparación
+recupera la coincidencia. Word y PDF ya lo quitan al dar formato. Por tanto,
+no cabe interpretar la diferencia como una fuga introducida por la conversión
+ni usar los recuentos para elegir el formato más seguro. Conviene probar la
+dirección partida en la segunda capa y normalizar encabezados en el evaluador.
+
+### Repetición tras las correcciones de Claude (`500a0ac` + este script)
+
+Misma orden, semilla y corpus, sobre el #21 con `588fbe2` (DOCX releído sin los huecos de las
+etiquetas XML) y `70630ac` (texto tal como se ve y restos pegados a un marcador). Las cifras de
+arriba, de Codex, no se modifican.
+
+| Formato | Entregas con fuga (antes, `4f6731d`) | Entregas con fuga (ahora) | Limpios bloqueados | Limpios en revisión |
+|---|---:|---:|---:|---:|
+| TXT / MD / JSON | 407 | 375 | 0 | 2343 |
+| DOCX | 383 | 373 | 0 | 2324 |
+| PDF reconstruido | 402 | 377 | 0 | 2343 |
+
+- DOCX ya no deja pasar lo que TXT bloquea: antes, 35 DOCX pasaban o quedaban en revisión con un
+  texto que en TXT se bloqueaba (27 con fuga).
+- Quedan 3 DOCX «con fuga en el texto» que se entregan sin fuga detectada al releerlos: el
+  evaluador lee párrafos sin los signos de Markdown. No es una fuga nueva.
+- La mayoría de las fugas que quedan son direcciones y nombres que ningún detector ve todavía.
+
+No sumar los formatos como pacientes distintos. Cada documento se procesa
+cinco veces. La medición no cubre archivos originales escaneados, OCR,
+metadatos, PDF de apariencia original, aceptación manual ni la interfaz.
+«Sin fuga detectada» se limita a los valores y fragmentos que reconoce el
+evaluador en este corpus sintético.
 
 ## Fallas principales encontradas
 
