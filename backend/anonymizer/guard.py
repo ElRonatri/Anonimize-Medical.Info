@@ -762,6 +762,19 @@ def _emails(c: _Collector, text: str) -> None:
             c.add("EMAIL", rule, CRITICAL, m.start(), m.end())
 
 
+# Móvil chileno con letras del OCR («9 68B4 8449», «56 9 14l45470», «+S6-9-5B32-1366»): 9 y ocho
+# caracteres, con al menos seis dígitos y una letra que el OCR confunde con un dígito. Sólo dígitos: `_numbers`.
+_PHONE_OCR_RE = re.compile(
+    r"(?<![\w+])(?:\+?[5S][6G][ \t.\-]*)?9[ \t.\-]*(?P<body>(?:[0-9OolIBSZ][ \t.\-]?){7}[0-9OolIBSZ])(?![\w])")
+
+
+def _phones_ocr(c: _Collector, text: str) -> None:
+    for m in _PHONE_OCR_RE.finditer(text):
+        body = m.group("body")
+        if sum(ch.isdigit() for ch in body) >= 6 and any(ch in "OolIBSZ" for ch in body):
+            c.add("PHONE", "phone_ocr", CRITICAL, m.start(), m.end())
+
+
 def _numbers(c: _Collector, text: str) -> None:
     for m in _DIGITS_RE.finditer(text):
         raw = m.group(0)
@@ -973,6 +986,7 @@ def _scan(text: str, source: str | None, where: str, whitelist: list[str] | None
             _source_names(c, text, source)
         _records(c, text)
         _numbers(c, text)
+        _phones_ocr(c, text)
         _capitalized_names(c, text)
         out = sorted((f for f in c.findings if not (spans and _allowed(text, f.start, f.end, spans))),
                      key=lambda f: f.start)

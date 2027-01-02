@@ -64,3 +64,13 @@ fn a_given_name_after_a_person_marker_is_not_green() {
         assert_eq!(verdict(text), "pass", "{text}");
     }
 }
+
+#[test]
+fn a_mobile_with_ocr_letters_is_blocked() {
+    for text in ["Contactar al 56 9 14l45470.", "fono 9 68B4 8449", "llamar al 9 3891 B163 hoy", "+5698633845l", "+S6-9-5B32-1366"] {
+        assert_eq!(verdict(text), "block", "{text}");
+    }
+    for text in ["PA 120/80 FC 88 T 36,5", "Dosis 9 BOLSILLO", "Contactar al [TELEFONO_1]."] {
+        assert_eq!(verdict(text), "pass", "{text}");
+    }
+}
