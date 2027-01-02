@@ -2,6 +2,15 @@ ESTADO: NO_FUSIONAR
 
 # Revisión acumulativa · sesión 2 de enero de 2027
 
+## Revisión 17:12 UTC · 2 de enero · prevalece sobre el histórico
+
+Sin nuevos SHA respecto a 2bd1f9e. Los 18 PR son integrables con su base individual, incluido #29 aab39a1, que sigue sin checks. Los otros 17 tienen diez éxitos y dos omisiones cada uno. Persisten los conflictos entre ramas descritos más abajo. Mantener los estados individuales del corte previo. Prioridad máxima para #20/#21 antes de cualquier fusión de las reglas.
+
+- [ ] backend/anonymizer/detector.py:506 — P0 #21 47dc332, Python. «Nombre: Jara\nRojas, diego\nPA 120/80» oculta Jara y deja Rojas, diego. Igual con «rojas, diego», «Rojas / Diego» y «Rojas,\nDiego». Verde en los cuatro casos. Se releyeron los dos tokens en 20/20 archivos de esas variantes, TXT, MD, JSON, DOCX y PDF reconstruido. El control «Rojas, Diego» queda oculto. #41 c44cff4 por separado también muestra los cuatro en texto intermedio. No se probó Rust en estas variantes. Resolver en #20 y sincronizar #21. Reconocer continuaciones con cambios de caja, separadores y varias líneas, detenerse antes de PA, verificar contra el original y exigir revisión si hay duda. Nunca permitir verde con tokens expuestos. [Reproductor c6871bf](https://github.com/ElRonatri/Anonimize-Medical.Info/blob/c6871bf/qa/integral/regresiones.py).
+- [x] tests/test_rebuild_compat.py:31 — #40 08b667b, 9 pruebas. PDFium reabrió el PDF sintético, preservó SpO2, Na+, Cl- y PA, sin Rojas ni interrogaciones. Pendiente integración con #21.
+- [x] tests/test_parallel.py:168 — #38 303604f, 18 pruebas locales pasaron en 47,94 s. Queda el ensayo de cancelación bajo carga simultánea.
+- [x] tests/test_structure.py:1 — #35 3607d96, 30 pruebas. #36 f73933e, 48 de test_clinical. #41 c44cff4, 30 de test_comma_name. El éxito aislado no cubre la fuga nueva.
+
 ## Corte 4 y comprobación al reanudar · 15:54 UTC
 
 Interrupción tras la lectura de las 09:52 UTC. Límite original 12:02 UTC. No hubo rondas 5–8 en sus horarios. Este resumen prevalece sobre las fichas históricas siguientes. main 38e8a95. 18 PR abiertos, 17 con diez checks exitosos y dos omitidos. #29 sin checks y mergeabilidad desconocida. Los demás son integrables con su base por separado.
