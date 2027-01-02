@@ -474,6 +474,16 @@ class Api:
             item = self._items.get(item_id)
             if item is None or item.status not in ("queued", "processing"):
                 return
+            if item.status == "queued":
+                # La cola del pool es FIFO: si un proceso tomó este elemento, los anteriores del lote ya
+                # los tomó otro, aunque su primer aviso todavía no llegue (cada proceso avisa por su
+                # cuenta). Así el estado nunca muestra uno posterior en curso y uno anterior en espera.
+                job = next((j for j in self._jobs.values() if not j.done and item_id in j.item_ids), None)
+                if job is not None and not job.cancelled:
+                    for earlier in job.item_ids[:job.item_ids.index(item_id)]:
+                        prev = self._items.get(earlier)
+                        if prev is not None and prev.status == "queued":
+                            prev.status, prev.stage, prev.page = "processing", "text", 0
             item.status = "processing"  # un proceso lo tomó (respeta el orden de la cola)
             item.page, item.stage = page, stage
             if total:
