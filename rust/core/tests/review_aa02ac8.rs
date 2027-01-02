@@ -54,3 +54,13 @@ fn the_guard_reads_a_dash_after_a_label_as_a_separator() {
         assert_eq!(verdict(text), "pass", "{text}");
     }
 }
+
+#[test]
+fn a_given_name_after_a_person_marker_is_not_green() {
+    for text in ["Estimado colega: derivo a [PERSONA_1], Yerko, contactar al [TELEFONO_1].", "Paciente: [PACIENTE_1], Francisco."] {
+        assert_ne!(verdict(text), "pass", "{text}");
+    }
+    for text in ["[PACIENTE_1], 54 años.", "[PACIENTE_1], Diabetes Mellitus.", "Control: [PACIENTE_1], Control en 1 mes."] {
+        assert_eq!(verdict(text), "pass", "{text}");
+    }
+}
