@@ -165,6 +165,24 @@ no cabe interpretar la diferencia como una fuga introducida por la conversión
 ni usar los recuentos para elegir el formato más seguro. Conviene probar la
 dirección partida en la segunda capa y normalizar encabezados en el evaluador.
 
+### Repetición tras las correcciones de Claude (`500a0ac` + este script)
+
+Misma orden, semilla y corpus, sobre el #21 con `588fbe2` (DOCX releído sin los huecos de las
+etiquetas XML) y `70630ac` (texto tal como se ve y restos pegados a un marcador). Las cifras de
+arriba, de Codex, no se modifican.
+
+| Formato | Entregas con fuga (antes, `4f6731d`) | Entregas con fuga (ahora) | Limpios bloqueados | Limpios en revisión |
+|---|---:|---:|---:|---:|
+| TXT / MD / JSON | 407 | 375 | 0 | 2343 |
+| DOCX | 383 | 373 | 0 | 2324 |
+| PDF reconstruido | 402 | 377 | 0 | 2343 |
+
+- DOCX ya no deja pasar lo que TXT bloquea: antes, 35 DOCX pasaban o quedaban en revisión con un
+  texto que en TXT se bloqueaba (27 con fuga).
+- Quedan 3 DOCX «con fuga en el texto» que se entregan sin fuga detectada al releerlos: el
+  evaluador lee párrafos sin los signos de Markdown. No es una fuga nueva.
+- La mayoría de las fugas que quedan son direcciones y nombres que ningún detector ve todavía.
+
 No sumar los formatos como pacientes distintos. Cada documento se procesa
 cinco veces. La medición no cubre archivos originales escaneados, OCR,
 metadatos, PDF de apariencia original, aceptación manual ni la interfaz.
