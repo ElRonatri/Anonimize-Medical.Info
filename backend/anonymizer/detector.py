@@ -509,6 +509,12 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
                     if not (kind == "sure" or kind == "maybe" and _street_prefix_only(value)):
                         continue
                     _register_value(knowledge, rule, cont)
+                    if not any(ch.isdigit() for ch in cont):
+                        # la calle sin número y la numeración abajo («Los Aromos» + «2345, Providencia»)
+                        nxt, nxt_end = _next_line(text, cont_end)
+                        if _HOUSE_LINE_RE.match(nxt.strip()):
+                            _register_value(knowledge, rule, nxt)
+                            cont_end = nxt_end
                     cont, cont_end = _next_line(text, cont_end)
                 # y el departamento o el block en la línea siguiente («Depto 503, Providencia»)
                 if _UNIT_LINE_RE.match(cont.strip()):
@@ -547,6 +553,11 @@ _BIG_FRACTION_RE = re.compile(r"(?<!\d)\d{4,5}[ \t]*/[ \t]*\d{1,4}(?!\d)")
 _UNIT_LINE_RE = re.compile(
     r"^(?:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio|condominio)"
     r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d", re.IGNORECASE)
+# Numeración sola al comienzo de la línea («2345», «2345, Providencia», «2345-B Depto 601»): nunca una
+# dosis ni un signo vital («2 comprimidos», «38,5 °C», «120/80»).
+_HOUSE_LINE_RE = re.compile(
+    r"^\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3})?[ \t]*(?:,[ \t]*[^\W\d_]|$"
+    r"|[ \t]+(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local)\b)")
 _CONT_PARTICLES = frozenset({"de", "del", "la", "las", "los", "el", "y"})
 
 

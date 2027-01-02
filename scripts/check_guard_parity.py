@@ -23,6 +23,7 @@ from eval_corpus import document  # noqa: E402
 from synth_corpus import corpus  # noqa: E402
 
 PIECES = ["João Conceição", "AV.\nColón 1234-B", "Depto 503, Providencia", "21 de Mayo 987",
+          "AV.\nLos Aromos\n2345, Providencia\n",
           "Łukasz Wiśniewski", "Derivo a ", "Babiński",
           "\u200b", "\u00ad", "\u2060", "\ufeff", "e\u0301", "１２.３４５", "[ID_1]45.678-5", "juan[EMAIL_1]",
           "[PACIENTE_1]ez", "[TELEFONO_1]-877l", "12.3[RUN_CL_1]",

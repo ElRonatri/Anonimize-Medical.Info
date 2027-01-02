@@ -700,6 +700,14 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
                         continue;
                     }
                     sink(rule, &cont);
+                    if !cont.chars().any(|c| c.is_ascii_digit()) {
+                        // la calle sin número y la numeración abajo («Los Aromos» + «2345, Providencia»)
+                        let (nxt, nxt_end) = next_line(text, cont_end);
+                        if HOUSE_LINE_RE.is_match(nxt.trim()).unwrap_or(false) {
+                            sink(rule, &nxt);
+                            cont_end = nxt_end;
+                        }
+                    }
                     (cont, cont_end) = next_line(text, cont_end);
                 }
                 let _ = cont_end;
@@ -758,6 +766,15 @@ pub(crate) static UNIT_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
     crate::rx::fancy(concat!(
         r"(?i)^(?:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio|condominio)",
         r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d"
+    ))
+    .expect("regex")
+});
+
+// Numeración sola al comienzo de la línea («2345, Providencia»), nunca una dosis ni un signo vital (como Python).
+static HOUSE_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"^\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3})?[ \t]*(?:,[ \t]*[^\W\d_]|$",
+        r"|[ \t]+(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local)\b)"
     ))
     .expect("regex")
 });

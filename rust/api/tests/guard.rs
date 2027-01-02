@@ -826,13 +826,19 @@ fn a_split_address_is_hidden_and_clinical_values_are_kept() {
         ("AV.\n21 de Mayo 987", "Mayo 987"),
         ("AV.\nLos Aromos 1234\nDepto 503, Providencia", "Depto 503"),
         ("Los Aromos 1234\nDepto 503, Providencia", "Depto 503"),
+        ("AV.\nLos Aromos\n2345, Depto 601, Providencia", "2345"),
+        ("AV.\nLos Aromos\n2345, Providencia", "2345"),
     ] {
         let o = anonymized(&format!("DOMICILIO : {fragment}"));
         assert!(!o.to_lowercase().contains(&token.to_lowercase()), "{o:?}");
-        let text = format!("- **DOMICILIO:** {}", fragment.replacen("Los Aromos 1234\n", "[DIRECCION_1]\n", 1));
+        let shown = fragment.replacen("Los Aromos 1234\n", "[DIRECCION_1]\n", 1).replacen("Los Aromos\n", "[DIRECCION_1]\n", 1);
+        let text = format!("- **DOMICILIO:** {shown}");
         assert_eq!(verdict(&scan(&text, None, "text", &[])), "block", "{text:?}");
     }
     for (fragment, token) in [
+        ("AV.\nLos Aromos\n2 comprimidos cada 8 horas", "2 comprimidos"),
+        ("AV.\nLos Aromos\n38,5 °C axilar", "38,5 °C"),
+        ("AV.\nLos Aromos\n120/80 mmHg", "120/80"),
         ("AV.\nDiagnóstico: Neumonía", "Neumonía"),
         ("AV.\nAtorvastatina 20 mg en la noche", "Atorvastatina 20 mg"),
         ("AV.\nPA 120/80 mmHg", "120/80"),
@@ -843,6 +849,9 @@ fn a_split_address_is_hidden_and_clinical_values_are_kept() {
         assert_eq!(verdict(&scan(&o, None, "text", &[])), "pass", "{o:?}");
     }
     assert_eq!(verdict(&scan("- **DOMICILIO:** AV.\n\nColón 1234", None, "text", &[])), "review");
+    let o = anonymized("DOMICILIO : AV.\nLos Aromos\n2345");
+    assert!(!o.contains("Aromos"), "{o:?}");
+    assert_eq!(verdict(&scan(&o, None, "text", &[])), "block", "{o:?}");
 }
 
 fn anonymized(text: &str) -> String {
