@@ -53,3 +53,18 @@ fn when_two_data_touch_the_one_that_loses_is_not_left_visible() {
         assert!(!o.contains(h), "{o}");
     }
 }
+
+#[test]
+fn doses_after_a_street_are_kept_and_a_date_in_the_street_name_is_hidden() {
+    for (text, kept, hidden) in [
+        ("Calle Norte 1234, 5 U de insulina", "5 U de insulina", "Norte"),
+        ("Calle Norte 1234, 2 L de oxígeno", "2 L de oxígeno", "Norte"),
+        ("Calle Sol 12 5U de insulina", "5U de insulina", "Sol 12"),
+        ("Calle de 9 de Julio 4532\nPA 120/80", "PA 120/80", "Julio"),
+        ("Avenida 21 de Mayo 1250, 3 B", "", "Mayo"),
+        ("Calle Los Aromos 1234 de Ñuñoa", "", "1234"),
+    ] {
+        let o = out(text, json!({"region": "CL"}));
+        assert!(o.contains(kept) && !o.contains(hidden), "{o}");
+    }
+}

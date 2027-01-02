@@ -324,17 +324,26 @@ const STREET_OLD: &str = concat!(
 );
 const STREET_NEW: &str = r"carrer|avinguda|passeig|plaza|pza\.|carretera|ctra\.|glorieta|traves[ií]a|r[úu]a|rambla";
 
+/// Fecha como nombre de calle («Calle de 9 de Julio 4532»), como Python `_STREET_DATE`.
+macro_rules! street_month {
+    () => {
+        r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)(?![\w])"
+    };
+}
+const STREET_DATE: &str = concat!(r"\d{1,2}\s+de\s+", street_month!());
+
 fn street_es() -> String {
     format!(
-        r"(?:{STREET_OLD})(?=\s+(?!(?:{STREET_PARTICLE}\s+)+\d))|(?:{STREET_NEW})(?=\s+(?:\d|(?:{STREET_PARTICLE}\s+)*(?-i:[{UPPER}]|d[´'’])))"
+        r"(?:{STREET_OLD})(?=\s+(?!(?:{STREET_PARTICLE}\s+)+(?!{STREET_DATE})\d))|(?:{STREET_NEW})(?=\s+(?:\d|(?:{STREET_PARTICLE}\s+)*(?-i:[{UPPER}]|d[´'’])))"
     )
 }
 
 // Numeración, piso y puerta (como Python `_HOUSE_NUMBER` y `_FLOOR_DOOR`).
-const HOUSE_NUMBER: &str = r"(?:\d{1,5}(?:\s*-\s*(?:\d{1,5}|[A-Za-z]))?|s/n)";
+const HOUSE_NUMBER: &str = concat!(r"(?:\d{1,5}(?![0-9])(?!\s+de\s+", street_month!(), r")(?:\s*-\s*(?:\d{1,5}|[A-Za-z]))?|s/n)");
 const FLOOR_DOOR: &str = concat!(
-    r"(?:(?:,\s*|\s+)\d{1,2}\s*[ºª°]?\s*(?:(?-i:[A-Z])|izq(?:da|uierda)?\.?|dcha\.?|der(?:echa)?\.?)(?![\w])",
-    r"|(?<=\d)(?-i:[A-Z])(?![\w])",
+    r"(?:(?:,\s*|\s+)\d{1,2}\s*[ºª°]?\s*(?:(?-i:[A-Z])(?![\w])(?![ \t]+(?:de|del|por|cada|x)(?![\w]))",
+    r"|(?:izq(?:da|uierda)?\.?|dcha\.?|der(?:echa)?\.?)(?![\w]))",
+    r"|(?<=\d)(?-i:[A-Z])(?![\w])(?![ \t]+(?:de|del|por|cada|x)(?![\w]))",
     r"|\s*[-,]?\s*(?:depto\.?|dpto\.?|apto\.?|of\.?|casa)\s*\w+)"
 );
 

@@ -312,13 +312,19 @@ _STREET_PARTICLE = r"(?:de|del|la|las|los|el|y|do|da|dos|das)"
 _STREET_OLD = (r"calle|c/\.?|avenida|av\.|avda\.?|pasaje|psje\.?|pje\.|carrera|cra\.?|"
                r"jir[oó]n|jr\.|diagonal|camino|paseo|transversal|villa|poblaci[oó]n")
 _STREET_NEW = r"carrer|avinguda|passeig|plaza|pza\.|carretera|ctra\.|glorieta|traves[ií]a|r[úu]a|rambla"
-_STREET_ES = (rf"(?:{_STREET_OLD})(?=\s+(?!(?:{_STREET_PARTICLE}\s+)+\d))"
+# Fecha como nombre de calle («Calle de 9 de Julio 4532», «Avenida 21 de Mayo 12»): sí es calle.
+_STREET_MONTH = (r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre"
+                 r"|diciembre)(?![\w])")
+_STREET_DATE = rf"\d{{1,2}}\s+de\s+{_STREET_MONTH}"
+_STREET_ES = (rf"(?:{_STREET_OLD})(?=\s+(?!(?:{_STREET_PARTICLE}\s+)+(?!{_STREET_DATE})\d))"
               rf"|(?:{_STREET_NEW})(?=\s+(?:\d|(?:{_STREET_PARTICLE}\s+)*(?-i:[{UPPER}]|d[´'’])))")
 # Numeración: «, 3», «119-129», «1703-A», «s/n»; después, piso y puerta («, 3º A», «4 Izq», «1B») o unidad
 # («Depto 5»). Casos de MEDDOCAN train (revisión de Codex 8bb6657: calles 250/413 en test).
-_HOUSE_NUMBER = r"(?:\d{1,5}(?:\s*-\s*(?:\d{1,5}|[A-Za-z]))?|s/n)"
-_FLOOR_DOOR = (r"(?:(?:,\s*|\s+)\d{1,2}\s*[ºª°]?\s*(?:(?-i:[A-Z])|izq(?:da|uierda)?\.?|dcha\.?|der(?:echa)?\.?)(?![\w])"
-               r"|(?<=\d)(?-i:[A-Z])(?![\w])"
+_HOUSE_NUMBER = rf"(?:\d{{1,5}}(?![0-9])(?!\s+de\s+{_STREET_MONTH})(?:\s*-\s*(?:\d{{1,5}}|[A-Za-z]))?|s/n)"
+# La letra de puerta no va seguida de «de», «por», «cada»: «5 U de insulina», «2 L de oxígeno» son dosis.
+_FLOOR_DOOR = (r"(?:(?:,\s*|\s+)\d{1,2}\s*[ºª°]?\s*(?:(?-i:[A-Z])(?![\w])(?![ \t]+(?:de|del|por|cada|x)(?![\w]))"
+               r"|(?:izq(?:da|uierda)?\.?|dcha\.?|der(?:echa)?\.?)(?![\w]))"
+               r"|(?<=\d)(?-i:[A-Z])(?![\w])(?![ \t]+(?:de|del|por|cada|x)(?![\w]))"
                r"|\s*[-,]?\s*(?:depto\.?|dpto\.?|apto\.?|of\.?|casa)\s*\w+)")
 ADDRESS_PATTERNS = [
     re.compile(rf"(?<![\w])(?:{_STREET_ES})\s+[{LETTER}0-9][{LETTER}0-9.'’´\- ]{{1,45}}?\s*,?\s*"

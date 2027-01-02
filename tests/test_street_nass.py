@@ -73,3 +73,17 @@ def test_the_remainder_of_a_losing_span_is_trimmed_and_never_a_single_character(
     spans = [Span(3, 14, "PERSON", "p"), Span(12, 24, "ADDRESS", "a"), Span(2, 12, "ID", "i")]
     got = [(text[s.start:s.end], s.category) for s in Redactor._resolve(text, spans)]
     assert got == [("Ana Gil", "PERSON"), ("Calle Sol 12", "ADDRESS")], got
+
+
+@pytest.mark.parametrize("text, kept, hidden", [
+    ("Calle Norte 1234, 5 U de insulina", "5 U de insulina", "Norte"),
+    ("Calle Norte 1234, 2 L de oxígeno", "2 L de oxígeno", "Norte"),
+    ("Calle Sol 12 5U de insulina", "5U de insulina", "Sol 12"),
+    ("Calle de 9 de Julio 4532\nPA 120/80", "PA 120/80", "Julio"),
+    ("Avenida 21 de Mayo 1250, 3 B", "", "Mayo"),
+    ("Calle Los Aromos 1234 de Ñuñoa", "", "1234"),
+])
+def test_doses_after_a_street_are_kept_and_a_date_in_the_street_name_is_hidden(text, kept, hidden):
+    """Revisión de Codex aa02ac8 (#39 rules.py:315 y :320)."""
+    out = _out(text, region="CL")
+    assert kept in out and hidden not in out, out
