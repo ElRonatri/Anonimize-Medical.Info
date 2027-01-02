@@ -333,7 +333,8 @@ def test_a_result_after_the_house_number_is_kept_and_green():
     assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green"
 
 
-SAME_LINE = [("    Interior=403", "403"), ("    Depto 503", "503"), ("\tCP 7500000", "7500000"), ("    Piso 4", "Piso 4"),
+SAME_LINE = [("    Interior=403", "403"), ("    Depto 503", "503"), ("\tCP 7500000", "7500000"),
+             ("    Piso 4", "Piso 4"),
              ("  |  Depto 12", "Depto 12"), (" ; Block 3", "Block 3"), ("    Código postal=7500000", "7500000"),
              (" - Depto 12", "Depto 12")]
 
