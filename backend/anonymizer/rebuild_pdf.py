@@ -18,6 +18,7 @@ El informe sólo tiene conteos, números de página y marcadores, nunca valores.
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Any
 
 from .detector import Redactor, norm
@@ -118,10 +119,31 @@ def page_lines(page: Page, redact: Any, lang: str) -> list[Line]:
     return lines
 
 
+_DASHES = frozenset("−‐‑‒⁻₋")
+
+
+def _fits(s: str) -> bool:
+    try:
+        s.encode("cp1252")
+    except UnicodeEncodeError:
+        return False
+    return all(c >= " " for c in s)
+
+
 def _encode(text: str) -> str:
-    """Texto que de verdad se escribe: WinAnsi (cp1252); lo demás, '?'. Sin caracteres de control."""
-    clean = "".join(c if c >= " " else " " for c in text)
-    return clean.encode("cp1252", "replace").decode("cp1252")
+    """Texto que de verdad se escribe: WinAnsi (cp1252). Un carácter fuera de WinAnsi se escribe en su forma
+    compatible si cabe («SpO₂» → «SpO2», «Na⁺» → «Na+», «−» → «-»); si no, '?'. Sin caracteres de control.
+    Lo que se verifica es este texto (revisión de Codex aa02ac8)."""
+    out = []
+    for c in (c if c >= " " else " " for c in text):
+        if _fits(c):
+            out.append(c)
+        elif c in _DASHES:
+            out.append("-")
+        else:
+            compat = unicodedata.normalize("NFKC", c)
+            out.append(compat if compat and _fits(compat) else "?")
+    return "".join(out)
 
 
 def _escape(text: str) -> bytes:

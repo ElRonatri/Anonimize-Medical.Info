@@ -95,6 +95,7 @@ dependencies = [
  "pdfium-render",
  "serde",
  "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]
