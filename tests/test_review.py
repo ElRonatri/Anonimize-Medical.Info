@@ -331,3 +331,26 @@ def test_a_result_after_the_house_number_is_kept_and_green():
     assert "Hb=13.2" in text and "Providencia" not in text, text
     doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": False, "meta": res["result"]}
     assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green"
+
+
+SAME_LINE = [("    Interior=403", "403"), ("    Depto 503", "503"), ("\tCP 7500000", "7500000"), ("    Piso 4", "Piso 4"),
+             ("  |  Depto 12", "Depto 12"), (" ; Block 3", "Block 3"), ("    Código postal=7500000", "7500000"),
+             (" - Depto 12", "Depto 12")]
+
+
+@pytest.mark.parametrize("tail,leak", SAME_LINE)
+def test_the_rest_of_the_address_line_is_hidden_and_red_if_left(tail, leak, tmp_path):
+    """Revisión de Codex 8bb6657: verde con Interior, Depto, CP o Piso a la vista tras un hueco."""
+    from api import Api
+
+    api = Api()
+    res = api.process_text("Domicilio: Los Aromos 2345" + tail + "\nPA 120/80 mmHg", {"region": "CL"})
+    text = res["result"]["text"]
+    assert leak not in text and "PA 120/80 mmHg" in text, text
+    doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": False, "meta": res["result"]}
+    assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green"
+    # control: el mismo resultado con el resto de la línea a la vista se detiene
+    doc = {**doc, "text": "Domicilio: [DIRECCION_1]" + tail + "\nPA 120/80 mmHg", "edited": True}
+    assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "red"
+    assert not api.export_document(tmp_path / "a.txt", doc, "txt", {}).get("ok")
+    assert not (tmp_path / "a.txt").exists()
