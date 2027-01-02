@@ -47,6 +47,15 @@ por categoría y severidad, páginas y partes que no se pudieron revisar.
 | Palabra del nombre del paciente o familiar **del original** que reaparece | crítica (revisión si está dentro del nombre de un profesional) | `Okonkwo-Prieto` suelto en otra línea |
 | Secuencia de 2–4 palabras con mayúscula fuera de su léxico clínico | revisión | `Maniobra de Valsalva` no; `Francisco Silva` sí |
 | RUT válido sin formato ni etiqueta / número largo sin contexto | revisión | `137755130` |
+| Resto pegado a un marcador: 4 dígitos o más, letras tras un marcador de persona, letras antes de un correo | crítica | `[ID_1]45.678-5`, `[PACIENTE_1]ez`, `juan[EMAIL_1]` |
+| Resto pegado a un marcador con 2 o 3 dígitos | revisión | `[TELEFONO_1]-877l` |
+
+Se revisa el texto **tal como se ve**: sin caracteres invisibles (espacio y unión de ancho cero,
+guion suave, marcas bidi, BOM), con el ancho completo en ASCII y las tildes compuestas. Un espacio
+de ancho cero dentro de «Juan Pérez» ya no esconde el nombre. Esa lectura es propia del
+verificador (no usa la del detector). Las posiciones de los hallazgos siguen refiriéndose al texto
+recibido. En 10 000 documentos sintéticos, los restos pegados sólo dieron alertas de revisión
+(finales de teléfono con ruido del OCR), ninguna en el oráculo de redacción perfecta.
 
 Controles negativos incluidos en las pruebas: diagnósticos, antecedentes familiares, rangos de
 referencia (`4.500 - 11.000`), presión arterial, dosis, decimales, códigos CIE-10, signos y escalas

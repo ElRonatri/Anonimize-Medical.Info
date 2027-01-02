@@ -923,6 +923,40 @@ fn marker_residue(c: &mut Collector, t: &Text) {
     }
 }
 
+// Lo que la detección dejó pegado a un marcador, sin espacio (como `_placeholder_residue`).
+static GLUED_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?P<before>[\w.\-]*)(?P<marker>\[(?P<kind>[A-ZÁÉÍÓÚÑ_]+?)(?:_\d+)?\])(?P<after>[\w.\-]*)")
+});
+const PERSON_MARKERS: &[&str] = &["PACIENTE", "PERSONA", "PROFESIONAL", "NOMBRE", "PATIENT", "PERSON", "PROVIDER"];
+
+fn placeholder_residue(c: &mut Collector, t: &Text) {
+    for caps in captures_all(&GLUED_RE, t.s) {
+        let kind = caps.name("kind").map_or("", |k| k.as_str());
+        for side in ["before", "after"] {
+            let Some(g) = caps.name(side) else { continue };
+            let raw = g.as_str();
+            let lead = raw.len() - raw.trim_start_matches(['.', '-', '_']).len();
+            let piece = raw.trim_matches(['.', '-', '_']);
+            if piece.is_empty() {
+                continue;
+            }
+            let digits = ndigits(piece);
+            let letters = piece.chars().filter(|ch| ch.is_alphabetic()).count();
+            let severity = if digits >= 4
+                || (letters >= 2 && ((PERSON_MARKERS.contains(&kind) && side == "after") || kind == "EMAIL" || kind == "CORREO"))
+            {
+                CRITICAL
+            } else if digits >= 2 {
+                REVIEW // «[TELEFONO_1]-877l»: pocos dígitos, a menudo ruido del OCR
+            } else {
+                continue;
+            };
+            let start = g.start() + lead;
+            c.add("LABELED", "placeholder_residue", severity, t.ch(start), t.ch(start + piece.len()));
+        }
+    }
+}
+
 fn honorifics(c: &mut Collector, t: &Text) {
     for caps in captures_all(&HONORIFIC_RE, t.s) {
         let Some(n) = caps.name("name") else { continue };
@@ -1119,7 +1153,79 @@ fn allowed_at(t: &Text, start: usize, end: usize, spans: &[(usize, usize)]) -> b
 
 /// Hallazgos en `text` (el resultado). `source`: el original, para cruzar nombres. `whitelist`:
 /// términos que el usuario pidió conservar, uno por uno (no es un «aceptar todo»).
+/// Invisibles que no se ven pero cortan una palabra (como `_INVISIBLE` de Python).
+fn invisible(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}'
+        | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FE00}'..='\u{FE0F}')
+}
+
+fn fold_width(c: char) -> Option<char> {
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0),
+        '\u{3000}' | '\u{2028}' | '\u{2029}' => Some(' '),
+        _ => None,
+    }
+}
+
+/// Lo que ve quien lee y la posición (en caracteres) de cada carácter en `text`; `None` si ya lo es
+/// (como `_visible` de Python, propio del verificador).
+fn visible(text: &str) -> Option<(String, Vec<usize>)> {
+    use unicode_normalization::char::canonical_combining_class;
+    use unicode_normalization::{is_nfc, UnicodeNormalization};
+    if text.is_ascii() || (!text.chars().any(|c| invisible(c) || fold_width(c).is_some()) && is_nfc(text)) {
+        return None;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut out, mut index) = (String::with_capacity(text.len()), Vec::with_capacity(chars.len()));
+    let mut i = 0;
+    while i < chars.len() {
+        if invisible(chars[i]) {
+            i += 1;
+            continue;
+        }
+        let mut group = String::from(fold_width(chars[i]).unwrap_or(chars[i]));
+        let mut j = i + 1;
+        while j < chars.len() && (invisible(chars[j]) || canonical_combining_class(chars[j]) != 0) {
+            if !invisible(chars[j]) {
+                group.push(chars[j]);
+            }
+            j += 1;
+        }
+        let composed: String = if group.chars().count() > 1 { group.nfc().collect() } else { group };
+        for piece in composed.chars() {
+            out.push(piece);
+            index.push(i);
+        }
+        i = j;
+    }
+    Some((out, index))
+}
+
+fn visible_or(text: &str) -> String {
+    visible(text).map_or_else(|| text.to_string(), |v| v.0)
+}
+
+/// Se revisa el texto tal como se ve: un espacio de ancho cero dentro de un nombre no lo esconde.
+/// Las posiciones de los hallazgos se refieren a `text`.
 pub fn scan(text: &str, source: Option<&str>, r#where: &str, whitelist: &[String]) -> Vec<Finding> {
+    let Some((view, index)) = visible(text) else { return scan_visible(text, source, r#where, whitelist) };
+    let source = source.map(visible_or);
+    let whitelist: Vec<String> = whitelist.iter().map(|w| visible_or(w)).collect();
+    let mut found = scan_visible(&view, source.as_deref(), r#where, &whitelist);
+    let total = text.chars().count();
+    let back = |p: usize| index.get(p).copied().unwrap_or(total);
+    for f in &mut found {
+        if f.rule != "guard_error" {
+            (f.start, f.end) = (back(f.start), back(f.end));
+        }
+    }
+    found
+}
+
+fn scan_visible(text: &str, source: Option<&str>, r#where: &str, whitelist: &[String]) -> Vec<Finding> {
     let run = || {
         let allowed: Vec<&String> = whitelist.iter().filter(|w| w.trim().chars().count() >= 3).collect();
         let spans = exception_spans(text, &allowed);
@@ -1131,6 +1237,7 @@ pub fn scan(text: &str, source: Option<&str>, r#where: &str, whitelist: &[String
         context_ocr(&mut c, &t);
         honorifics(&mut c, &t);
         marker_residue(&mut c, &t);
+        placeholder_residue(&mut c, &t);
         bed_lines(&mut c, &t);
         // antes de las listas a revisar (como Python)
         if let Some(src) = source.filter(|s| !s.is_empty()) {
