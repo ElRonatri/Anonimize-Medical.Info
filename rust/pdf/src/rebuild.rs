@@ -156,12 +156,26 @@ fn page_lines(page: &Page, redact: &mut dyn FnMut(&str) -> String, lang: &str) -
     lines
 }
 
-/// Texto que de verdad se escribe: WinAnsi; lo demás, '?'. Sin caracteres de control.
+/// Texto que de verdad se escribe: WinAnsi. Un carácter fuera de WinAnsi se escribe en su forma
+/// compatible si cabe («SpO₂» → «SpO2», «Na⁺» → «Na+», «−» → «-»); si no, '?'. Sin caracteres de control.
+/// Como Python `_encode` (revisión de Codex aa02ac8).
 fn encode(text: &str) -> String {
-    text.chars()
-        .map(|c| if c < ' ' { ' ' } else { c })
-        .map(|c| if winansi(c) == b'?' { '?' } else { c })
-        .collect()
+    use unicode_normalization::UnicodeNormalization;
+    let mut out = String::new();
+    for c in text.chars().map(|c| if c < ' ' { ' ' } else { c }) {
+        if winansi(c) != b'?' || c == '?' {
+            out.push(c);
+            continue;
+        }
+        let compat: String = std::iter::once(c).nfkc().collect();
+        let fits = !compat.is_empty() && compat.chars().all(|x| x >= ' ' && winansi(x) != b'?');
+        match c {
+            '−' | '‐' | '‑' | '‒' | '⁻' | '₋' => out.push('-'),
+            _ if fits => out.push_str(&compat),
+            _ => out.push('?'),
+        }
+    }
+    out
 }
 
 fn escape(text: &str) -> Vec<u8> {
@@ -343,5 +357,22 @@ mod tests {
     #[test]
     fn encode_replaces_what_winansi_cannot_write() {
         assert_eq!(encode("Página · ñ\u{1}✓"), "Página · ñ ?");
+    }
+
+    #[test]
+    fn encode_writes_the_compatible_form() {
+        // revisión de Codex aa02ac8: «SpO₂=98%» se escribía «SpO?=98%» (como Python)
+        for (raw, written) in [
+            ("SpO₂=98%", "SpO2=98%"),
+            ("Na⁺=139", "Na+=139"),
+            ("Cl−=103", "Cl-=103"),
+            ("HCO3⁻=24", "HCO3-=24"),
+            ("T°=37,2", "T°=37,2"),
+            ("Sjögren", "Sjögren"),
+            ("日本", "??"),
+            ("a\u{1}b", "a b"),
+        ] {
+            assert_eq!(encode(raw), written, "{raw}");
+        }
     }
 }
