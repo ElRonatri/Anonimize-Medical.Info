@@ -24,7 +24,7 @@ from synth_corpus import corpus  # noqa: E402
 
 PIECES = ["Nombre: [PACIENTE_1]\nRojas, Diego\n", "Nombre: [PACIENTE_1]\nDiabetes Mellitus\n",
           "[DIRECCION_1] de Julio 4532", "paciente - valentina vasquez\n", "epicrisis paciente - sebastián\n",
-          "[PERSONA_1], Yerko, ", "[PACIENTE_1], Diabetes Mellitus.",
+          "[PERSONA_1], Yerko, ", "[PACIENTE_1], Diabetes Mellitus.", "al 56 9 14l45470.", "+S6-9-5B32-1366 ",
           "[DIRECCION_1] 5U de insulina", "[DIRECCION_1] de Mayo 12 mg", "Pérez de la Fuente\n",
           "Domicilio: [DIRECCION_1]    Interior=403", "Domicilio: [DIRECCION_1] | Depto 12 | Providencia",
           "Domicilio: [DIRECCION_1]\tCP 7500000", "    Torre B", "    HTA", "    Sin Alergias", " ; Block 3",

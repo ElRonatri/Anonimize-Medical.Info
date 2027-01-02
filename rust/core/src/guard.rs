@@ -1188,6 +1188,21 @@ fn emails(c: &mut Collector, t: &Text) {
     }
 }
 
+// Móvil chileno con letras del OCR (como Python `_phones_ocr`).
+static PHONE_OCR_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?<![\w+])(?:\+?[5S][6G][ \t.\-]*)?9[ \t.\-]*(?P<body>(?:[0-9OolIBSZ][ \t.\-]?){7}[0-9OolIBSZ])(?![\w])")
+});
+
+fn phones_ocr(c: &mut Collector, t: &Text) {
+    for caps in captures_all(&PHONE_OCR_RE, t.s) {
+        let (Some(m), Some(body)) = (caps.get(0), caps.name("body")) else { continue };
+        let body = body.as_str();
+        if body.chars().filter(char::is_ascii_digit).count() >= 6 && body.chars().any(|ch| "OolIBSZ".contains(ch)) {
+            c.add("PHONE", "phone_ocr", CRITICAL, t.ch(m.start()), t.ch(m.end()));
+        }
+    }
+}
+
 fn numbers(c: &mut Collector, t: &Text) {
     for m in find_all(&DIGITS_RE, t.s) {
         let raw = m.as_str();
@@ -1452,6 +1467,7 @@ fn scan_visible(text: &str, source: Option<&str>, r#where: &str, whitelist: &[St
         }
         records(&mut c, &t);
         numbers(&mut c, &t);
+        phones_ocr(&mut c, &t);
         capitalized_names(&mut c, &t);
         let mut out: Vec<Finding> = c
             .findings

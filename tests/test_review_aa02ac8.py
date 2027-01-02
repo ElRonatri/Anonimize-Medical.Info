@@ -80,3 +80,15 @@ def test_a_given_name_after_a_person_marker_is_not_green(text):
                                   "Control: [PACIENTE_1], Control en 1 mes."])
 def test_a_clinical_phrase_after_a_person_marker_passes(text):
     assert guard.verdict(guard.scan(text)) == "pass", text
+
+
+@pytest.mark.parametrize("text", ["Contactar al 56 9 14l45470.", "fono 9 68B4 8449", "llamar al 9 3891 B163 hoy",
+                                  "+5698633845l", "+S6-9-5B32-1366"])
+def test_a_mobile_with_ocr_letters_is_blocked(text):
+    """Integración con #41: los móviles con letras del OCR se entregaban sin aviso."""
+    assert guard.verdict(guard.scan(text)) == "block", text
+
+
+@pytest.mark.parametrize("text", ["PA 120/80 FC 88 T 36,5", "Dosis 9 BOLSILLO", "Contactar al [TELEFONO_1]."])
+def test_clinical_text_without_a_mobile_passes(text):
+    assert guard.verdict(guard.scan(text)) == "pass", text
