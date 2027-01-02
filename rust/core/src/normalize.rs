@@ -47,19 +47,42 @@ pub fn escape_char(c: char, out: &mut String) {
 }
 
 /// Regex que ignora tildes, mayúsculas y diferencias de espacios.
+fn norm_char_pattern(ch: char, out: &mut String) {
+    if let Some(class) = equiv(ch) {
+        out.push('[');
+        out.push_str(class);
+        out.push(']');
+    } else if matches!(ch, '/' | '.' | '-') {
+        out.push_str(r"[/.\-]");
+    } else {
+        escape_char(ch, out);
+    }
+}
+
+/// Un carácter de compatibilidad («º», «ª», «₂») se busca tal cual o en su forma normalizada:
+/// «Los Aromos Nº 1234» se normaliza a «no 1234», que no aparece en el texto (como Python).
 pub fn fuzzy_text_pattern(value: &str, space: &str) -> String {
     let mut out = String::new();
-    for ch in norm(value).chars() {
-        if ch == ' ' {
+    for (i, word) in value.split_whitespace().enumerate() {
+        if i > 0 {
             out.push_str(space);
-        } else if let Some(class) = equiv(ch) {
-            out.push('[');
-            out.push_str(class);
-            out.push(']');
-        } else if matches!(ch, '/' | '.' | '-') {
-            out.push_str(r"[/.\-]");
-        } else {
-            escape_char(ch, &mut out);
+        }
+        for c in word.chars() {
+            let n = norm(&c.to_string());
+            let compat = c.to_string().nfkd().ne(c.to_string().nfd());
+            if compat {
+                out.push_str("(?:");
+                escape_char(c, &mut out);
+                out.push('|');
+                for x in n.chars().filter(|x| *x != ' ') {
+                    norm_char_pattern(x, &mut out);
+                }
+                out.push(')');
+            } else {
+                for x in n.chars() {
+                    norm_char_pattern(x, &mut out);
+                }
+            }
         }
     }
     out

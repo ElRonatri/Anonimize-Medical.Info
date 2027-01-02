@@ -254,6 +254,13 @@ _ALL_LABELS = (PATIENT_LABELS + PROFESSIONAL_LABELS + PERSON_LABELS + RECORD_LAB
 NEXT_LABEL_RE = re.compile(
     rf"(?<![\w])(?:{_alternation(_ALL_LABELS)})(?![\w]){_NUMBER_MARK}\s*[:：]", re.IGNORECASE)
 VALUE_STOP_RE = re.compile(r"\s{3,}|\t|\||;|\s+-\s+")
+# Resultado clínico pegado a un valor rotulado («Domicilio: Los Aromos 2345 Na+=139»): el valor termina antes.
+# Analito con carga o subíndice («Na+», «Cl-», «HCO3-», «SpO₂») o de una lista corta, seguido de «=» o «:» y número.
+_RESULT_SYMBOL = (r"(?:na|k|cl|ca|mg|p|hb|hto|hct|pcr|ph|po2|pco2|hco3|spo2|sato2|sat|fc|fr|t|pa|glu|bun|cr|inr)"
+                  r"(?![\w])")
+VALUE_RESULT_RE = re.compile(
+    r"(?<![\w])(?:[A-Za-z]{1,4}[0-9₀-₉]{0,2}(?:[+\-−⁺⁻]{1,2}|[0-9₀-₉](?<=[₀-₉]))|"
+    rf"{_RESULT_SYMBOL}|T[°º])[ \t]*[=:][ \t]*[+\-−]?\d", re.IGNORECASE)
 
 # --------------------------------------------------------------------------- patrones
 
