@@ -295,3 +295,31 @@ def test_workers_exit_when_main_process_dies(tmp_path):
 
 def test_watch_parent_is_noop_in_main_process():
     assert parallel.watch_parent() is None
+
+
+def test_a_late_start_notice_never_shows_a_later_item_before_an_earlier_one():
+    """La cola del pool es FIFO, pero cada proceso avisa por su cuenta: el aviso del 3.º puede llegar
+    antes que el del 2.º (fallo intermitente del CI en test_runs_concurrently_in_queue_order_with_eta)."""
+    import api as api_module
+
+    a = Api()
+    ids = ["a", "b", "c", "d"]
+    for i in ids:
+        a._items[i] = api_module.Item(i, i + ".pdf")
+    a._jobs["j"] = api_module.Job("j", ids, {})
+    a._on_worker_progress("a", 1, 2, "text")
+    a._on_worker_progress("c", 1, 2, "text")  # el aviso de «b» todavía no llega
+    assert [a._items[i].status for i in ids] == ["processing", "processing", "processing", "queued"]
+    a._on_worker_progress("b", 1, 2, "ocr")
+    assert (a._items["b"].stage, a._items["b"].page) == ("ocr", 1)
+
+
+def test_a_late_notice_does_not_touch_a_cancelled_batch():
+    import api as api_module
+
+    a = Api()
+    for i in ("a", "b"):
+        a._items[i] = api_module.Item(i, i + ".pdf")
+    a._jobs["j"] = api_module.Job("j", ["a", "b"], {}, cancelled=True)
+    a._on_worker_progress("b", 1, 2, "text")
+    assert a._items["a"].status == "queued"
