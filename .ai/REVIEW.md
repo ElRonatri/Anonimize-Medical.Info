@@ -2,6 +2,22 @@ ESTADO: NO_FUSIONAR
 
 # Revisión acumulativa · sesión 2 de enero de 2027
 
+## Ronda 3 · MEDDOCAN y regresiones de #37 y #39
+
+Corte 09:22 UTC. 16 PR abiertos. #21 ff91b41 está verde tras la repetición, también pasaron 1.361 pruebas y se omitieron 11 en Python 3.13 local con cobertura. No se determinó la causa del fallo previo. #29 sigue sin checks. Los otros 15 tienen diez éxitos y dos omisiones. Sin conflictos nuevos en las comparaciones por pares.
+
+MEDDOCAN con el evaluador de codex/benchmark-meddocan en #21 ff91b41 y #39 947c2b5 por separado. Cero documentos con discrepancias de intervalos Python/Rust en 500 train y 250 dev por rama. Cobertura completa de la primera capa, sin inferir fugas finales. #21 iguala los recuentos por categoría de main 38e8a95. No se usó test.
+
+|Categoría|train #21 → #39|dev #21 → #39|
+|---|---:|---:|
+|Calle|515 → 692 de 862|258 → 351 de 434|
+|Aseguramiento|1 → 388 de 391|1 → 192 de 194|
+|Nombre de paciente|1.001 de 1.009 en ambos|495 de 503 en ambos|
+
+En dev, precisión exacta 95,33 → 95,42 % y sensibilidad 41,87 → 46,66 % para todas las etiquetas. Edad y sexo se conservan deliberadamente y no se cuentan como fugas. La mejora en documentos anotados coexiste con pérdida de dosis en la prueba sintética.
+
+- [ ] backend/anonymizer/detector.py:721 — P0 #37 68fed22 y rust/core/src/detector.rs:872. «Marta R0jas no presenta alergias.\nMarta Rojas.» deja «[PERSONA_2] Rojas.» y si solo se repite R0jas ese token queda visible. Reproducido en texto en ambos motores. Propagar variantes OCR contextualizadas o derivar a revisión antes de entregar. Pendiente ensayo con la segunda capa.
+
 ## Ronda 2 · Clínica y domicilios
 
 Corte 08:52 UTC. 15 PR sin conflicto con su base. #21 incorpora 614cd5c. El CI de #21 falló en Python 3.13 (run 53273329621, log denegado). #29 continúa sin checks y #38 aún en curso al consultar. El resto tiene diez éxitos y dos omisiones. Las secciones de cada PR dan el último estado. Las rondas anteriores son históricas.
@@ -198,7 +214,7 @@ Las aprobaciones de #22 y #23 se limitan a sus cambios. Estas ramas no incluyen 
 
 ## PR #37 · Nombres repetidos
 
-Última revisión: acdf956. APROBADO_PARA_FUSION para el cambio aislado. 18 pruebas pasaron.
+Última revisión: 68fed22 frente a acdf956. NO_FUSIONAR. Pasaron 29 pruebas, el apellido repetido sigue expuesto.
 
 - [x] scripts/synth_corpus.py:209 — En esta rama se reabrieron los PDF reconstruidos por Python para sint-003 y sint-007, todo a 150 ppp. No aparecen las cadenas exactas Pedro Álvarez ni Francisco Silva. Falta la comparación ampliada en combinación con #21.
 
@@ -207,3 +223,10 @@ Las aprobaciones de #22 y #23 se limitan a sus cambios. Estas ramas no incluyen 
 Última revisión: bc8b14a. NO_FUSIONAR en espera del CI y de verificar latencia.
 
 - [ ] tests/test_parallel.py:168 — P2. Con compilaciones y QA concurrentes, test_cancel_stops_running_documents_midway[1] tardó 16,79 s frente al límite de 8 s. Pasaron 17/18. Al repetir por separado, 2,74 y 2,81 s para 1 y 2 workers. Separar tiempo de arranque y latencia de cancelación. Sin evidencia de que el cambio visual en backend/api.py:477 lo cause.
+
+## PR #39 · Calles y aseguramiento
+
+Última revisión: 947c2b5. NO_FUSIONAR. Pasaron 33 pruebas. Hallazgos de primera capa en Python y Rust, sin guard en la rama.
+
+- [ ] backend/anonymizer/rules.py:320 — P0 también en rust/core/src/rules.rs:336. «Calle Norte 1234, 5 U de insulina» queda «[DIRECCION_1] de insulina». Igual con «2 L de oxígeno». Evitar tratar dosis y unidad como piso y puerta cuando siguen un fármaco o gas. Preservar 5 U sin revelar el domicilio.
+- [ ] backend/anonymizer/rules.py:315 — P0. «Calle de 9 de Julio 4532» queda íntegra. Admitir un número en el nombre seguido de mes y número de vivienda sin censurar «paseo de 30 minutos».
