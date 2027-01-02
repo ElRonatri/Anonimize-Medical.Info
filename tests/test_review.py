@@ -294,9 +294,12 @@ def test_split_addresses_are_red_and_clinical_lines_stay_green(tmp_path):
     ("AV.\nColón 1234-B", "1234-B"),
     ("AV.\n21 de Mayo 987", "Mayo 987"),
     ("AV.\nLos Aromos 1234\nDepto 503, Providencia", "Depto 503"),
+    ("AV.\nLos Aromos\n2345, Depto 601, Providencia", "2345"),
+    ("AV.\nLos Aromos\n2345, Providencia", "2345"),
 ])
 def test_the_four_new_split_addresses_are_hidden_and_red_if_left(fragment, leak, tmp_path):
-    """Revisión de Codex 1cbe184: verde y TXT autorizado con la calle o el departamento visibles."""
+    """Revisión de Codex 1cbe184 y f0619f3: verde y TXT autorizado con la calle, el departamento o la
+    numeración de la tercera línea visibles."""
     from api import Api
 
     api = Api()
@@ -306,7 +309,8 @@ def test_the_four_new_split_addresses_are_hidden_and_red_if_left(fragment, leak,
     doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": False, "meta": res["result"]}
     assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green"
     # control: el mismo resultado con el fragmento a la vista se detiene
-    shown = "- **DOMICILIO:** " + fragment.replace("Los Aromos 1234\n", "[DIRECCION_1]\n", 1)
+    shown = "- **DOMICILIO:** " + fragment.replace("Los Aromos 1234\n", "[DIRECCION_1]\n", 1) \
+        .replace("Los Aromos\n", "[DIRECCION_1]\n", 1)
     doc = {**doc, "text": shown, "edited": True}
     assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "red"
     assert not api.export_document(tmp_path / "a.txt", doc, "txt", {}).get("ok")
