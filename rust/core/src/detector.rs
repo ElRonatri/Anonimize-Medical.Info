@@ -520,6 +520,14 @@ pub fn significant_token(token: &str) -> bool {
 }
 
 /// Secuencia de palabras que forman un nombre propio al inicio de `raw`.
+/// Sustantivos que encabezan un término clínico o una institución (como Python `_SUBJECT_NOT_NAME`).
+const SUBJECT_NOT_NAME: &[&str] = &[
+    "escala", "score", "test", "signo", "signos", "prueba", "maniobra", "clasificacion", "indice", "grado", "estadio",
+    "tipo", "sindrome", "enfermedad", "examen", "control", "unidad", "servicio", "hospital", "clinica", "centro",
+    "consultorio", "cesfam", "programa", "protocolo", "equipo", "turno", "glasgow", "apgar", "barthel", "sala", "box",
+    "cama", "pabellon", "urgencia", "policlinico",
+];
+
 pub fn parse_name(raw: &str) -> Vec<String> {
     let replaced = raw.replace(',', " , ");
     let mut tokens: Vec<&str> = replaced.split_whitespace().collect();
@@ -823,6 +831,23 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
             {
                 knowledge.add_name("PERSON", name);
             }
+        }
+    }
+    for caps in rules::SUBJECT_PERSON_RE.captures_iter(text).map_while(Result::ok) {
+        let found = caps.name("name").unwrap();
+        let tokens: Vec<String> = parse_name(found.as_str()).iter().map(|t| norm(t)).collect();
+        if tokens.len() < 2
+            || tokens.iter().any(|t| {
+                CONTEXT_REJECTS.contains(t) || NON_NAME_NORM.contains(t) || SUBJECT_NOT_NAME.contains(&t.as_str())
+            })
+            || labeled_names.iter().any(|(a, b)| *a <= found.start() && found.start() < *b)
+        {
+            continue;
+        }
+        let name = found.as_str();
+        let sig = sig_of(name);
+        if !sig.is_empty() && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2) {
+            knowledge.add_name("PERSON", name);
         }
     }
     // Persona tras un contexto fuerte (familiar, acompañante, contacto de emergencia...), con o

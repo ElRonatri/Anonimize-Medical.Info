@@ -448,6 +448,19 @@ pub static PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ]
 });
 
+/// Sujeto de la oración con un verbo clínico (como Python): el detector descarta la coincidencia si alguna
+/// palabra es clínica.
+pub static SUBJECT_PERSON_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(
+        concat!(
+            r"(?m)(?:^|(?<=[.!?:;])[ \t]+)(?P<name>{})[ \t]+(?:no[ \t]+)?",
+            r"(?:presenta|refiere|niega|acude|consulta|ingresa|evoluciona|cursa|relata|tolera|mantiene|requiere|recibe",
+            r"|permanece|se[ \t]+encuentra|se[ \t]+mantiene)(?![\w])"
+        ),
+        name_seq_2()
+    ))
+});
+
 pub static CONTEXT_PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let seq2 = name_seq_2();
     vec![
@@ -473,6 +486,7 @@ mod tests {
         LazyLock::force(&PROFESSION_LINE_RE);
         LazyLock::force(&PERSON_PATTERNS);
         LazyLock::force(&CONTEXT_PERSON_PATTERNS);
+        LazyLock::force(&SUBJECT_PERSON_RE);
         LazyLock::force(&PERSON_CONTEXT_RE);
         LazyLock::force(&EMAIL_RE);
         LazyLock::force(&URL_RE);

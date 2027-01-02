@@ -418,6 +418,15 @@ PERSON_PATTERNS = [
                rf"[ \t]+(?P<name>{_NAME_SEQ})"),
 ]
 
+# Sujeto de la oración con un verbo clínico («Se adjuntan antecedentes. Marta Rojas no presenta
+# alergias»): no depende de que el OCR conserve el contexto de otra página (revisión de Codex 8bb6657,
+# synth_corpus.py:209). El detector descarta la coincidencia si alguna palabra es clínica («Diabetes
+# Mellitus presenta…», «Insuficiencia Cardiaca se encuentra…»).
+SUBJECT_PERSON_RE = re.compile(
+    rf"(?m)(?:^|(?<=[.!?:;])[ \t]+)(?P<name>{_NAME_SEQ_2})[ \t]+(?:no[ \t]+)?"
+    r"(?:presenta|refiere|niega|acude|consulta|ingresa|evoluciona|cursa|relata|tolera|mantiene|requiere|recibe"
+    r"|permanece|se[ \t]+encuentra|se[ \t]+mantiene)(?![\w])")
+
 CONTEXT_PERSON_PATTERNS = [
     # Sin etiqueta: nombre (dos palabras o más) tras "paciente", una derivación o un parentesco
     # ("derivo a Pedro Álvarez", "su hija Ana Rojas"), o justo antes de un documento de identidad

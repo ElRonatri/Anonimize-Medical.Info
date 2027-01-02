@@ -361,6 +361,15 @@ _NON_NAME_NORM = {norm(w) for w in rules.NON_NAME_WORDS}
 _TITLES_NORM = {norm(w) for w in rules.TITLES}
 
 
+# Sustantivos que encabezan un término clínico o una institución, no un nombre («Escala Glasgow se
+# mantiene», «Unidad Coronaria recibe»): sólo para el sujeto con verbo clínico (rules.SUBJECT_PERSON_RE).
+_SUBJECT_NOT_NAME = frozenset("""
+escala score test signo signos prueba maniobra clasificacion indice grado estadio tipo sindrome enfermedad
+examen control unidad servicio hospital clinica centro consultorio cesfam programa protocolo equipo turno
+glasgow apgar barthel sala box cama pabellon urgencia policlinico
+""".split())
+
+
 def parse_name(raw: str) -> list[str]:
     """Extrae la secuencia de tokens que forman un nombre propio al inicio de `raw`."""
     tokens = raw.replace(",", " , ").split()
@@ -693,6 +702,15 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
             sig = {norm(t) for t in parse_name(m.group("name")) if _significant(t)}
             if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
                 knowledge.add_name("PERSON", m.group("name"))
+    for m in rules.SUBJECT_PERSON_RE.finditer(text):
+        tokens = [norm(t) for t in parse_name(m.group("name"))]
+        if len(tokens) < 2 or any(t in _context_rejects() or t in _NON_NAME_NORM or t in _SUBJECT_NOT_NAME
+                                  for t in tokens) \
+                or any(a <= m.start("name") < b for a, b in labeled_names):
+            continue
+        sig = {norm(t) for t in parse_name(m.group("name")) if _significant(t)}
+        if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
+            knowledge.add_name("PERSON", m.group("name"))
 
     # Persona tras un contexto fuerte (familiar, acompañante, contacto de emergencia...), con o
     # sin mayúsculas y aunque el nombre no sea conocido ("su madre renata flores"): el texto tal
