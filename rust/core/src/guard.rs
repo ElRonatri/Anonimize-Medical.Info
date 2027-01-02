@@ -1109,6 +1109,25 @@ fn marker_residue(c: &mut Collector, t: &Text) {
     }
 }
 
+// «derivo a [PERSONA_1], Yerko, contactar …»: el nombre de pila tras la coma (como `_marker_given`).
+static MARKER_GIVEN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(&format!(
+        r"(?m)\[(?:PACIENTE|PERSONA|PATIENT|PERSON)_\d+\][ \t]*,[ \t]*(?P<name>[{UP}][{LO}'’\-]+(?:[ \t]+[{UP}][{LO}'’\-]+)?)[ \t]*(?=[,.;:)]|$)"
+    ))
+});
+
+fn marker_given(c: &mut Collector, t: &Text) {
+    for caps in captures_all(&MARKER_GIVEN_RE, t.s) {
+        let Some(n) = caps.name("name") else { continue };
+        if n.as_str().split_whitespace().all(|w| {
+            let p = plain(w);
+            !COMMON.contains(&p) && !CLINICAL.contains(&p)
+        }) {
+            c.add("NAME", "marker_given", REVIEW, t.ch(n.start()), t.ch(n.end()));
+        }
+    }
+}
+
 // Lo que la detección dejó pegado a un marcador, sin espacio (como `_placeholder_residue`).
 static GLUED_RE: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?P<before>[\w.\-]*)(?P<marker>\[(?P<kind>[A-ZÁÉÍÓÚÑ_]+?)(?:_\d+)?\])(?P<after>[\w.\-]*)")
@@ -1424,6 +1443,7 @@ fn scan_visible(text: &str, source: Option<&str>, r#where: &str, whitelist: &[St
         context_ocr(&mut c, &t);
         honorifics(&mut c, &t);
         marker_residue(&mut c, &t);
+        marker_given(&mut c, &t);
         placeholder_residue(&mut c, &t);
         bed_lines(&mut c, &t);
         // antes de las listas a revisar (como Python)

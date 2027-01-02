@@ -67,3 +67,16 @@ def test_the_guard_reads_a_dash_after_a_label_as_a_separator(text):
                                   "Diagnóstico - Neumonía", "Paciente: [PACIENTE_1]"])
 def test_a_dash_after_a_label_with_no_data_passes(text):
     assert guard.verdict(guard.scan(text)) == "pass", text
+
+
+@pytest.mark.parametrize("text", ["Estimado colega: derivo a [PERSONA_1], Yerko, contactar al [TELEFONO_1].",
+                                  "Paciente: [PACIENTE_1], Francisco."])
+def test_a_given_name_after_a_person_marker_is_not_green(text):
+    """Integración con #41: «[PERSONA_1], Yerko,» se entregaba sin aviso."""
+    assert guard.verdict(guard.scan(text)) != "pass", text
+
+
+@pytest.mark.parametrize("text", ["[PACIENTE_1], 54 años.", "[PACIENTE_1], Diabetes Mellitus.",
+                                  "Control: [PACIENTE_1], Control en 1 mes."])
+def test_a_clinical_phrase_after_a_person_marker_passes(text):
+    assert guard.verdict(guard.scan(text)) == "pass", text
