@@ -584,13 +584,14 @@ fn loose_email(value: &str) -> Option<&str> {
 static GLUED_WORD_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?<=\d)[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}.*$"));
 static PHONE_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\+?\(?\d[\d\s().\-]{5,22}\d"));
 
-fn cut_value(rest: &str) -> String {
+fn cut_value(rest: &str, address: bool) -> String {
     let mut rest = rest;
     if let Some(m) = rules::VALUE_STOP_RE.find(rest).ok().flatten() {
         rest = &rest[..m.start()];
     }
     if let Some(m) = rules::NEXT_LABEL_RE.find(rest).ok().flatten() {
-        if m.start() > 0 {
+        // en un domicilio, «Código postal=7500000» o «Unidad=905» siguen en el valor (como Python)
+        if m.start() > 0 && !(address && m.as_str().ends_with('=')) {
             rest = &rest[..m.start()];
         }
     }
@@ -678,17 +679,28 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
         }
         let line_end = text[m.end()..].find('\n').map_or(length, |i| m.end() + i);
         let rest = &text[m.end()..line_end];
-        let mut value = cut_value(rest);
+        let address = rule.kind == "address";
+        let mut value = cut_value(rest, address);
         let mut span_end = line_end;
         if value.is_empty() && rest.trim().is_empty() && line_end < length {
             let next_end = text[line_end + 1..].find('\n').map_or(length, |i| line_end + 1 + i);
             span_end = next_end;
-            value = cut_value(&text[line_end + 1..next_end]);
+            value = cut_value(&text[line_end + 1..next_end], address);
         }
         if !value.is_empty() {
             sink(rule, &value);
             if rule.kind == "name" {
                 name_spans.push((m.end(), span_end));
+            }
+            if address
+                && span_end == line_end
+                && !value.chars().any(char::is_alphabetic)
+                && value.chars().filter(char::is_ascii_digit).count() >= 3
+            {
+                // «Código postal: 7500000»: se oculta junto con su etiqueta (como Python)
+                if let Some(i) = rest.find(value.as_str()) {
+                    sink(rule, &text[m.start()..m.end() + i + value.len()]);
+                }
             }
         }
     }

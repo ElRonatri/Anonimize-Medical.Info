@@ -418,12 +418,14 @@ def _loose_email(value: str) -> str | None:
     return None
 
 
-def _cut_value(rest: str) -> str:
+def _cut_value(rest: str, address: bool = False) -> str:
     stop = rules.VALUE_STOP_RE.search(rest)
     if stop:
         rest = rest[: stop.start()]
     nxt = rules.NEXT_LABEL_RE.search(rest)
-    if nxt and nxt.start() > 0:
+    # en un domicilio, «Código postal=7500000» o «Unidad=905» siguen siendo parte del valor: sólo «:»
+    # abre otro campo (revisión de Codex 8bb6657)
+    if nxt and nxt.start() > 0 and not (address and nxt.group(0).endswith("=")):
         rest = rest[: nxt.start()]
     eq = rules.clinical_equation_start(rest)
     if eq:
@@ -491,14 +493,20 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
         line_end = text.find("\n", m.end())
         line_end = length if line_end < 0 else line_end
         rest = text[m.end():line_end]
-        value = _cut_value(rest)
+        address = rule.kind == "address"
+        value = _cut_value(rest, address)
         span_end = line_end
         if not value and not rest.strip() and line_end < length:
             next_end = text.find("\n", line_end + 1)
             span_end = length if next_end < 0 else next_end
-            value = _cut_value(text[line_end + 1: span_end])
+            value = _cut_value(text[line_end + 1: span_end], address)
         if value:
             _register_value(knowledge, rule, value)
+            if address and span_end == line_end and not any(ch.isalpha() for ch in value) \
+                    and sum("0" <= ch <= "9" for ch in value) >= 3:
+                # «Código postal: 7500000»: un número solo no se busca en el resto del texto; se oculta
+                # junto con su etiqueta (revisión de Codex 8bb6657)
+                _register_value(knowledge, rule, text[m.start(): m.end() + rest.find(value) + len(value)])
             if rule.kind == "name":
                 name_spans.append((m.end(), span_end))
     return name_spans

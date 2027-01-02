@@ -255,8 +255,19 @@ def test_an_equation_after_a_sensitive_field_is_kept(line, leaks, clinical):
                                   "Domicilio: Los Aromos 1234 Piso=5, Providencia",
                                   "Domicilio: Los Aromos 1234 Depto.=503, Providencia",
                                   "Domicilio: Los Aromos 1234 Interior=403, Providencia",
-                                  "Domicilio: Los Aromos 1234 CP=7500000, Providencia"])
+                                  "Domicilio: Los Aromos 1234 CP=7500000, Providencia",
+                                  # revisión de Codex 8bb6657: otro campo del domicilio con «=»
+                                  "Domicilio: Los Aromos 1234 Código postal=7500000",
+                                  "Domicilio: Los Aromos 1234 Unidad=905"])
 def test_an_address_part_with_equals_is_not_a_lab_result(line):
     out = anonymize_document(load_text(line), {"output_format": "text", "region": "CL"})["text"]
-    for leak in ("Aromos", "503", "=2", "=5", "403", "7500000", "Providencia"):
+    for leak in ("Aromos", "503", "=2", "=5", "403", "7500000", "Providencia", "905"):
         assert leak not in out, out
+
+
+@pytest.mark.parametrize("line", ["Código postal: 7500000", "Código postal=7500000", "Zip code: 94110"])
+def test_a_postal_code_alone_is_hidden_with_its_label(line):
+    # revisión de Codex 8bb6657: un valor de domicilio sin letras no se registraba y quedaba visible
+    out = anonymize_document(load_text(line + "\nPA 120/80 mmHg\nHb=13.2"), {"output_format": "text", "region": "CL"})
+    assert line.split()[-1].lstrip(":=") not in out["text"], out["text"]
+    assert "PA 120/80 mmHg" in out["text"] and "Hb=13.2" in out["text"]

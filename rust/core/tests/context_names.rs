@@ -136,10 +136,22 @@ fn an_address_part_with_equals_is_not_a_lab_result() {
         "Domicilio: Los Aromos 1234 Depto.=503, Providencia",
         "Domicilio: Los Aromos 1234 Interior=403, Providencia",
         "Domicilio: Los Aromos 1234 CP=7500000, Providencia",
+        // revisión de Codex 8bb6657: otro campo del domicilio con «=»
+        "Domicilio: Los Aromos 1234 Código postal=7500000",
+        "Domicilio: Los Aromos 1234 Unidad=905",
     ] {
         let o = out(line);
-        for leak in ["Aromos", "503", "=2", "=5", "403", "7500000", "Providencia"] {
+        for leak in ["Aromos", "503", "=2", "=5", "403", "7500000", "Providencia", "905"] {
             assert!(!o.contains(leak), "{o:?}");
         }
+    }
+}
+
+#[test]
+fn a_postal_code_alone_is_hidden_with_its_label() {
+    // revisión de Codex 8bb6657 (como Python)
+    for (line, code) in [("Código postal: 7500000", "7500000"), ("Código postal=7500000", "7500000"), ("Zip code: 94110", "94110")] {
+        let o = out(&format!("{line}\nPA 120/80 mmHg\nHb=13.2"));
+        assert!(!o.contains(code) && o.contains("PA 120/80 mmHg") && o.contains("Hb=13.2"), "{o:?}");
     }
 }
