@@ -2,6 +2,13 @@ ESTADO: NO_FUSIONAR
 
 # Revisión acumulativa · sesión 2 de enero de 2027
 
+## Ronda 3 bis · Aviso inmediato de dos fugas verificadas
+
+#21 ff91b41. [Reproducción mínima](https://github.com/ElRonatri/Anonimize-Medical.Info/blob/aceed7a/qa/integral/regresiones.py). En ambos casos Python da verde y se releyó el dato en TXT, Markdown, JSON, DOCX y PDF reconstruido. Rust devuelve pass en texto. Los dos conservan PA 120/80.
+
+- [ ] backend/anonymizer/detector.py:466 — P0 derivado de fuzz-00050. «Nombre: Jara\nRojas, Diego\nPA 120/80» deja «Rojas, Diego» íntegro. Incorporar la continuación invertida al campo de identidad y comprobar independientemente los dos tokens al exportar.
+- [ ] backend/anonymizer/guard.py:245 — P0. «Calle de 9 de Julio 4532\nPA 120/80» deja «de Julio 4532». Revisar el final del campo tras el marcador de calle. #39 tampoco resuelve esta familia por sí solo.
+
 ## Ronda 3 · MEDDOCAN y regresiones de #37 y #39
 
 Corte 09:22 UTC. 16 PR abiertos. #21 ff91b41 está verde tras la repetición, también pasaron 1.361 pruebas y se omitieron 11 en Python 3.13 local con cobertura. No se determinó la causa del fallo previo. #29 sigue sin checks. Los otros 15 tienen diez éxitos y dos omisiones. Sin conflictos nuevos en las comparaciones por pares.
