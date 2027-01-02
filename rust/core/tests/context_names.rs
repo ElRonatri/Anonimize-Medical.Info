@@ -202,3 +202,14 @@ fn a_result_with_a_charge_after_the_address_is_kept() {
         assert!(o.contains(result) && !o.contains("Aromos") && !o.contains("2345"), "{o}");
     }
 }
+
+#[test]
+fn mobile_cl_single_block() {
+    for phone in ["56 9 48142336", "56  9  48142336"] {
+        let result = out(&format!("Contactar al {phone}, PA 120/80."));
+        assert!(result.contains("Contactar al [TELEFONO_1], PA 120/80."));
+    }
+    for value in ["156 9 48142336", "56 9 481423369", "56 9 48142336.5", "56 9\n48142336"] {
+        assert!(out(value).contains(value));
+    }
+}

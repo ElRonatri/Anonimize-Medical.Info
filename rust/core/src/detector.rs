@@ -1381,6 +1381,9 @@ impl Redactor {
             for regex in rules::ID_PATTERNS.iter() {
                 self.pattern_spans(text, spans, regex, "ID", true);
             }
+            if self.chile {
+                self.pattern_spans(text, spans, &rules::MOBILE_CL_RE, "PHONE", true);
+            }
             for regex in rules::PHONE_PATTERNS.iter() {
                 self.pattern_spans(text, spans, regex, "PHONE", true);
             }

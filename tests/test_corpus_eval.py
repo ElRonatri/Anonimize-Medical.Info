@@ -287,3 +287,12 @@ def test_a_value_split_by_a_markdown_heading_is_still_counted():
     value = "Av. Pedro de Valdivia 2552, Block 1, Puente Alto"
     assert present(value, "ADDRESS", "- **DOMICILIO:** AV.\n\n## PEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n")
     assert not present(value, "ADDRESS", "- **DOMICILIO:** AV.\n\n## [DIRECCION_1]\n")
+
+
+def test_mobile_cl_single_block():
+    for phone in ("56 9 48142336", "56  9  48142336"):
+        out = _out(f"Contactar al {phone}, PA 120/80.")
+        assert "Contactar al [TELEFONO_1], PA 120/80." in out
+    for value in ("156 9 48142336", "56 9 481423369", "56 9 48142336.5", "56 9\n48142336"):
+        assert value in _out(value)
+    assert "48142336" in _out("56 9 48142336", region="ES")

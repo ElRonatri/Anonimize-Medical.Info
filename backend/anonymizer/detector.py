@@ -1091,6 +1091,8 @@ class Redactor:
         if rules.ID_CANDIDATE_RE.search(text):
             for regex in rules.ID_PATTERNS:
                 add_pattern(regex, "ID", digits=True)
+            if self.chile:
+                add_pattern(rules.MOBILE_CL_RE, "PHONE", digits=True)
             for regex in rules.PHONE_PATTERNS:
                 add_pattern(regex, "PHONE", digits=True)
         if self.opts.anonymize_addresses:
