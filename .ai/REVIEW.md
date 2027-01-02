@@ -2,6 +2,24 @@ ESTADO: NO_FUSIONAR
 
 # Revisión acumulativa · sesión 2 de enero de 2027
 
+## Corte 4 y comprobación al reanudar · 15:54 UTC
+
+Interrupción tras la lectura de las 09:52 UTC. Límite original 12:02 UTC. No hubo rondas 5–8 en sus horarios. Este resumen prevalece sobre las fichas históricas siguientes. main 38e8a95. 18 PR abiertos, 17 con diez checks exitosos y dos omitidos. #29 sin checks y mergeabilidad desconocida. Los demás son integrables con su base por separado.
+
+**NO_FUSIONAR** #20 6c0a8b0, #21 47dc332, #27 82c3bff, #29 aab39a1, #33 d365492, #35 3607d96, #36 f73933e, #37 a0492a6, #38 303604f, #39 f02002c, #40 08b667b y #41 c44cff4 hasta repetir las comprobaciones pendientes. Para #35, #36 y #38 falta verificar localmente los cambios en delimitación y cancelación. **APROBADO_PARA_FUSION** en alcance aislado sin cambios desde la revisión anterior, #26 9b61d09, #28 a17c8f0, #30 0d00c9a, #31 92f4e5d, #32 03aa56a y #34 bad4991.
+
+- [x] backend/anonymizer/detector.py:466 — #21 2e6cc2c y 47dc332. Nombre partido de aa02ac8 oculto en cinco formatos Python. Na+=139 y Cl-=103 se conservan. La calle con fecha queda roja y bloqueada en los cinco. Marta R0jas repetida requiere revisión, sin archivo.
+- [x] backend/anonymizer/rules.py:320 — #39 Python oculta Calle de 9 de Julio 4532 y conserva 5 U de insulina y 2 L de oxígeno. #27 conserva Cl-=103 y #33 SpO₂=98% en texto. Pendiente Rust sobre las correcciones.
+- [x] backend/anonymizer/detector.py:721 — #37 Python ya oculta Rojas y R0jas repetidos. #41 oculta Paula Quiroga en «Cama 8: Paula Quiroga | PA 120/80» y conserva PA. #20 solo deja el nombre en texto intermedio. No se infiere entrega.
+- [ ] backend/anonymizer/rebuild_pdf.py:124 — P1 #21 47dc332 sigue alterando SpO₂ en PDF. En #40 _encode produce SpO2, Cl- y K+ sin interrogaciones. Falta reabrir el PDF integrado.
+- [ ] backend/anonymizer/rules.py:254 — P1 conflicto de #27 con #20, #21, #33 y #41 también en rust/core/src/rules.rs. Consolidar una sola regla y repetir la batería. Mantener tests de #26 al reconciliar con #20/#21. Integrar primero cambios aislados, después reglas reconciliadas y #37/#39/#41, luego #20 → #21 → #29 con CI y #40 antes de validar PDF. Revalidar tras cada paso.
+
+**Exportaciones.** Sobre ff91b41 con codex/fuzz-formatos y semilla 20270101 hubo alertas de fragmento en 369 TXT, 369 MD, 369 JSON, 367 DOCX y 375 PDF reconstruidos por 10.000 intentos de cada formato. No extrapolar a 47dc332. En los dos cortes posteriores de #21 se reabrieron seis salidas del PDF centinela, incluido original rasterizado, sin tokens buscados y con glucosa. Ambos modos PDF bloquearon la muestra mixta con imagen. Sin restos observados en el directorio de prueba. Se leyeron partes del DOCX de salida, pero la entrada DOCX fue rechazada. No se certifica ausencia de imágenes recuperables.
+
+**RapidOCR en ff91b41.** 48 documentos por resolución, seis degradaciones. A 150/200 ppp, extracción acumulada 167,53/216,45 s, 291/302 de 312 cadenas clínicas presentes tras OCR, 2/0 documentos con coincidencia identificable en primera capa, 33/37 PDF entregados, 8/6 revisiones y 7/5 bloqueos. Ninguna coincidencia exacta o aproximada anotada en los entregados. Pico conjunto 756228 KiB, sin atribución individual. Mantener 200 ppp. Herramientas en codex/qa-integral 0373d77.
+
+Quedan sin completar aislamiento bajo carga, cancelación de exportación, cierre abrupto, integración funcional, E2E visual, paridad final y evaluación congelada. No validado para uso clínico.
+
 ## Ronda 3 bis · Aviso inmediato de dos fugas verificadas
 
 #21 ff91b41. [Reproducción mínima](https://github.com/ElRonatri/Anonimize-Medical.Info/blob/aceed7a/qa/integral/regresiones.py). En ambos casos Python da verde y se releyó el dato en TXT, Markdown, JSON, DOCX y PDF reconstruido. Rust devuelve pass en texto. Los dos conservan PA 120/80.
