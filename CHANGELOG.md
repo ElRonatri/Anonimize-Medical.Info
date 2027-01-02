@@ -9,13 +9,54 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Agregado
 
+- Verificador: nombres en entregas de turno por estructura del registro (`bed_line`,
+  `record_name`, `record_list`): con o sin RUT, con cualquier separador ASCII o Unicode, viñetas,
+  numeración, tablas (también en DOCX), saltos de línea, OCR («Carna l»), edad o sexo antes del
+  nombre y listas sin cama ni RUT. Los nombres de las filas del original se buscan también en la
+  salida y en el portapapeles, aunque la salida haya unido las filas.
+  También en minúsculas. Las excepciones alfanuméricas («REF137755130», correos) se comparan
+  completas y ya no autorizan un RUT con los mismos dígitos.
+- Semáforo de revisión de privacidad por documento y por página (verde, amarillo, rojo, gris).
+  Muestra cada alerta con su fragmento y permite ocultarla o conservar ese valor concreto. Se
+  vuelve a verificar tras cada cambio. Amarillo, rojo y gris bloquean copiar y exportar; el
+  backend también detiene las páginas sin verificar (`incomplete_pages`). El lote no se exporta si
+  algún documento no está en verde. Verde no es una garantía. Ver `docs/semaforo-revision.md`.
+- Verificador: todos los campos de un registro de cama (también varios códigos CIE-10) y el resto
+  de un nombre entre un marcador de persona y un identificador (`marker_residue`). La detección
+  separa «·», «•» y «|» pegados por el OCR a un apellido («Núñez·RUT»).
+- Domicilio con más datos en la misma línea tras un hueco, una tabulación, «|», «;» o « - »: la unidad («Interior=403», «Depto 12», «Torre B», «Of. 1203»), el código postal («CP 7500000», «Código postal=7500000») y la comuna se ocultan. Se detiene en el primer tramo que no sea parte de la vivienda: «PA 120/80 mmHg», «Hb=13.2» o «Glucosa 92 mg/dL» se conservan. Si la primera capa deja una unidad o un código postal, la segunda bloquea; si deja una comuna, manda a revisión.
+- Domicilio partido en tres líneas: la numeración bajo una calle sin número se oculta con o sin coma, con guion o con «N°» («2345 Providencia», «N° 2345, Providencia», «2345 - Providencia»). Solo la parte del domicilio: un campo siguiente («Hb=13.2») se conserva. Un número solo («2345») no se busca en el resto del texto; la segunda capa lo detiene.
+- Domicilio partido en dos líneas: también «Colón 1234-B», «Brasil 1234/5», «21 de Mayo 987» y el «Depto 503, Providencia» de la línea siguiente, en la primera y la segunda capa. Los valores clínicos («PA 120/80», «Glucosa 92 mg/dL») se conservan.
+- Verificador: nombres con letras latinas fuera del español («João Conceição», «Wiśniewski»).
+- Verificador: revisa el texto tal como se ve (sin invisibles, ancho completo en ASCII, tildes
+  compuestas) y detecta restos pegados a un marcador (`[ID_1]45.678-5`, `juan[EMAIL_1]`).
+- Verificador: el DOCX se relee sin los huecos que dejaban las etiquetas XML. Un teléfono o una
+  dirección partidos en dos párrafos se detienen igual que en TXT (27 fugas sintéticas menos).
+- Verificador: valores en negrita de Markdown, dirección partida tras «Av.», apellidos cortos y
+  fallo cerrado de las reglas en Rust. Menos alertas innecesarias (títulos clínicos, fechas en el
+  nombre del archivo). Portapapeles: la interfaz copia si pyperclip no tiene portapapeles.
+- Segunda capa de privacidad, independiente del motor principal (Python `guard.py` y
+  `file_guard.py`; Rust `core/src/guard.rs`, `core/src/file_guard.rs` y `pdf/src/inspect.rs`, con
+  paridad comprobada por `scripts/check_guard_parity.py`). Revisa el archivo final **en memoria**
+  antes de escribirlo:
+  - texto, metadatos del JSON;
+  - partes del DOCX: encabezados, pies, comentarios y propiedades;
+  - texto, capa invisible y metadatos del PDF; bloquean anotaciones, formularios, adjuntos,
+    JavaScript e imágenes inesperadas;
+  - nombre del archivo y portapapeles.
+
+  Un hallazgo crítico, una parte que no se puede revisar o un error bloquean la exportación
+  (`privacy_check_failed`, con un informe sin valores). Una alerta ambigua también la detiene
+  (`privacy_review_required`) hasta que el usuario la resuelva valor por valor. La copia al
+  portapapeles pasa siempre por esa verificación en el backend. Los lotes se verifican completos antes de
+  escribir el primer archivo. La escritura es atómica (temporal y renombrado). Ver
+  `docs/verificacion-independiente.md`.
 - NER local (prueba de concepto): `scripts/eval_ner_fuzz.py` compara reglas con reglas + NER
   sobre el corpus con variaciones. Resultados en `docs/ner-local.md`. La pasada NER descarta
   frases clínicas («Bloqueo de Rama Derecha», «Maniobra de Valsalva») sin tocar el léxico de
   las reglas, para no dejar visibles apellidos como «Rama».
 - `scripts/eval_ner.py` evalúa cada nota por separado. Antes, el nombre de un profesional
   conservado contaba como fuga en otra nota.
-
 - Fuzzing de privacidad: generador de documentos sintéticos con variaciones (mayúsculas,
   minúsculas, sin tildes, separadores, ruido de OCR, espacios, valores partidos) y anotación por
   posición, con métricas de sensibilidad, precisión, F1/F2, fugas de punta a punta y conservación

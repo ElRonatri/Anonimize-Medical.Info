@@ -262,6 +262,14 @@ pub static NEXT_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"(?i)(?<![\w])(?:{})(?![\w]){NUMBER_MARK}\s*[:：]", alternation(&all_labels())))
 });
 pub static VALUE_STOP_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\s{3,}|\t|\||;|\s+-\s+"));
+/// Resultado clínico pegado a un valor rotulado («… 2345 Na+=139»): el valor termina antes (como Python).
+pub static VALUE_RESULT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"(?i)(?<![\w])(?:[A-Za-z]{1,4}[0-9₀-₉]{0,2}(?:[+\-−⁺⁻]{1,2}|[0-9₀-₉](?<=[₀-₉]))|",
+        r"(?:na|k|cl|ca|mg|p|hb|hto|hct|pcr|ph|po2|pco2|hco3|spo2|sato2|sat|fc|fr|t|pa|glu|bun|cr|inr)(?![\w])",
+        r"|T[°º])[ \t]*[=:][ \t]*[+\-−]?\d"
+    ))
+});
 
 // --------------------------------------------------------------------------- patrones
 
@@ -474,6 +482,7 @@ mod tests {
         LazyLock::force(&PERSON_PATTERNS);
         LazyLock::force(&CONTEXT_PERSON_PATTERNS);
         LazyLock::force(&PERSON_CONTEXT_RE);
+        LazyLock::force(&VALUE_RESULT_RE);
         LazyLock::force(&EMAIL_RE);
         LazyLock::force(&URL_RE);
         LazyLock::force(&IP_RE);

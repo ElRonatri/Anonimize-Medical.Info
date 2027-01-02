@@ -217,7 +217,9 @@
     "missing_dependency": "A component required for export is missing (python-docx).",
     "no_window": "The application window is not available.",
     "generic": "An unexpected error occurred.",
-    "privacy_check_failed": "The PDF was blocked: the privacy check found an item that could not be hidden. Nothing was saved. Use the rebuilt PDF or review the document."
+    "privacy_check_failed": "The output was blocked: the privacy check found personal data or a part that cannot be reviewed. Nothing was saved or copied.",
+    "privacy_review_required": "There are pending privacy alerts. Nothing was saved or copied. Hide each flagged item or, if it really must stay, add it to the exceptions list.",
+    "incomplete_pages": "Some pages were not checked. Nothing was saved or copied. Review those pages or accept them for that document."
   },
   "showOriginal": "Show original",
   "showOriginalHint": "Shows the original values instead of the placeholders, to review what was hidden. Copy and export always use the anonymized text.",
@@ -291,5 +293,81 @@
   "pdfRebuiltHint": "Export → “Redacted PDF” creates a new PDF with the anonymized text, page by page (headings, paragraphs and tables). It does not include images, signatures, stamps or metadata from the original. Before saving, it checks that no hidden value remains.",
   "pdfRebuiltSaved": "Rebuilt PDF: {0} items hidden on {1} pages; privacy check passed.",
   "pdfUnverifiedPages": "{0} page(s) could not be fully read (no text or OCR failed): their content was left out.",
-  "pdfManualReview": "Review the PDF before sharing it: it includes OCR-read pages, and OCR may miss text."
+  "pdfManualReview": "Review the PDF before sharing it: it includes OCR-read pages, and OCR may miss text.",
+  "review": {
+    "title": "Privacy review",
+    "green": "No alerts detected",
+    "greenDetail": "Every page was checked. This is not a guarantee: review the document before sharing it.",
+    "yellow": {
+      "one": "Review needed: {0} alert",
+      "other": "Review needed: {0} alerts"
+    },
+    "yellowDetail": "Copy and export stay blocked until each alert is resolved: hide the item or, if it is not personal data, keep it.",
+    "red": {
+      "one": "Risk: {0} visible personal item",
+      "other": "Risk: {0} visible personal items"
+    },
+    "redDetail": "Export and copy are blocked. Hide each flagged item.",
+    "gray": {
+      "one": "Incomplete: {0} unchecked page",
+      "other": "Incomplete: {0} unchecked pages"
+    },
+    "grayDetail": "Blocked: those pages could not be read and their content was not checked. Review the original.",
+    "checking": "Checking…",
+    "checkingDetail": "The text is checked again after every change.",
+    "pageSummary": "Pages: {0} · no alerts {1} · to review {2} · at risk {3} · unchecked {4}",
+    "page": "p. {0}",
+    "docPage": "doc. {0}, p. {1}",
+    "critical": "Personal data",
+    "ambiguous": "Possible personal data",
+    "alertNumber": "Alert {0}",
+    "hide": "Hide",
+    "keep": "Not personal data: keep this value",
+    "incompletePages": "Unchecked: {0}.",
+    "acceptPages": {
+      "one": "Export this document without that page checked",
+      "other": "Export this document without those {0} pages checked"
+    },
+    "blocked": {
+      "checking": "Wait for the privacy check to finish.",
+      "yellow": "There are pending privacy alerts. Resolve them before copying or exporting.",
+      "red": "Visible personal data was found. Hide it before copying or exporting.",
+      "gray": "Some pages were not checked. Review or accept them before copying or exporting."
+    },
+    "batchTitle": "Batch",
+    "batch": {
+      "green": "{0} no alerts",
+      "yellow": "{0} to review",
+      "red": "{0} at risk",
+      "gray": "{0} incomplete",
+      "checking": "{0} checking",
+      "notReady": "{0} not finished"
+    },
+    "batchNotReady": {
+      "one": "{0} document is not ready (processing or failed). Nothing was exported.",
+      "other": "{0} documents are not ready (processing or failed). Nothing was exported."
+    },
+    "batchBlocked": {
+      "one": "{0} document is not green. Nothing was exported: review each one.",
+      "other": "{0} documents are not green. Nothing was exported: review each one."
+    },
+    "categories": {
+      "NAME": "Name",
+      "ID": "ID document",
+      "EMAIL": "Email",
+      "PHONE": "Phone",
+      "ADDRESS": "Address",
+      "BIRTHDATE": "Date of birth",
+      "RECORD": "Record number",
+      "LABELED": "Value after a label",
+      "ERROR": "Check error"
+    },
+    "dot": {
+      "green": "No alerts detected",
+      "yellow": "Review needed",
+      "red": "Risk: visible data",
+      "gray": "Incomplete: unchecked pages",
+      "checking": "Checking"
+    }
+  }
 }

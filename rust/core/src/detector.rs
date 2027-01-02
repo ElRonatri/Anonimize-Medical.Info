@@ -521,7 +521,8 @@ pub fn significant_token(token: &str) -> bool {
 
 /// Secuencia de palabras que forman un nombre propio al inicio de `raw`.
 pub fn parse_name(raw: &str) -> Vec<String> {
-    let replaced = raw.replace(',', " , ");
+    // «Núñez·RUT», «Núñez•RUT»: el OCR pegó el signo (y la palabra siguiente) al apellido (como Python)
+    let replaced = raw.replace(',', " , ").replace('·', "· ").replace('•', "• ").replace('|', "| ");
     let mut tokens: Vec<&str> = replaced.split_whitespace().collect();
     let mut out: Vec<String> = vec![];
     let mut comma_used = false;
@@ -536,7 +537,7 @@ pub fn parse_name(raw: &str) -> Vec<String> {
             }
             break;
         }
-        let bare = tok.trim_end_matches(['.', ':', ';']);
+        let bare = tok.trim_end_matches(['.', ':', ';', '·', '•', '|']);
         if bare.is_empty() {
             break;
         }
@@ -588,6 +589,11 @@ fn cut_value(rest: &str) -> String {
     let mut rest = rest;
     if let Some(m) = rules::VALUE_STOP_RE.find(rest).ok().flatten() {
         rest = &rest[..m.start()];
+    }
+    if let Some(m) = rules::VALUE_RESULT_RE.find(rest).ok().flatten() {
+        if m.start() > 0 {
+            rest = &rest[..m.start()];
+        }
     }
     if let Some(m) = rules::NEXT_LABEL_RE.find(rest).ok().flatten() {
         if m.start() > 0 {
@@ -684,10 +690,275 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
             sink(rule, &value);
             if rule.kind == "name" {
                 name_spans.push((m.end(), span_end));
+                if span_end == line_end && line_end < length && parse_name(&value).len() <= 2 {
+                    // «Nombre: Jara» + «Rojas, Diego»: el nombre sigue abajo (revisión de Codex aa02ac8).
+                    let next_end = text[line_end + 1..].find('\n').map_or(length, |i| line_end + 1 + i);
+                    let below = &text[line_end + 1..next_end];
+                    if name_continuation(below) {
+                        sink(rule, below.trim().trim_end_matches('.'));
+                        name_spans.push((line_end + 1, next_end));
+                    }
+                }
+            }
+            if rule.kind == "address" && span_end == line_end {
+                // el resto de la misma línea tras un hueco, «|», «;» o « - » (revisión de Codex 8bb6657)
+                let after = rest.find(value.as_str()).map_or(rest.len(), |i| i + value.len());
+                for part in same_line_parts(&rest[after..]) {
+                    sink(rule, &part);
+                }
+            }
+            if rule.kind == "address" && line_end < length {
+                // «Domicilio: Av.» / «Av. Pedro» + salto (y hasta dos líneas en blanco): la dirección sigue
+                // abajo, sólo si la línea parece una dirección, nunca otro campo ni un valor clínico (como Python)
+                let (mut cont, mut cont_end) = next_line(text, line_end);
+                if !value.chars().any(|c| c.is_ascii_digit()) {
+                    let ok = match continuation_kind(&cont) {
+                        Some("sure") => true,
+                        Some("maybe") => street_prefix_only(&value),
+                        _ => false,
+                    };
+                    if !ok {
+                        continue;
+                    }
+                    sink(rule, &cont);
+                    if !cont.chars().any(|c| c.is_ascii_digit()) {
+                        // la calle sin número y la numeración abajo («Los Aromos» + «2345, Providencia»)
+                        let (nxt, nxt_end) = next_line(text, cont_end);
+                        // la línea tal cual: el corte de valor se detiene en « - » («2345 - Providencia»)
+                        let raw = &text[text[..nxt_end].rfind('\n').map_or(0, |i| i + 1)..nxt_end];
+                        if let Some(house) = if nxt.is_empty() { None } else { house_part(raw) } {
+                            sink(rule, &house);
+                            cont_end = nxt_end;
+                        }
+                    }
+                    (cont, cont_end) = next_line(text, cont_end);
+                }
+                let _ = cont_end;
+                // y el departamento o el block en la línea siguiente («Depto 503, Providencia»)
+                if UNIT_LINE_RE.is_match(cont.trim()).unwrap_or(false) {
+                    sink(rule, &cont);
+                }
             }
         }
     }
     name_spans
+}
+
+/// La siguiente línea con texto, saltando hasta dos líneas en blanco (como Python).
+/// Una línea que es entera un nombre de 2 a 4 palabras (como Python `_name_continuation`).
+fn name_continuation(line: &str) -> bool {
+    let line = line.trim().trim_end_matches('.');
+    if line.is_empty() || line.contains(':') || line.matches(',').count() > 1 || line.chars().count() > 60 {
+        return false;
+    }
+    let tokens = parse_name(line);
+    let plain = line.replace(',', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    if !(2..=4).contains(&tokens.len()) || tokens.join(" ") != plain {
+        return false;
+    }
+    !tokens.iter().any(|t| {
+        let n = norm(t);
+        CONTEXT_REJECTS.contains(&n) || NON_NAME_NORM.contains(&n)
+    })
+}
+
+fn next_line(text: &str, line_end: usize) -> (String, usize) {
+    let mut pos = line_end;
+    for _ in 0..3 {
+        if pos >= text.len() {
+            return (String::new(), text.len());
+        }
+        let nxt = text[pos + 1..].find('\n').map_or(text.len(), |i| pos + 1 + i);
+        let line = &text[pos + 1..nxt];
+        if !line.trim().is_empty() {
+            return (cut_value(line), nxt);
+        }
+        pos = nxt;
+    }
+    (String::new(), pos)
+}
+
+static CONT_LABEL_RE: LazyLock<Regex> =
+    LazyLock::new(|| crate::rx::fancy(r"^[^\W\d_][\w .()/]{0,30}:").expect("regex"));
+static CONT_UNIT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"(?i)\d[ \t]*(?:mg|mcg|ug|g|kg|ml|dl|l|mmhg|mm|cm|ui|u|meq|mmol|lpm|rpm|%|x|hrs?|horas?|d[ií]as?|semanas?",
+        r"|meses|años?)(?![^\W\d_])"
+    ))
+    .expect("regex")
+});
+static CONT_FRACTION_RE: LazyLock<Regex> = LazyLock::new(|| crate::rx::fancy(r"\d[ \t]*/[ \t]*\d").expect("regex"));
+// Señales fuertes de dirección aunque la calle tenga nombre clínico o común (revisión de Codex 1cbe184):
+// «Colón 1234-B», «Brasil 1234/5», «21 de Mayo 987», «Depto 503, Providencia». Igual que Python.
+static CALENDAR_STREET_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"(?i)^\d{1,2}[ \t]+de[ \t]+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre",
+        r"|octubre|noviembre|diciembre)[ \t]+(?P<n>\d{1,5})(?!\d)"
+    ))
+    .expect("regex")
+});
+static HOUSE_SUFFIX_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(r"(?<!\d)\d{1,5}[ \t]?-[ \t]?[A-Za-z](?![^\W\d_])|(?<!\d)\d{1,5}[A-Z](?![^\W\d_])").expect("regex")
+});
+static BIG_FRACTION_RE: LazyLock<Regex> =
+    LazyLock::new(|| crate::rx::fancy(r"(?<!\d)\d{4,5}[ \t]*/[ \t]*\d{1,4}(?!\d)").expect("regex"));
+pub(crate) static UNIT_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"(?i)^(?:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio|condominio)",
+        r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d"
+    ))
+    .expect("regex")
+});
+
+// Numeración al comienzo de la línea bajo una calle sin número: «2345», «2345 Providencia», «N° 2345,
+// Providencia», «2345 - Providencia», «2345-B, Depto 601». Sólo la parte del domicilio, nunca un campo
+// siguiente («Hb=13.2») ni una dosis o un signo vital (revisión de Codex f0619f3 y d36c9be, como Python).
+const UNIT_WORDS: &[&str] =
+    &["depto", "dpto", "departamento", "block", "blk", "torre", "casa", "piso", "of", "oficina", "local", "interior", "int"];
+static HOUSE_PART_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"^(?P<num>(?:(?i:n[°º]|nro|n[úu]m|#)\.?[ \t]*)?\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3}(?![^\W\d_]))?)",
+        r"(?P<tail>(?:(?:[ \t]*[,\-–][ \t]*|[ \t]+)(?:(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina",
+        r"|local|interior|int)\.?[ \t]*(?:(?i:n[°º])\.?[ \t]*)?\d{1,5}[A-Za-z]?",
+        r"|[A-ZÁÉÍÓÚÑ][^\W\d_]*(?![\w°º⁺₀-₉+]*[ \t]*[=:])))*)"
+    ))
+    .expect("regex")
+});
+
+fn house_part(line: &str) -> Option<String> {
+    let v = line.trim();
+    let caps = HOUSE_PART_RE.captures(v).ok().flatten()?;
+    let all = caps.get(0).expect("match");
+    let tail = caps.name("tail").map_or("", |m| m.as_str());
+    if tail.is_empty() && !v[all.end()..].trim().is_empty() {
+        return None;
+    }
+    let words: Vec<String> = tail.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).map(norm).collect();
+    if let Some(head) = words.iter().find(|w| !UNIT_WORDS.contains(&w.as_str())) {
+        if CONTEXT_REJECTS.contains(head) || NON_NAME_NORM.contains(head) {
+            return None;
+        }
+    }
+    Some(all.as_str().trim_end_matches([' ', ',', '-', '–']).to_string())
+}
+
+/// La línea tiene forma de dirección aunque su primera palabra sea clínica o común (como Python).
+fn address_signal(v: &str) -> bool {
+    if let Some(cal) = CALENDAR_STREET_RE.captures(v).ok().flatten() {
+        let n: u32 = cal.name("n").map_or(0, |m| m.as_str().parse().unwrap_or(0));
+        if !(1900..=2100).contains(&n) {
+            return true;
+        }
+    }
+    HOUSE_SUFFIX_RE.is_match(v).unwrap_or(false)
+        || BIG_FRACTION_RE.is_match(v).unwrap_or(false)
+        || UNIT_LINE_RE.is_match(v).unwrap_or(false)
+}
+const CONT_PARTICLES: &[&str] = &["de", "del", "la", "las", "los", "el", "y"];
+
+// Resto de la línea de un domicilio cortado por un separador: unidad con número o letra, código postal o
+// comuna con mayúscula. Se detiene en el primer tramo que no lo sea (como Python).
+static TAIL_SEP_RE: LazyLock<Regex> =
+    LazyLock::new(|| crate::rx::fancy(r"(?:[ \t]*[|;,][ \t]*|[ \t]+[-–][ \t]+|[ \t]+)").expect("regex"));
+static TAIL_PART_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|interior|int",
+        r"|unidad|parcela|lote|sitio|condominio)\.?(?![^\W\d_])[ \t]*[=:#]?[ \t]*",
+        r"(?:(?i:n[°º])\.?[ \t]*)?(?:[A-Za-z]?\d{1,5}[A-Za-z]?|[A-Z])(?![\w])",
+        r"|(?i:c\.?[ \t]?p\.?|c[oó]digo[ \t]+postal)(?![^\W\d_])[ \t]*[=:#]?[ \t]*\d{3,8}(?![\w])"
+    ))
+    .expect("regex")
+});
+static TAIL_COMMUNE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"[A-ZÁÉÍÓÚÑ][^\W\d_]+(?:[ \t]+(?:de|del|la|las|los|el|y|[A-ZÁÉÍÓÚÑ][^\W\d_]+)){0,3}",
+        r"(?=[ \t]*(?:$|[|;,]|[ \t]-[ \t]|[ \t]{2}|\t))"
+    ))
+    .expect("regex")
+});
+const TAIL_NOT_COMMUNE: &[&str] = &["sin", "con", "no", "por", "en", "para", "se", "muy", "bajo", "sobre"];
+
+fn at(re: &Regex, text: &str, pos: usize) -> Option<(usize, usize)> {
+    re.find_from_pos(text, pos).ok().flatten().filter(|m| m.start() == pos).map(|m| (m.start(), m.end()))
+}
+
+fn same_line_parts(tail: &str) -> Vec<String> {
+    let mut parts = vec![];
+    let mut pos = 0;
+    while pos < tail.len() {
+        let Some((_, start)) = at(&TAIL_SEP_RE, tail, pos) else { break };
+        let end = match at(&TAIL_PART_RE, tail, start) {
+            Some((_, e)) => e,
+            None => {
+                let Some((_, e)) = at(&TAIL_COMMUNE_RE, tail, start) else { break };
+                let raw: Vec<&str> = tail[start..e].split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+                let words: Vec<String> =
+                    raw.iter().map(|w| norm(w)).filter(|w| !CONT_PARTICLES.contains(&w.as_str())).collect();
+                // ninguna palabra clínica o común («Sin Alergias»); una sigla sola no es comuna («HTA»)
+                let acronym = raw.len() == 1
+                    && raw[0].chars().any(char::is_uppercase)
+                    && !raw[0].chars().any(char::is_lowercase);
+                if words.is_empty()
+                    || TAIL_NOT_COMMUNE.contains(&norm(raw[0]).as_str())
+                    || words.iter().any(|w| CONTEXT_REJECTS.contains(w) || NON_NAME_NORM.contains(w))
+                    || acronym
+                {
+                    break;
+                }
+                e
+            }
+        };
+        parts.push(tail[start..end].to_string());
+        pos = end;
+    }
+    parts
+}
+
+/// «sure»: parece el resto de una dirección (palabras y número); «maybe»: sólo palabras (como Python).
+fn continuation_kind(line: &str) -> Option<&'static str> {
+    let v = line.trim();
+    if v.is_empty()
+        || v.starts_with('[')
+        || CONT_LABEL_RE.is_match(v).unwrap_or(true)
+        || CONT_UNIT_RE.is_match(v).unwrap_or(true)
+    {
+        return None;
+    }
+    if address_signal(v) {
+        return Some("sure");
+    }
+    if CONT_FRACTION_RE.is_match(v).unwrap_or(true) {
+        return None;
+    }
+    let words: Vec<String> = v.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).map(norm).collect();
+    let head = words.iter().find(|w| !CONT_PARTICLES.contains(&w.as_str()))?;
+    if CONTEXT_REJECTS.contains(head) || NON_NAME_NORM.contains(head) {
+        return None;
+    }
+    if v.chars().any(|c| c.is_ascii_digit()) {
+        Some("sure")
+    } else if words.len() >= 2 {
+        Some("maybe")
+    } else {
+        None
+    }
+}
+
+/// Tipo de vía sin el resto de la dirección («Domicilio: Av.»). Igual que Python.
+pub const STREET_PREFIXES: &[&str] = &[
+    "av", "avda", "avenida", "calle", "pasaje", "psje", "pje", "camino", "pob", "poblacion", "villa", "jiron", "jr",
+    "calzada", "diagonal", "carrera", "cra", "street", "st", "road", "rd", "avenue", "ave",
+];
+
+fn street_prefix_only(value: &str) -> bool {
+    let words: Vec<String> = value
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .map(norm)
+        .collect();
+    (1..=2).contains(&words.len())
+        && words.iter().all(|w| STREET_PREFIXES.contains(&w.as_str()))
+        && !value.chars().any(|c| c.is_ascii_digit())
 }
 
 fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {

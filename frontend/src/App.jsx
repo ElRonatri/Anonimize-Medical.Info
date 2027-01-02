@@ -7,6 +7,7 @@ import ResultPanel from './components/ResultPanel.jsx'
 import EntitiesPanel from './components/EntitiesPanel.jsx'
 import JobProgress from './components/JobProgress.jsx'
 import CensorPanel from './components/CensorPanel.jsx'
+import ReviewPanel from './components/ReviewPanel.jsx'
 import ResponsibleUseDialog from './components/ResponsibleUseDialog.jsx'
 import { backend, copyText, getApi } from './api.js'
 import { useI18n } from './i18n.jsx'
@@ -58,6 +59,19 @@ function initialTheme() {
 
 const ocrKeyOf = (o) => `${o.ocr_mode}|${o.ocr_engine}`
 
+function BatchReview({ counts }) {
+  const { t } = useI18n()
+  const parts = [
+    ['green', counts.green], ['yellow', counts.yellow], ['red', counts.red], ['gray', counts.gray],
+    ['checking', counts.checking], ['notReady', counts.notReady],
+  ].filter(([, n]) => n > 0)
+  return (
+    <p className="px-1 text-xs text-slate-700 dark:text-slate-300" data-testid="batch-review" role="status">
+      {t('review.batchTitle')}: {parts.map(([k, n]) => t(`review.batch.${k}`, n)).join(' · ')}
+    </p>
+  )
+}
+
 export default function App() {
   const { t } = useI18n()
   const [theme, setTheme] = useState(initialTheme)
@@ -85,6 +99,15 @@ export default function App() {
   const [combined, setCombined] = useState(false)
   const [combinedResult, setCombinedResult] = useState(null)
   const [combinedDraft, setCombinedDraft] = useState(null) // { text, edited }
+
+  // Semáforo (fase 3): revisión por documento con el verificador del backend. Las decisiones del
+  // usuario son de la sesión y valor por valor: «no es un dato personal» (conservar ese valor) y
+  // «aceptar sin verificar» (esas páginas de ese documento). Nunca se guardan en preferencias.
+  const [reviews, setReviews] = useState({}) // id -> { ...review, text, token }
+  const [reviewKeep, setReviewKeep] = useState([])
+  // id -> ['2', ...]; en «todo junto», 'combined' -> ['<id>#2', ...]: ligada al documento, no a su
+  // posición, para que quitar o reordenar documentos no la traspase a otra página.
+  const [acceptedPages, setAcceptedPages] = useState({})
 
   const [message, setMessage] = useState(null) // { kind: 'error' | 'warning' | 'success', text }
   const [copied, setCopied] = useState(false)
@@ -127,8 +150,12 @@ export default function App() {
   useEffect(() => savePref('options', persistable(options)), [options])
 
   const requestOptions = useMemo(
-    () => ({ ...options, exclude: excluded.flatMap((e) => e.values) }),
-    [options, excluded],
+    () => ({
+      ...options,
+      exclude: excluded.flatMap((e) => e.values),
+      whitelist: [...(options.whitelist || []), ...reviewKeep],
+    }),
+    [options, excluded, reviewKeep],
   )
   // max_workers sólo afecta a lotes nuevos: no requiere re-anonimizar lo ya procesado.
   const optionsKey = JSON.stringify({
@@ -295,6 +322,25 @@ export default function App() {
     })
     setResults(({ [id]: _r, ...rest }) => rest)
     setDrafts(({ [id]: _d, ...rest }) => rest)
+    setAcceptedPages(({ [id]: _a, ...rest }) => ({
+      ...rest, ...(rest.combined ? { combined: rest.combined.filter((p) => !p.startsWith(`${id}#`)) } : {}),
+    }))
+  }
+
+  // Aceptar páginas sin verificar: se suman a las ya aceptadas. En «todo junto» la etiqueta «2:3»
+  // (documento 2, página 3) se guarda como «<id del documento 2>#3».
+  const acceptPages = (pages) => {
+    const union = (a, b) => [...new Set([...(a || []), ...b])]
+    if (!showCombined) {
+      setAcceptedPages((prev) => ({ ...prev, [selectedId]: union(prev[selectedId], pages) }))
+      return
+    }
+    const ids = combinedResult?.ids ?? []
+    const bound = pages.map((label) => {
+      const [n, p] = String(label).includes(':') ? String(label).split(':') : ['1', String(label)]
+      return ids[Number(n) - 1] ? `${ids[Number(n) - 1]}#${p}` : null
+    }).filter(Boolean)
+    setAcceptedPages((prev) => ({ ...prev, combined: union(prev.combined, bound) }))
   }
 
   const clearAll = () => {
@@ -305,6 +351,9 @@ export default function App() {
     setDrafts({})
     setSelectedId(null)
     setExcluded([])
+    setReviews({})
+    setReviewKeep([])
+    setAcceptedPages({})
     setMessage(null)
   }
 
@@ -355,13 +404,72 @@ export default function App() {
 
   const docPayload = (item) => {
     const { text: _text, ...meta } = results[item.id] || {}
-    return { id: item.id, name: item.name, text: drafts[item.id]?.text ?? '', edited: !!drafts[item.id]?.edited, meta }
+    return {
+      id: item.id, name: item.name, text: drafts[item.id]?.text ?? '', edited: !!drafts[item.id]?.edited, meta,
+      accept_incomplete: acceptedPages[item.id] || [],
+    }
   }
 
   // El backend reconoce el resultado agrupado por `ids` (los documentos, en el orden de la lista).
   const combinedPayload = () => {
     const { text: _text, ids, ...meta } = combinedResult || {}
-    return { id: 'combined', ids: ids ?? [], name: '', text: combinedDraft?.text ?? '', edited: !!combinedDraft?.edited, meta }
+    return {
+      id: 'combined', ids: ids ?? [], name: '', text: combinedDraft?.text ?? '', edited: !!combinedDraft?.edited, meta,
+      accept_incomplete: acceptedPages.combined || [],
+    }
+  }
+
+  // ---------------------------------------------------------------- semáforo
+  // Se vuelve a verificar tras cualquier cambio: edición del texto, palabras a ocultar, valores
+  // conservados, páginas aceptadas o nuevas opciones. Mientras tanto el estado es «verificando».
+  const tokenOf = (payload) =>
+    JSON.stringify([payload.text, payload.ids ?? null, payload.accept_incomplete, requestOptions.whitelist])
+  const reviewPayloads = () => [...doneItems.map(docPayload), ...(showCombined && combinedResult ? [combinedPayload()] : [])]
+  const reviewKey = JSON.stringify(reviewPayloads().map((p) => [p.id, tokenOf(p)]))
+  useEffect(() => {
+    if (job) return undefined
+    let stale = false
+    const timer = setTimeout(async () => {
+      const payloads = reviewPayloads()
+      if (!payloads.length) return
+      const res = await backend.reviewDocuments(payloads, requestOptions)
+      if (stale) return
+      const next = {}
+      for (const p of payloads) {
+        const r = res?.ok ? res.reviews?.[p.id] : null
+        // Sin respuesta válida: rojo (nunca verde por un error).
+        next[p.id] = { ...(r || { status: 'red', alerts: [], error: true }), text: p.text, token: tokenOf(p) }
+      }
+      setReviews((prev) => ({ ...prev, ...next }))
+    }, 250)
+    return () => {
+      stale = true
+      clearTimeout(timer)
+    }
+  }, [reviewKey, job]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const freshReview = (payload) => {
+    const r = reviews[payload.id]
+    return r && r.token === tokenOf(payload) ? r : null
+  }
+
+  // Motivo por el que no se puede copiar ni exportar (o null si está en verde).
+  const blockReason = (review) => {
+    if (!review) return t('review.blocked.checking')
+    return review.status === 'green' ? null : t(`review.blocked.${review.status}`)
+  }
+
+  const batchState = () => {
+    const counts = { green: 0, yellow: 0, red: 0, gray: 0, checking: 0, notReady: 0 }
+    for (const item of items) {
+      if (!results[item.id]) {
+        counts.notReady += 1
+        continue
+      }
+      const r = freshReview(docPayload(item))
+      counts[r ? r.status : 'checking'] += 1
+    }
+    return counts
   }
 
   const closeResponsible = (dontShowAgain) => {
@@ -377,15 +485,22 @@ export default function App() {
     return t('reviewReminder')
   }
 
+  const currentPayload = () => (showCombined ? combinedPayload() : selected ? docPayload(selected) : null)
+
   const copy = async () => {
     if (!draft) return
-    if (await copyText(draft.text)) {
+    const payload = currentPayload()
+    const reason = payload && blockReason(freshReview(payload))
+    if (reason) return setMessage({ kind: 'error', text: reason })
+    // con el documento, el backend también cruza el texto copiado con su original
+    const res = await copyText(draft.text, requestOptions, payload)
+    if (res.ok) {
       const reminder = takeReminder()
       if (reminder) setMessage({ kind: 'info', text: reminder })
       setCopied(true)
       setTimeout(() => setCopied(false), 1800)
     } else {
-      setMessage({ kind: 'error', text: t('errors.clipboard_error') })
+      setMessage({ kind: 'error', text: errorText(res.error) })
     }
   }
 
@@ -425,6 +540,8 @@ export default function App() {
   const exportOne = async (fmt) => {
     if (!result || (!selected && !showCombined)) return
     const payload = showCombined ? combinedPayload() : docPayload(selected)
+    const reason = blockReason(freshReview(payload))
+    if (reason) return setMessage({ kind: 'error', text: reason })
     const res = await backend.exportFile(payload, fmt, requestOptions)
     if (res?.ok && fmt === 'pdf' && res.report) {
       setMessage(pdfReportMessage(res.report, res.report.skipped ? t('pdfSkippedCombined', res.report.skipped) : ''))
@@ -435,6 +552,11 @@ export default function App() {
   }
 
   const exportAll = async (fmt, generic) => {
+    // El lote nunca se exporta omitiendo documentos en silencio: todos listos y en verde, o nada.
+    const counts = batchState()
+    if (counts.notReady) return setMessage({ kind: 'error', text: t('review.batchNotReady', counts.notReady) })
+    const blocked = counts.yellow + counts.red + counts.gray + counts.checking
+    if (blocked) return setMessage({ kind: 'error', text: t('review.batchBlocked', blocked) })
     const res = await backend.exportBatch(doneItems.map(docPayload), fmt, requestOptions, generic)
     if (res?.ok && fmt === 'pdf' && res.report) {
       const skipped = res.skipped ? t('pdfSkipped', res.skipped) : ''
@@ -546,6 +668,12 @@ export default function App() {
             items={items}
             selectedId={showCombined ? null : selectedId}
             onSelect={selectItem}
+            reviewStatus={Object.fromEntries(
+              items.map((i) => {
+                const r = results[i.id] && freshReview(docPayload(i))
+                return [i.id, results[i.id] ? (r ? r.status : 'checking') : null]
+              }),
+            )}
             combined={showCombined}
             canCombine={canCombine}
             doneCount={doneItems.length}
@@ -624,6 +752,19 @@ export default function App() {
                 <Undo2 className="h-3.5 w-3.5" aria-hidden /> {t('censorUndo')}
               </button>
             </div>
+          )}
+
+          {items.length > 1 && <BatchReview counts={batchState()} />}
+
+          {result && draft && (
+            <ReviewPanel
+              review={freshReview(currentPayload() || {})}
+              checking={!freshReview(currentPayload() || {})}
+              text={draft.text}
+              onHide={addCensorTerm}
+              onKeep={(value) => setReviewKeep((list) => (list.includes(value) ? list : [...list, value]))}
+              onAcceptPages={acceptPages}
+            />
           )}
 
           <ResultPanel

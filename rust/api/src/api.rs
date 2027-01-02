@@ -8,6 +8,7 @@
 use crate::prefs::{PrefStore, LOW_RESOURCES_KEY};
 use crate::worker::{Outcome, RedactJob, Worker, WorkerCommand, CRASHED, HUNG, WORKER_UNAVAILABLE};
 use anonimizer_core::detector::Options;
+use anonimizer_core::{file_guard, guard, review};
 use anonimizer_core::document::Document;
 use anonimizer_core::export::{export_bytes, FORMATS};
 use anonimizer_core::pipeline::{anonymize_combined, anonymize_document, anonymize_with_redactor};
@@ -443,7 +444,11 @@ impl Api {
                 // Nombres genéricos salvo que se pidan los originales (suelen llevar datos).
                 args.get(3).is_none_or(|v| v.is_null() || truthy(Some(v))),
             ),
-            "copy_to_clipboard" => self.copy_to_clipboard(arg(0).as_str().unwrap_or("")),
+            "copy_to_clipboard" => {
+                let document = arg(2);
+                self.copy_checked(arg(0).as_str().unwrap_or(""), &arg(1), (!document.is_null()).then_some(&document))
+            }
+            "review_documents" => self.review_documents(&arg(0).as_array().cloned().unwrap_or_default(), &arg(1)),
             _ => error("unknown_method", method),
         }
     }
@@ -989,6 +994,78 @@ impl Api {
         (text, meta)
     }
 
+    // ------------------------------------------------------------------ revisión (semáforo)
+    /// Documentos leídos (en memoria) detrás de un resultado o de la vista «todo junto».
+    fn docs_of(&self, document: &Value) -> Vec<Arc<Document>> {
+        if Self::is_combined(document) {
+            let ids: Vec<String> =
+                document["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+            return self.combined_docs(&ids).1;
+        }
+        let st = self.state();
+        st.items.get(document.get("id").and_then(Value::as_str).unwrap_or("")).and_then(|i| i.doc.clone()).into_iter().collect()
+    }
+
+    /// Páginas sin verificar que el usuario aceptó. En «todo junto» cada una va ligada a su
+    /// documento («<id>#<página>») y se traduce a la etiqueta de la posición actual («2:3»): una
+    /// etiqueta por posición no vale, porque al quitar o reordenar documentos señalaría otra página.
+    fn accepted_of(&self, document: &Value) -> Vec<String> {
+        let raw: Vec<String> = document["accept_incomplete"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))
+            .collect();
+        if !Self::is_combined(document) {
+            return raw;
+        }
+        let wanted: Vec<String> =
+            document["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+        let (ids, _) = self.combined_docs(&wanted);
+        raw.iter()
+            .filter_map(|entry| {
+                let (doc_id, page) = entry.rsplit_once('#')?;
+                let page: u32 = page.parse().ok()?;
+                let n = ids.iter().position(|i| i == doc_id)? + 1;
+                Some(review::page_label((ids.len() > 1).then_some(n), page))
+            })
+            .collect()
+    }
+
+    /// Semáforo de cada resultado (`{"id", "text", "ids"?, "accept_incomplete"?}`) sin valores.
+    pub fn review_documents(&self, documents: &[Value], options: &Value) -> Value {
+        let whitelist = whitelist_of(options);
+        let mut reviews = serde_json::Map::new();
+        for document in documents {
+            let id = document["id"].as_str().map(String::from).unwrap_or_else(|| document["id"].to_string());
+            let docs = self.docs_of(document);
+            let refs: Vec<&Document> = docs.iter().map(|d| d.as_ref()).collect();
+            let source = self.source_text(document);
+            let text = document["text"].as_str().unwrap_or("").to_string();
+            let accepted = self.accepted_of(document);
+            // ante la duda, rojo: nunca verde por un error
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                review::review(&text, source.as_deref(), &refs, &whitelist, &accepted)
+            }))
+            .unwrap_or_else(|_| json!({"status": review::RED, "alerts": [], "error": true}));
+            reviews.insert(id, r);
+        }
+        json!({"ok": true, "reviews": reviews})
+    }
+
+    /// Páginas sin verificar no aceptadas por el usuario en ese documento: no se entrega.
+    fn incomplete_blocked(&self, document: &Value) -> Option<Value> {
+        let docs = self.docs_of(document);
+        let refs: Vec<&Document> = docs.iter().map(|d| d.as_ref()).collect();
+        let pending = review::incomplete_error(&refs, &self.accepted_of(document));
+        if pending.is_empty() {
+            return None;
+        }
+        let mut out = error("incomplete_pages", "");
+        out["pages"] = json!(pending);
+        Some(out)
+    }
+
     fn is_combined(document: &Value) -> bool {
         document.get("ids").is_some_and(|v| !v.is_null())
     }
@@ -1018,6 +1095,9 @@ impl Api {
 
     /// Escribe un resultado (o el resultado "todo junto", si trae `ids`) en `target`.
     pub fn export_document(&self, target: &Path, document: &Value, fmt: &str, options: &Value) -> Value {
+        if let Some(blocked) = self.incomplete_blocked(document) {
+            return blocked;
+        }
         let combined = Self::is_combined(document);
         if fmt == PDF_FORMAT {
             return if combined {
@@ -1029,7 +1109,8 @@ impl Api {
         let (text, mut meta) = self.content(document, fmt, options);
         // Nunca el nombre original.
         meta.insert("name".into(), json!(if combined { COMBINED_NAME } else { GENERIC_NAME }));
-        write(target, fmt, &text, &Value::Object(meta), options)
+        let source = self.source_text(document);
+        commit(target, serialize(target, fmt, &text, &Value::Object(meta), options, source.as_deref()))
     }
 
     /// Exporta varios resultados a una carpeta elegida por el usuario.
@@ -1048,7 +1129,14 @@ impl Api {
         let mut used: HashSet<String> = HashSet::new();
         let mut skipped = 0;
         let mut reports = vec![];
+        let mut pending: Vec<(PathBuf, Vec<u8>)> = vec![];
+        // 1) Todo se genera y se verifica en memoria; si un documento no pasa, no se escribe ninguno.
         for (index, document) in documents.iter().enumerate() {
+            if let Some(mut blocked) = self.incomplete_blocked(document) {
+                blocked["written"] = json!([]);
+                blocked["failed_index"] = json!(index + 1);
+                return blocked;
+            }
             if fmt == PDF_FORMAT && self.pdf_source(document).is_none() {
                 skipped += 1; // texto pegado o .txt: no hay PDF que recrear
                 continue;
@@ -1066,22 +1154,36 @@ impl Api {
             used.insert(candidate.to_lowercase());
             let target = folder.join(format!("{candidate}{ext}"));
             let res = if fmt == PDF_FORMAT {
-                let res = self.write_redacted_pdf(&target, document, options);
-                if res["ok"] == json!(true) {
-                    reports.push(res["report"].clone());
-                }
-                res
+                self.redacted_pdf_bytes(&target, document, options).map(|(pdf, report)| {
+                    reports.push(report);
+                    pdf
+                })
             } else {
                 let (text, mut meta) = self.content(document, fmt, options);
                 meta.insert("name".into(), json!(format!("{candidate}{ext}")));
-                write(&target, fmt, &text, &Value::Object(meta), options)
+                let source = self.source_text(document);
+                serialize(&target, fmt, &text, &Value::Object(meta), options, source.as_deref()).map(|(data, _)| data)
             };
-            if res["ok"] != json!(true) {
-                let mut res = res;
-                res["written"] = json!(written);
-                return res;
+            match res {
+                Ok(data) => pending.push((target, data)),
+                Err(mut e) => {
+                    e["written"] = json!([]);
+                    e["failed_index"] = json!(index + 1);
+                    return e;
+                }
             }
-            written.push(res["path"].as_str().unwrap_or("").to_string());
+        }
+        // 2) Escritura atómica de cada archivo; ante un error se deshace lo ya escrito.
+        for (target, data) in &pending {
+            if let Err(e) = atomic_write(target, data) {
+                for done in &written {
+                    let _ = std::fs::remove_file(done);
+                }
+                let mut out = error("write_error", &e.to_string());
+                out["written"] = json!([]);
+                return out;
+            }
+            written.push(target.to_string_lossy().into_owned());
         }
         let mut out = json!({"ok": true, "folder": folder.to_string_lossy(), "count": written.len(), "written": written});
         if fmt == PDF_FORMAT {
@@ -1089,6 +1191,20 @@ impl Api {
             out["report"] = merge_pdf_reports(&reports);
         }
         out
+    }
+
+    /// Texto original (sólo en memoria) para que la verificación cruce los nombres del original.
+    fn source_text(&self, document: &Value) -> Option<String> {
+        if Self::is_combined(document) {
+            let ids: Vec<String> =
+                document.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+            let (_, docs) = self.combined_docs(&ids);
+            let text = docs.iter().map(|d| d.full_text()).collect::<Vec<_>>().join("\n");
+            return (!text.is_empty()).then_some(text);
+        }
+        let st = self.state();
+        let item = st.items.get(document.get("id").and_then(Value::as_str).unwrap_or(""))?;
+        item.doc.as_ref().map(|d| d.full_text())
     }
 
     // ------------------------------------------------------------------ PDF censurado
@@ -1150,91 +1266,126 @@ impl Api {
         None
     }
 
-    fn write_redacted_pdf(&self, target: &Path, document: &Value, options: &Value) -> Value {
-        let Some((data, doc)) = self.pdf_source(document) else { return error("not_pdf", "") };
-        if Self::rebuilt_mode(options) {
-            let (pdf, mut report) = match Self::rebuilt(&[&doc], options) {
-                Ok(r) => r,
-                Err(e) => return e,
-            };
-            report["edited_ignored"] = json!(truthy(document.get("edited")));
-            return match std::fs::write(target, pdf) {
-                Ok(()) => json!({"ok": true, "path": target.to_string_lossy(), "report": report}),
-                Err(e) => error("write_error", &e.to_string()),
-            };
+    /// Verificación independiente del PDF final en memoria (Err: bloqueado, con su informe).
+    fn guard_pdf(target: &Path, pdf: &[u8], report: &mut Value, rebuilt: bool, source: &str, options: &Value) -> Result<(), Value> {
+        let g = verify_output("pdf", pdf, &Value::Null, Some(source), target, &whitelist_of(options), rebuilt);
+        report["guard"] = g.clone();
+        if g["verdict"] != json!("pass") {
+            let mut out = guard_blocked(g);
+            report["privacy_check"] = json!("failed");
+            out["report"] = report.clone();
+            return Err(out);
         }
-        let (dpi, labels) = Self::pdf_settings(options);
-        let engine = self.inner.ocr.engine(doc.ocr_engine.as_deref());
-        let job = RedactJob { combined: false, docs: vec![&doc], sources: vec![(&data, &doc)], options, dpi, labels };
-        let (pdf, mut report) = match self.redact(job, engine.as_ref().map(|e| e as &dyn anonimizer_pdf::redact::OcrWords)) {
-            Ok(r) => r,
-            Err(e) if [CRASHED, HUNG, WORKER_UNAVAILABLE].contains(&e.as_str()) => return error(&e, ""),
-            Err(e) => return error("process_error", &e),
-        };
-        if let Some(blocked) = Self::blocked(&mut report) {
-            return blocked;
-        }
-        // Las ediciones manuales del texto no se pueden trasladar al PDF: se avisa.
-        report["edited_ignored"] = json!(truthy(document.get("edited")));
-        if let Err(e) = std::fs::write(target, pdf) {
-            return error("write_error", &e.to_string());
-        }
-        json!({"ok": true, "path": target.to_string_lossy(), "report": report})
+        Ok(())
     }
 
-    /// Un único PDF censurado con las páginas de todos los PDF agrupados, en orden.
-    fn write_combined_pdf(&self, target: &Path, document: &Value, options: &Value) -> Value {
+    fn redacted_pdf_bytes(&self, target: &Path, document: &Value, options: &Value) -> Result<(Vec<u8>, Value), Value> {
+        let Some((data, doc)) = self.pdf_source(document) else { return Err(error("not_pdf", "")) };
+        let rebuilt = Self::rebuilt_mode(options);
+        let (pdf, mut report) = if rebuilt {
+            Self::rebuilt(&[&doc], options)?
+        } else {
+            let (dpi, labels) = Self::pdf_settings(options);
+            let engine = self.inner.ocr.engine(doc.ocr_engine.as_deref());
+            let job = RedactJob { combined: false, docs: vec![&doc], sources: vec![(&data, &doc)], options, dpi, labels };
+            let (pdf, mut report) = match self.redact(job, engine.as_ref().map(|e| e as &dyn anonimizer_pdf::redact::OcrWords)) {
+                Ok(r) => r,
+                Err(e) if [CRASHED, HUNG, WORKER_UNAVAILABLE].contains(&e.as_str()) => return Err(error(&e, "")),
+                Err(e) => return Err(error("process_error", &e)),
+            };
+            if let Some(blocked) = Self::blocked(&mut report) {
+                return Err(blocked);
+            }
+            (pdf, report)
+        };
+        // Las ediciones manuales del texto no se pueden trasladar al PDF: se avisa.
+        report["edited_ignored"] = json!(truthy(document.get("edited")));
+        Self::guard_pdf(target, &pdf, &mut report, rebuilt, &doc.full_text(), options)?;
+        Ok((pdf, report))
+    }
+
+    /// Un único PDF censurado con las páginas de todos los PDF agrupados, en orden (en memoria).
+    fn combined_pdf_bytes(&self, target: &Path, document: &Value, options: &Value) -> Result<(Vec<u8>, Value), Value> {
         let sources = self.combined_pdf_sources(document);
         let ids: Vec<String> =
             document.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
         let (ids, docs) = self.combined_docs(&ids);
         if sources.is_empty() {
-            return error("not_pdf", "");
+            return Err(error("not_pdf", ""));
         }
-        if Self::rebuilt_mode(options) {
+        let rebuilt = Self::rebuilt_mode(options);
+        let (pdf, mut report) = if rebuilt {
             // Incluye también el texto pegado y los .txt del grupo.
             let refs: Vec<&Document> = docs.iter().map(|d| d.as_ref()).collect();
-            let (pdf, mut report) = match Self::rebuilt(&refs, options) {
-                Ok(r) => r,
-                Err(e) => return e,
-            };
-            report["edited_ignored"] = json!(truthy(document.get("edited")));
+            let (pdf, mut report) = Self::rebuilt(&refs, options)?;
             report["skipped"] = json!(0);
-            return match std::fs::write(target, pdf) {
-                Ok(()) => json!({"ok": true, "path": target.to_string_lossy(), "report": report}),
-                Err(e) => error("write_error", &e.to_string()),
+            (pdf, report)
+        } else {
+            let (dpi, labels) = Self::pdf_settings(options);
+            let ocr_name = sources.iter().find_map(|(_, d)| d.ocr_engine.clone());
+            let engine = ocr_name.as_deref().and_then(|n| self.inner.ocr.engine(Some(n)));
+            let job = RedactJob {
+                combined: true,
+                docs: docs.iter().map(|d| d.as_ref()).collect(),
+                sources: sources.iter().map(|(d, doc)| (d.as_slice(), doc.as_ref())).collect(),
+                options,
+                dpi,
+                labels,
             };
-        }
-        let (dpi, labels) = Self::pdf_settings(options);
-        let ocr_name = sources.iter().find_map(|(_, d)| d.ocr_engine.clone());
-        let engine = ocr_name.as_deref().and_then(|n| self.inner.ocr.engine(Some(n)));
-        let job = RedactJob {
-            combined: true,
-            docs: docs.iter().map(|d| d.as_ref()).collect(),
-            sources: sources.iter().map(|(d, doc)| (d.as_slice(), doc.as_ref())).collect(),
-            options,
-            dpi,
-            labels,
+            let (pdf, mut report) = match self.redact(job, engine.as_ref().map(|e| e as &dyn anonimizer_pdf::redact::OcrWords)) {
+                Ok(r) => r,
+                Err(e) if [CRASHED, HUNG, WORKER_UNAVAILABLE].contains(&e.as_str()) => return Err(error(&e, "")),
+                Err(e) => return Err(error("process_error", &e)),
+            };
+            if let Some(blocked) = Self::blocked(&mut report) {
+                return Err(blocked);
+            }
+            report["skipped"] = json!(ids.len() - sources.len()); // texto pegado o .txt
+            (pdf, report)
         };
-        let (pdf, mut report) = match self.redact(job, engine.as_ref().map(|e| e as &dyn anonimizer_pdf::redact::OcrWords)) {
-            Ok(r) => r,
-            Err(e) if [CRASHED, HUNG, WORKER_UNAVAILABLE].contains(&e.as_str()) => return error(&e, ""),
-            Err(e) => return error("process_error", &e),
-        };
-        if let Some(blocked) = Self::blocked(&mut report) {
-            return blocked;
-        }
         report["edited_ignored"] = json!(truthy(document.get("edited")));
-        report["skipped"] = json!(ids.len() - sources.len()); // texto pegado o .txt
-        if let Err(e) = std::fs::write(target, pdf) {
-            return error("write_error", &e.to_string());
-        }
-        json!({"ok": true, "path": target.to_string_lossy(), "report": report})
+        let source = docs.iter().map(|d| d.full_text()).collect::<Vec<_>>().join("\n");
+        Self::guard_pdf(target, &pdf, &mut report, rebuilt, &source, options)?;
+        Ok((pdf, report))
+    }
+
+    fn write_redacted_pdf(&self, target: &Path, document: &Value, options: &Value) -> Value {
+        commit(target, self.redacted_pdf_bytes(target, document, options).map(|(pdf, report)| (pdf, json!({"ok": true, "report": report}))))
+    }
+
+    fn write_combined_pdf(&self, target: &Path, document: &Value, options: &Value) -> Value {
+        commit(target, self.combined_pdf_bytes(target, document, options).map(|(pdf, report)| (pdf, json!({"ok": true, "report": report}))))
     }
 
     pub fn copy_to_clipboard(&self, text: &str) -> Value {
+        self.copy_to_clipboard_with(text, &Value::Null)
+    }
+
+    /// El portapapeles también es una salida: la misma verificación, y sólo si pasa se copia.
+    /// `copied`: se copió aquí. `approved` sin `copied`: no hay portapapeles nativo y la interfaz puede
+    /// copiar ese mismo texto. Bloqueo, alerta pendiente o error: no se copia nada.
+    pub fn copy_to_clipboard_with(&self, text: &str, options: &Value) -> Value {
+        self.copy_checked(text, options, None)
+    }
+
+    /// Como `copy_to_clipboard_with`; con `document` (o `options.document`), tampoco se copia si tiene
+    /// páginas sin verificar que el usuario no aceptó, y el texto se cruza con su original.
+    pub fn copy_checked(&self, text: &str, options: &Value, document: Option<&Value>) -> Value {
+        let document = document.or_else(|| options.get("document").filter(|d| d.is_object()));
+        if let Some(blocked) = document.and_then(|d| self.incomplete_blocked(d)) {
+            return blocked;
+        }
+        let source = document.and_then(|d| self.source_text(d));
+        let findings = guard::scan(text, source.as_deref(), "clipboard", &whitelist_of(options));
+        if guard::verdict(&findings) != "pass" {
+            let mut report = guard::summary(&findings);
+            report["where"] = json!(["clipboard"]);
+            report["alerts"] = json!(findings.iter().map(guard::Finding::public).collect::<Vec<_>>());
+            return guard_blocked(report);
+        }
         match self.inner.window.as_ref().map(|w| w.copy_text(text)) {
-            Some(Ok(())) => json!({"ok": true}),
+            Some(Ok(())) => json!({"ok": true, "approved": true, "copied": true}),
+            Some(Err(e)) if e == "no_clipboard" => json!({"ok": true, "approved": true, "copied": false}),
             Some(Err(e)) => error("clipboard_error", &e),
             None => error("clipboard_error", "no_window"),
         }
@@ -1297,7 +1448,64 @@ pub fn leaked_values(text: &str, meta: &Value, whitelist: &[String]) -> usize {
     anonimizer_core::rx::find_all(&pattern, text).filter(|m| !allowed.iter().any(|(a, b)| *a <= m.start() && m.end() <= *b)).count()
 }
 
-fn write(target: &Path, fmt: &str, text: &str, meta: &Value, options: &Value) -> Value {
+fn whitelist_of(options: &Value) -> Vec<String> {
+    options.get("whitelist").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
+/// Escribe sólo un archivo ya verificado: primero en un temporal oculto de la misma carpeta y luego
+/// se renombra. Un corte o cierre abrupto no deja un archivo final a medias; si algo falla, el
+/// temporal se borra.
+pub fn atomic_write(target: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = target.with_file_name(format!(".{name}.{}.partial", new_id()));
+    let result = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, target)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Segunda capa (detector independiente + valores ocultados) sobre el archivo final en memoria.
+/// Devuelve el informe sin valores; `verdict == "block"` impide escribirlo.
+pub fn verify_output(fmt: &str, data: &[u8], meta: &Value, source: Option<&str>, target: &Path, whitelist: &[String], rebuilt: bool) -> Value {
+    let filename = target.file_name().map(|n| n.to_string_lossy().into_owned());
+    let sections = if fmt == PDF_FORMAT {
+        anonimizer_pdf::inspect::pdf_parts(data, rebuilt).map(|p| (p.sections, p.unverified, p.images)).map_err(|e| e.0)
+    } else {
+        file_guard::text_parts(fmt, data).map(|(s, u)| (s, u, 0))
+    };
+    let inspection = file_guard::inspect_sections(fmt, sections, source, filename.as_deref(), whitelist, &|_| 0);
+    let mut report = inspection.public();
+    if fmt != PDF_FORMAT {
+        let leaked = leaked_values(&export_text(fmt, data), meta, whitelist);
+        report["leaked"] = json!(leaked);
+        if leaked > 0 {
+            report["verdict"] = json!("block");
+        }
+    }
+    report
+}
+
+/// Error de una salida que no se entrega: «privacy_check_failed» (bloqueo) o
+/// «privacy_review_required» (alertas pendientes: ocultarlas o conservar ese valor concreto).
+pub const REVIEW_REQUIRED: &str = "privacy_review_required";
+
+fn guard_blocked(report: Value) -> Value {
+    let code = if report["verdict"] == json!("review") { REVIEW_REQUIRED } else { PRIVACY_CHECK_FAILED };
+    let mut out = error(code, "");
+    out["guard"] = report;
+    out
+}
+
+/// Archivo final en memoria y su verificación. Err si no se puede entregar.
+fn serialize(target: &Path, fmt: &str, text: &str, meta: &Value, options: &Value, source: Option<&str>) -> Result<(Vec<u8>, Value), Value> {
     let mut meta = meta.clone();
     // Sólo nombres genéricos llegan al archivo.
     let name = meta.get("name").and_then(Value::as_str).unwrap_or("");
@@ -1305,20 +1513,24 @@ fn write(target: &Path, fmt: &str, text: &str, meta: &Value, options: &Value) ->
         meta["name"] = json!(GENERIC_NAME);
     }
     let data = export_bytes(fmt, text, &meta);
-    let whitelist: Vec<String> = options
-        .get("whitelist")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(String::from))
-        .collect();
-    // Control final: si queda un valor ocultado (p. ej. reescrito al editar), no se guarda.
-    if leaked_values(&export_text(fmt, &data), &meta, &whitelist) > 0 {
-        return error(PRIVACY_CHECK_FAILED, "");
+    // Control final: valores ocultados (p. ej. reescritos al editar) y detector independiente.
+    let report = verify_output(fmt, &data, &meta, source, target, &whitelist_of(options), true);
+    if report["verdict"] != json!("pass") {
+        return Err(guard_blocked(report));
     }
-    match std::fs::write(target, data) {
-        Ok(()) => json!({"ok": true, "path": target.to_string_lossy()}),
-        Err(e) => error("write_error", &e.to_string()),
+    Ok((data, json!({"ok": true, "guard": report})))
+}
+
+fn commit(target: &Path, res: Result<(Vec<u8>, Value), Value>) -> Value {
+    match res {
+        Err(e) => e,
+        Ok((data, mut ok)) => match atomic_write(target, &data) {
+            Ok(()) => {
+                ok["path"] = json!(target.to_string_lossy());
+                ok
+            }
+            Err(e) => error("write_error", &e.to_string()),
+        },
     }
 }
 

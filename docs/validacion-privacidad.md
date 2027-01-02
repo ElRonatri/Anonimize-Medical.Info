@@ -200,6 +200,11 @@ Resultados en la variante `rust`:
 - centinela no encontrado;
 - una sola copia abierta.
 
+## Segunda capa (verificación independiente)
+
+Ver `docs/verificacion-independiente.md`: reglas, partes revisadas por formato, resultados con el
+corpus y el OCR degradado, y limitaciones.
+
 ## Pendiente
 
 - Evaluar con documentos reales autorizados, sin subirlos al repositorio.

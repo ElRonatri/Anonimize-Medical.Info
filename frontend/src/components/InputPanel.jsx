@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { useI18n } from '../i18n.jsx'
 import { Button, Card, Segmented, Toggle, cx } from './ui.jsx'
+import { DOT_STYLES } from './ReviewPanel.jsx'
 
 const ACCEPTED = /\.(pdf|txt)$/i
 
@@ -38,7 +39,7 @@ function StatusIcon({ item }) {
   }
 }
 
-function FileRow({ item, selected, onSelect, onRemove }) {
+function FileRow({ item, selected, onSelect, onRemove, review }) {
   const { t } = useI18n()
   const errorKey = `errors.${item.error}`
   const errorText = item.error ? (t(errorKey) === errorKey ? t('errors.generic') : t(errorKey)) : ''
@@ -69,6 +70,16 @@ function FileRow({ item, selected, onSelect, onRemove }) {
         className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-600"
       >
         <StatusIcon item={item} />
+        {review && (
+          <span
+            className={cx('h-2.5 w-2.5 shrink-0 rounded-full', DOT_STYLES[review])}
+            role="img"
+            aria-label={t(`review.dot.${review}`)}
+            title={t(`review.dot.${review}`)}
+            data-testid="review-dot"
+            data-status={review}
+          />
+        )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium text-slate-800 dark:text-slate-100">{item.name}</span>
           <span
@@ -108,6 +119,7 @@ export default function InputPanel({
   items,
   selectedId,
   onSelect,
+  reviewStatus = {},
   combined = false,
   canCombine = false,
   doneCount = 0,
@@ -242,6 +254,7 @@ export default function InputPanel({
                   selected={item.id === selectedId}
                   onSelect={onSelect}
                   onRemove={onRemove}
+                  review={reviewStatus[item.id]}
                 />
               ))}
             </ul>

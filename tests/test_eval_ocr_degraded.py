@@ -72,3 +72,10 @@ def test_empty_and_partially_read_pages_do_not_leak(monkeypatch):
     r = ev.evaluate_case(case, data, "tesseract")
     assert not r["blocked"] and r["export_leaks"] == [], r
     assert r["pages_without_text"] >= 1
+
+
+def test_a_surname_left_with_a_glued_sign_counts_as_a_leak():
+    """Revisión de Codex: «[PACIENTE_1] Vadremkuz· RUT» se contaba como sin fuga (distancia 1 con «·»)."""
+    for text in ["[PACIENTE_1] Vadremkuz· RUT [RUN_CL_1]", "[PACIENTE_1] Vadremkuz|RUT", "[PACIENTE_1] Vadremkus RUT"]:
+        assert ev.near_leaks(CASE, text) == ["PATIENT"], text
+    assert ev.near_leaks(CASE, "[PACIENTE_1] · RUT [RUN_CL_1]") == []
