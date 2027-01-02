@@ -422,8 +422,14 @@ PERSON_PATTERNS = [
 # alergias»): no depende de que el OCR conserve el contexto de otra página (revisión de Codex 8bb6657,
 # synth_corpus.py:209). El detector descarta la coincidencia si alguna palabra es clínica («Diabetes
 # Mellitus presenta…», «Insuficiencia Cardiaca se encuentra…»).
+# Pieza de nombre que tolera un dígito que el OCR confunde con letra («R0jas», «Ro5a»). Solo para el sujeto
+# con verbo clínico; el detector valida el nombre con el dígito pasado a letra (OCR_DIGIT_RE).
+OCR_DIGIT_RE = re.compile(rf"(?<=[{LETTER}])[0158](?![0-9])")
+_OCR_NAME_PIECE = rf"[{UPPER}](?:[{LETTER}'’\-]|(?<=[{LETTER}])[0158](?![0-9]))+"
+_OCR_NAME_SEQ_2 = (rf"{_OCR_NAME_PIECE}(?:[ \t]+(?:{_PARTICLE}[ \t]+)?(?:{_OCR_NAME_PIECE}|[{UPPER}]\.))"
+                   r"{1,4}")
 SUBJECT_PERSON_RE = re.compile(
-    rf"(?m)(?:^|(?<=[.!?:;])[ \t]+)(?P<name>{_NAME_SEQ_2})[ \t]+(?:no[ \t]+)?"
+    rf"(?m)(?:^|(?<=[.!?:;])[ \t]+)(?P<name>{_OCR_NAME_SEQ_2})[ \t]+(?:no[ \t]+)?"
     r"(?:presenta|refiere|niega|acude|consulta|ingresa|evoluciona|cursa|relata|tolera|mantiene|requiere|recibe"
     r"|permanece|se[ \t]+encuentra|se[ \t]+mantiene)(?![\w])")
 

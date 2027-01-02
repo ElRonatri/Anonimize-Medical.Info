@@ -49,3 +49,34 @@ def test_a_subject_name_with_a_clinical_verb_is_hidden(sentence):
 ])
 def test_clinical_subjects_are_kept(sentence):
     assert _two_pages("Sin datos.", sentence).strip().endswith(sentence), sentence
+
+
+def _out(text: str) -> str:
+    doc = Document(name="x.pdf", pages=[Page(1, [Block("line", line) for line in text.split("\n")], ocr=True)])
+    return anonymize_document(doc, {"region": "CL", "output_format": "text"})["text"].rstrip("\n")
+
+
+@pytest.mark.parametrize("text, leak", [
+    ("Se adjuntan antecedentes. Marta R0jas no presenta alergias conocidas.", "R0jas"),
+    ("Evolución. Ro5a Tapia refiere cefalea leve.", "Ro5a"),
+    ("Control. Pedro Mu8oz Díaz acude a control.", "Mu8oz"),
+])
+def test_a_subject_name_damaged_by_ocr_is_hidden(text, leak):
+    out = _out(text)
+    assert leak not in out, out
+    assert any(w in out for w in ("alergias", "cefalea", "control")), out
+
+
+def test_the_damaged_subject_also_hides_the_intact_words_elsewhere():
+    out = _out("Se adjuntan antecedentes. Marta R0jas no presenta alergias.\nLlamar a Marta mañana.")
+    assert "Marta" not in out, out
+
+
+@pytest.mark.parametrize("text", [
+    "Diabetes Tipo1 presenta buen control.", "Hemoglobina A1c presenta descenso.",
+    "Vitamina B12 presenta valores bajos.", "Covid19 Positivo presenta fiebre.",
+    "Cama 1 Sala 5 presenta fiebre.", "SpO2 98% presenta mejoría.",
+    "Marta R00jas no presenta alergias.",  # dos dígitos seguidos: no es un error de OCR de una letra
+])
+def test_clinical_text_with_digits_is_not_taken_as_a_damaged_name(text):
+    assert _out(text) == text

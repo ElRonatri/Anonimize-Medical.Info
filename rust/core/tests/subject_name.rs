@@ -36,3 +36,27 @@ fn clinical_subjects_are_kept() {
         assert!(two_pages("Sin datos.", s).trim_end().ends_with(s), "{s}");
     }
 }
+
+#[test]
+fn a_subject_name_damaged_by_ocr_is_hidden_but_clinical_digits_are_not_names() {
+    for (text, leak) in [
+        ("Se adjuntan antecedentes. Marta R0jas no presenta alergias conocidas.", "R0jas"),
+        ("Evolución. Ro5a Tapia refiere cefalea leve.", "Ro5a"),
+        ("Control. Pedro Mu8oz Díaz acude a control.", "Mu8oz"),
+    ] {
+        let o = two_pages(text, "Sin otros hallazgos.");
+        assert!(!o.contains(leak), "{o}");
+    }
+    let o = two_pages("Se adjuntan antecedentes. Marta R0jas no presenta alergias.", "Llamar a Marta mañana.");
+    assert!(!o.contains("Marta"), "{o}");
+    for text in [
+        "Diabetes Tipo1 presenta buen control.",
+        "Hemoglobina A1c presenta descenso.",
+        "Vitamina B12 presenta valores bajos.",
+        "Covid19 Positivo presenta fiebre.",
+        "Marta R00jas no presenta alergias.",
+    ] {
+        let o = two_pages(text, "Sin otros hallazgos.");
+        assert!(o.contains(text), "{o}");
+    }
+}

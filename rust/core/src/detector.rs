@@ -835,7 +835,27 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
     }
     for caps in rules::SUBJECT_PERSON_RE.captures_iter(text).map_while(Result::ok) {
         let found = caps.name("name").unwrap();
-        let tokens: Vec<String> = parse_name(found.as_str()).iter().map(|t| norm(t)).collect();
+        let raw = found.as_str();
+        // «Marta R0jas»: se valida como «Marta Rojas»; un dígito confundido por palabra, como máximo.
+        let clean = rules::OCR_DIGIT_RE
+            .replace_all(raw, |c: &fancy_regex::Captures| match &c[0] {
+                "0" => "o",
+                "1" => "l",
+                "5" => "s",
+                _ => "b",
+            })
+            .into_owned();
+        let damaged = clean != raw;
+        let digits_in = |w: &str| rules::OCR_DIGIT_RE.find_iter(w).map_while(Result::ok).count();
+        if damaged
+            && raw.split_whitespace().any(|w| {
+                let (n, len) = (digits_in(w), w.chars().count());
+                n > 1 || (n > 0 && (len < 4 || len - n < 3))
+            })
+        {
+            continue; // «A1c», «R00jas»: no es una letra confundida en un nombre
+        }
+        let tokens: Vec<String> = parse_name(&clean).iter().map(|t| norm(t)).collect();
         if tokens.len() < 2
             || tokens.iter().any(|t| {
                 CONTEXT_REJECTS.contains(t) || NON_NAME_NORM.contains(t) || SUBJECT_NOT_NAME.contains(&t.as_str())
@@ -844,10 +864,18 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
         {
             continue;
         }
-        let name = found.as_str();
-        let sig = sig_of(name);
+        let sig = sig_of(&clean);
         if !sig.is_empty() && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2) {
-            knowledge.add_name("PERSON", name);
+            if damaged {
+                // La forma dañada se oculta tal cual; las palabras intactas, como nombre en todo el documento.
+                knowledge.add_value("PERSON", raw, None);
+                let intact: Vec<&str> = raw.split_whitespace().filter(|w| digits_in(w) == 0).collect();
+                if !intact.is_empty() {
+                    knowledge.add_name("PERSON", &intact.join(" "));
+                }
+            } else {
+                knowledge.add_name("PERSON", raw);
+            }
         }
     }
     // Persona tras un contexto fuerte (familiar, acompañante, contacto de emergencia...), con o
