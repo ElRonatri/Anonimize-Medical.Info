@@ -853,3 +853,12 @@ fn anonymized(text: &str) -> String {
     let doc = Document { name: "nota.txt".into(), pages: vec![page], ..Default::default() };
     anonymize_document(&doc, &Options::from_value(&json!({"region": "CL"})))["text"].as_str().unwrap().to_string()
 }
+
+#[test]
+fn an_honorific_before_a_line_break_still_marks_a_person() {
+    // como Python: «$» aceptaba un salto final solo en Python (paridad mut-6735)
+    use anonimizer_core::guard::{scan, verdict};
+    for text in ["El Sr.\nWanjiru Kamau evoluciona bien.", "El Sr. \nWanjiru Kamau evoluciona bien.", "Sr. Wanjiru Kamau evoluciona bien."] {
+        assert_eq!(verdict(&scan(text, None, "text", &[])), "block", "{text:?}");
+    }
+}

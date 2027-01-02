@@ -234,7 +234,7 @@ static ID_AFTER_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 static PATIENT_BEFORE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    rx(r"(?i)(?:\b(?:la|el|al|del)[ \t]+paciente|\bsr\.?|\bsra\.?|\bdon|\bdoña)[ \t]+$")
+    rx(r"(?i)(?:\b(?:la|el|al|del)[ \t]+paciente|\bsr\.?|\bsra\.?|\bdon|\bdoña)(?:[ \t]+|[ \t]*\n[ \t]*)\z")
 });
 
 // Revisión de Claude sobre f4e6f21: un error de una regla (p. ej., límite de retrocesos) no puede

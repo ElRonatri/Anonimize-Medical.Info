@@ -974,3 +974,9 @@ def test_clinical_values_after_a_street_prefix_are_kept(fragment, token):
 def test_a_street_with_a_common_name_and_a_bare_number_is_sent_to_review():
     assert guard.verdict(guard.scan("- **DOMICILIO:** AV.\n\nColón 1234")) == "review"
     assert guard.verdict(guard.scan("- **DOMICILIO:** AV.\n\n21 de Mayo 2024")) != "block"
+
+
+@pytest.mark.parametrize("text", ["El Sr.\nWanjiru Kamau evoluciona bien.", "El Sr. \nWanjiru Kamau evoluciona bien.",
+                                  "Sr. Wanjiru Kamau evoluciona bien."])
+def test_an_honorific_before_a_line_break_still_marks_a_person(text):
+    assert guard.verdict(guard.scan(text)) == "block"

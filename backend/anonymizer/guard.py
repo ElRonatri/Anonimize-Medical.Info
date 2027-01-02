@@ -685,7 +685,10 @@ reflejo fenómeno ley técnica método criterios clasificación índice score pu
 _ID_AFTER_RE = re.compile(
     r"^[ \t]*[,.(\-–]?[ \t]*(?:r\.?[ \t]?u\.?[ \t]?[tn]\b|c[ée]dula|c\.i\.|dni|\d{1,2}\.?\d{3}\.?\d{3}-?[\dkK])",
     re.IGNORECASE)
-_PATIENT_BEFORE_RE = re.compile(r"(?i)(?:\b(?:la|el|al|del)[ \t]+paciente|\bsr\.?|\bsra\.?|\bdon|\bdoña)[ \t]+$")
+# «Sr.» y el nombre en la línea siguiente también cuenta; «\\Z» y no «$», que en Python acepta un salto
+# final y en Rust no (misma regla en `guard.rs`).
+_PATIENT_BEFORE_RE = re.compile(
+    r"(?i)(?:\b(?:la|el|al|del)[ \t]+paciente|\bsr\.?|\bsra\.?|\bdon|\bdoña)(?:[ \t]+|[ \t]*\n[ \t]*)\Z")
 
 
 def _capitalized_names(c: _Collector, text: str) -> None:
