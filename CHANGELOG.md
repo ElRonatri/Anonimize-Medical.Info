@@ -9,6 +9,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Agregado
 
+- Direcciones y valores con «Nº», «2ª» o «₂» se ocultan: antes el patrón de búsqueda usaba la forma normalizada («no 1234») y la dirección completa quedaba a la vista.
 - NER local (prueba de concepto): `scripts/eval_ner_fuzz.py` compara reglas con reglas + NER
   sobre el corpus con variaciones. Resultados en `docs/ner-local.md`. La pasada NER descarta
   frases clínicas («Bloqueo de Rama Derecha», «Maniobra de Valsalva») sin tocar el léxico de

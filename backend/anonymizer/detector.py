@@ -75,18 +75,30 @@ _EQUIV = {"a": "aáàäâ", "e": "eéèëê", "i": "iíìïî", "o": "oóòöô"
           "n": "nñ", "c": "cç"}
 
 
+def _norm_char_pattern(ch: str) -> str:
+    if ch in _EQUIV:
+        return f"[{_EQUIV[ch]}]"
+    if ch in "/.-":
+        return r"[/.\-]"
+    return re.escape(ch)
+
+
 def fuzzy_text_pattern(value: str, space: str = r"\s+") -> str:
-    """Regex que ignora tildes, mayúsculas y diferencias de espacios."""
+    """Regex que ignora tildes, mayúsculas y diferencias de espacios.
+
+    Un carácter de compatibilidad («º», «ª», «₂», «²») se busca tal cual o en su forma normalizada:
+    «Los Aromos Nº 1234» se normaliza a «no 1234», que no aparece en el texto original."""
     out = []
-    for ch in norm(value):
-        if ch == " ":
+    words = value.split()
+    for i, word in enumerate(words):
+        if i:
             out.append(space)
-        elif ch in _EQUIV:
-            out.append(f"[{_EQUIV[ch]}]")
-        elif ch in "/.-":
-            out.append(r"[/.\-]")
-        else:
-            out.append(re.escape(ch))
+        for c in word:
+            n = norm(c)
+            if unicodedata.normalize("NFKD", c) != unicodedata.normalize("NFD", c):
+                out.append(f"(?:{re.escape(c)}|{''.join(_norm_char_pattern(x) for x in n if x != ' ')})")
+            else:
+                out.extend(_norm_char_pattern(x) for x in n)
     return "".join(out)
 
 
