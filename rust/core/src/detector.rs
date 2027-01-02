@@ -686,6 +686,13 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
             if rule.kind == "name" {
                 name_spans.push((m.end(), span_end));
             }
+            if rule.kind == "address" && span_end == line_end {
+                // el resto de la misma línea tras un hueco, «|», «;» o « - » (revisión de Codex 8bb6657)
+                let after = rest.find(value.as_str()).map_or(rest.len(), |i| i + value.len());
+                for part in same_line_parts(&rest[after..]) {
+                    sink(rule, &part);
+                }
+            }
             if rule.kind == "address" && line_end < length {
                 // «Domicilio: Av.» / «Av. Pedro» + salto (y hasta dos líneas en blanco): la dirección sigue
                 // abajo, sólo si la línea parece una dirección, nunca otro campo ni un valor clínico (como Python)
@@ -817,6 +824,64 @@ fn address_signal(v: &str) -> bool {
         || UNIT_LINE_RE.is_match(v).unwrap_or(false)
 }
 const CONT_PARTICLES: &[&str] = &["de", "del", "la", "las", "los", "el", "y"];
+
+// Resto de la línea de un domicilio cortado por un separador: unidad con número o letra, código postal o
+// comuna con mayúscula. Se detiene en el primer tramo que no lo sea (como Python).
+static TAIL_SEP_RE: LazyLock<Regex> =
+    LazyLock::new(|| crate::rx::fancy(r"(?:[ \t]*[|;,][ \t]*|[ \t]+[-–][ \t]+|[ \t]+)").expect("regex"));
+static TAIL_PART_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|interior|int",
+        r"|unidad|parcela|lote|sitio|condominio)\.?(?![^\W\d_])[ \t]*[=:#]?[ \t]*",
+        r"(?:(?i:n[°º])\.?[ \t]*)?(?:[A-Za-z]?\d{1,5}[A-Za-z]?|[A-Z])(?![\w])",
+        r"|(?i:c\.?[ \t]?p\.?|c[oó]digo[ \t]+postal)(?![^\W\d_])[ \t]*[=:#]?[ \t]*\d{3,8}(?![\w])"
+    ))
+    .expect("regex")
+});
+static TAIL_COMMUNE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"[A-ZÁÉÍÓÚÑ][^\W\d_]+(?:[ \t]+(?:de|del|la|las|los|el|y|[A-ZÁÉÍÓÚÑ][^\W\d_]+)){0,3}",
+        r"(?=[ \t]*(?:$|[|;,]|[ \t]-[ \t]|[ \t]{2}|\t))"
+    ))
+    .expect("regex")
+});
+const TAIL_NOT_COMMUNE: &[&str] = &["sin", "con", "no", "por", "en", "para", "se", "muy", "bajo", "sobre"];
+
+fn at(re: &Regex, text: &str, pos: usize) -> Option<(usize, usize)> {
+    re.find_from_pos(text, pos).ok().flatten().filter(|m| m.start() == pos).map(|m| (m.start(), m.end()))
+}
+
+fn same_line_parts(tail: &str) -> Vec<String> {
+    let mut parts = vec![];
+    let mut pos = 0;
+    while pos < tail.len() {
+        let Some((_, start)) = at(&TAIL_SEP_RE, tail, pos) else { break };
+        let end = match at(&TAIL_PART_RE, tail, start) {
+            Some((_, e)) => e,
+            None => {
+                let Some((_, e)) = at(&TAIL_COMMUNE_RE, tail, start) else { break };
+                let raw: Vec<&str> = tail[start..e].split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+                let words: Vec<String> =
+                    raw.iter().map(|w| norm(w)).filter(|w| !CONT_PARTICLES.contains(&w.as_str())).collect();
+                // ninguna palabra clínica o común («Sin Alergias»); una sigla sola no es comuna («HTA»)
+                let acronym = raw.len() == 1
+                    && raw[0].chars().any(char::is_uppercase)
+                    && !raw[0].chars().any(char::is_lowercase);
+                if words.is_empty()
+                    || TAIL_NOT_COMMUNE.contains(&norm(raw[0]).as_str())
+                    || words.iter().any(|w| CONTEXT_REJECTS.contains(w) || NON_NAME_NORM.contains(w))
+                    || acronym
+                {
+                    break;
+                }
+                e
+            }
+        };
+        parts.push(tail[start..end].to_string());
+        pos = end;
+    }
+    parts
+}
 
 /// «sure»: parece el resto de una dirección (palabras y número); «maybe»: sólo palabras (como Python).
 fn continuation_kind(line: &str) -> Option<&'static str> {

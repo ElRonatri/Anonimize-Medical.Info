@@ -998,3 +998,47 @@ def test_a_bare_house_number_below_the_street_is_never_delivered():
     out = anonymize_document(load_text("DOMICILIO : AV.\nLos Aromos\n2345", "x.txt"), {"region": "CL"})["text"]
     assert "Aromos" not in out
     assert guard.verdict(guard.scan(out)) == "block", out
+
+
+# El resto de la misma línea tras un hueco, una tabulación, «|», «;» o « - » (revisión de Codex 8bb6657).
+SAME_LINE_PARTS = [
+    ("    Interior=403", "403"), ("    Depto 503", "503"), ("\tCP 7500000", "7500000"), ("    Piso 4", "Piso 4"),
+    ("  |  Depto 12", "Depto 12"), (" ; Block 3", "Block 3"), ("    Código postal=7500000", "7500000"),
+    ("    Unidad=905", "905"), ("    Interior 403", "403"), ("    Of. 1203", "1203"), (" - Depto 12", "Depto 12"),
+    ("    Torre B", "Torre B"), ("    Casa 14", "Casa 14"), ("    C.P. 7500000", "7500000"),
+    ("    Código postal 7500000", "7500000"), ("    Depto 12    Providencia", "Providencia"),
+]
+SAME_LINE_CLINICAL = ["    Hb=13.2", "    PA 120/80 mmHg", "    Glucosa 92 mg/dL", "    Control en 3 días",
+                      "    HTA", "    Sin Alergias", "    Na+=139", "    T° 37,2", "    Metformina 850 mg",
+                      "    Cama 4", "    Piso pélvico", "    Int. Quirúrgica"]
+
+
+def _same_line(tail: str) -> str:
+    return "Nombre: Ana Pérez\nDomicilio: Los Aromos 2345" + tail + "\nPA 120/80 mmHg\nDiagnóstico: HTA"
+
+
+@pytest.mark.parametrize("tail,token", SAME_LINE_PARTS)
+def test_the_rest_of_the_address_line_is_hidden_by_the_first_layer(tail, token):
+    out = anonymize_document(load_text(_same_line(tail), "x.txt"), {"region": "CL"})["text"]
+    assert token not in out, out
+    assert "PA 120/80 mmHg" in out and "HTA" in out
+
+
+@pytest.mark.parametrize("tail,token", [p for p in SAME_LINE_PARTS if "Providencia" not in p[1]])
+def test_the_rest_of_the_address_line_left_visible_is_stopped_by_the_second_layer(tail, token):
+    # control: la salida con sólo la calle oculta
+    text = "Domicilio: [DIRECCION_1]" + tail + "\nPA 120/80 mmHg"
+    assert token in text
+    assert guard.verdict(guard.scan(text)) == "block", text
+
+
+def test_a_commune_left_on_the_address_line_is_sent_to_review():
+    assert guard.verdict(guard.scan("Domicilio: [DIRECCION_1]    Providencia\nPA 120/80 mmHg")) == "review"
+    assert guard.verdict(guard.scan("Domicilio: [DIRECCION_1] | Depto 12 | Providencia")) == "block"
+
+
+@pytest.mark.parametrize("tail", SAME_LINE_CLINICAL)
+def test_clinical_values_on_the_address_line_are_kept(tail):
+    out = anonymize_document(load_text(_same_line(tail), "x.txt"), {"region": "CL"})["text"]
+    assert tail.strip() in out, out
+    assert guard.verdict(guard.scan("Domicilio: [DIRECCION_1]" + tail)) == "pass"

@@ -188,9 +188,11 @@ def _labeled(c: _Collector, text: str) -> None:
         # se recorta en el siguiente campo ("Nombre: X   RUT: Y", "Paciente: X · RUT: Y")
         value = re.split(r"[ \t]{3,}|\t|[ \t]+[·•;*:|][ \t]+|[ \t]+-[ \t]+(?=[\w ]{1,30}:)|\*\*", value)[0]
         if PLACEHOLDER_RE.match(value.lstrip()):
-            if any(rx.match(label) for rx, cat in _LABEL_CATS if cat == "ADDRESS") \
-                    and not _ndigits(PLACEHOLDER_RE.sub("", value)):
-                _address_continuation(c, text, m.end("value"), label)  # «[DIRECCION_1]» + resto abajo
+            if any(rx.match(label) for rx, cat in _LABEL_CATS if cat == "ADDRESS"):
+                # «[DIRECCION_1]    Interior=403»: el resto de la misma línea (revisión de Codex 8bb6657)
+                _address_same_line(c, text, m.start("value"), label)
+                if not _ndigits(PLACEHOLDER_RE.sub("", value)):
+                    _address_continuation(c, text, m.end("value"), label)  # «[DIRECCION_1]» + resto abajo
             continue  # el valor ya está oculto; lo que sigue es otro campo o ruido del OCR
         nxt = _NEXT_FIELD_RE.search(value)
         if nxt:
@@ -305,6 +307,49 @@ def _address_continuation(c: _Collector, text: str, pos: int, label: str) -> Non
         return
     c.add("ADDRESS", f"label:{_plain(label)}", severity, m.start("value"), m.start("value") + len(value))
     _address_unit_line(c, text, m.end("value"), label, house=not digits)
+
+
+# Partes de la vivienda en la misma línea, después del domicilio ya oculto y de un separador (hueco,
+# tabulación, «|», «;», «,», « - »). Criterio propio del verificador: unidad con número o letra y código
+# postal, críticos; palabras con mayúscula (la comuna), a revisar. Se detiene en el primer tramo que no
+# lo sea («PA 120/80», «Hb=13.2», otro campo).
+_SAME_LINE_SEP_RE = re.compile(r"[ \t]*(?:[|;,·][ \t]*|[-–][ \t]+)?")
+_SAME_LINE_UNIT_RE = re.compile(
+    r"(?:depto|dpto|departamento|dep|block|blk|bl|torre|casa|piso|of|oficina|local|interior|int|unidad|parcela"
+    r"|lote|sitio|condominio|manzana|mz)\.?(?![^\W\d_])[ \t]*[=:#°º]?[ \t]*(?:n[°º]\.?[ \t]*)?"
+    r"(?:[a-z]?\d{1,6}[a-z]?|[a-z](?![\w]))"
+    r"|(?:c\.?[ \t]?p\.?|c[oó]d(?:igo)?\.?[ \t]+postal|zip)(?![^\W\d_])[ \t]*[=:#]?[ \t]*\d{3,8}(?!\d)",
+    re.IGNORECASE)
+_SAME_LINE_WORDS_RE = re.compile(rf"[{_UP}][{_L}]+(?:[ \t]+(?:de|del|la|las|los|el|y|[{_UP}][{_L}]+)){{0,3}}")
+
+
+def _address_same_line(c: _Collector, text: str, pos: int, label: str) -> None:
+    end = text.find("\n", pos)
+    end = len(text) if end < 0 else end
+    p = PLACEHOLDER_RE.match(text, pos + len(text[pos:end]) - len(text[pos:end].lstrip()))
+    if not p:
+        return
+    pos = p.end()
+    while pos < end:
+        sep = _SAME_LINE_SEP_RE.match(text, pos, end)
+        start = sep.end() if sep else pos
+        if start == pos and pos < end and not text[pos].isspace() or start >= end:
+            return
+        unit = _SAME_LINE_UNIT_RE.match(text, start, end)
+        if unit:
+            c.add("ADDRESS", f"label:{_plain(label)}", CRITICAL, start, unit.end())
+            pos = unit.end()
+            continue
+        words = _SAME_LINE_WORDS_RE.match(text, start, end)
+        after = text[words.end():end] if words else ""
+        plain = [_plain(w) for w in _WORD_RE.findall(words.group(0))] if words else []
+        # la comuna termina el tramo: fin de línea u otro separador; nunca «PA 120/80» ni «Comuna:»
+        if not words or not re.match(r"[ \t]*$|[ \t]*[|;,·]|[ \t]+[-–][ \t]|[ \t]{2}|\t", after) \
+                or any(w in _COMMON or w in _CLINICAL for w in plain if w not in _CONT_PARTICLES) \
+                or len(plain) == 1 and len(words.group(0)) <= 4 and words.group(0).isupper():  # sigla: «HTA»
+            return
+        c.add("ADDRESS", f"label:{_plain(label)}", REVIEW, start, words.end())
+        pos = words.end()
 
 
 def _house_start(value: str) -> bool:

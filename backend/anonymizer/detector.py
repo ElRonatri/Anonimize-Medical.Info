@@ -499,6 +499,11 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
             _register_value(knowledge, rule, value)
             if rule.kind == "name":
                 name_spans.append((m.end(), span_end))
+            if rule.kind == "address" and span_end == line_end:
+                # el resto de la misma línea tras un hueco, «|», «;» o « - »: «Interior=403», «CP 7500000»,
+                # «Depto 12», la comuna (revisión de Codex 8bb6657)
+                for part in _same_line_parts(rest[rest.find(value) + len(value):]):
+                    _register_value(knowledge, rule, part)
             if rule.kind == "address" and line_end < length:
                 # «Domicilio: Av.» / «Domicilio: Av. Pedro» + salto (y hasta dos líneas en blanco): la
                 # dirección sigue abajo. Sólo si la línea parece una dirección: nunca otro campo
@@ -579,6 +584,45 @@ def _house_part(line: str) -> str | None:
 
 
 _CONT_PARTICLES = frozenset({"de", "del", "la", "las", "los", "el", "y"})
+
+# Resto de la línea de un domicilio cortado por un separador: cada tramo que sea parte de la vivienda
+# (unidad con número o letra, código postal, comuna con mayúscula). Se detiene en el primer tramo que
+# no lo sea (otro campo, un resultado, un signo vital). Igual en `rust/core/src/detector.rs`.
+_TAIL_SEP_RE = re.compile(r"(?:[ \t]*[|;,][ \t]*|[ \t]+[-–][ \t]+|[ \t]+)")
+_TAIL_PART_RE = re.compile(
+    r"(?i:" + _UNIT_WORDS + r"|unidad|parcela|lote|sitio|condominio)\.?(?![^\W\d_])[ \t]*[=:#]?[ \t]*"
+    r"(?:(?i:n[°º])\.?[ \t]*)?(?:[A-Za-z]?\d{1,5}[A-Za-z]?|[A-Z])(?![\w])"
+    r"|(?i:c\.?[ \t]?p\.?|c[oó]digo[ \t]+postal)(?![^\W\d_])[ \t]*[=:#]?[ \t]*\d{3,8}(?![\w])")
+_TAIL_COMMUNE_RE = re.compile(
+    r"[A-ZÁÉÍÓÚÑ][^\W\d_]+(?:[ \t]+(?:de|del|la|las|los|el|y|[A-ZÁÉÍÓÚÑ][^\W\d_]+)){0,3}"
+    r"(?=[ \t]*(?:$|[|;,]|[ \t]-[ \t]|[ \t]{2}|\t))")
+
+_TAIL_NOT_COMMUNE = frozenset({"sin", "con", "no", "por", "en", "para", "se", "muy", "bajo", "sobre"})
+
+
+def _same_line_parts(tail: str) -> list[str]:
+    parts: list[str] = []
+    pos = 0
+    while pos < len(tail):
+        sep = _TAIL_SEP_RE.match(tail, pos)
+        if not sep:
+            break
+        start = sep.end()
+        m = _TAIL_PART_RE.match(tail, start)
+        if not m:
+            c = _TAIL_COMMUNE_RE.match(tail, start)
+            raw = re.findall(r"[^\W\d_]+", c.group(0)) if c else []
+            words = [norm(w) for w in raw if norm(w) not in _CONT_PARTICLES]
+            # ninguna palabra clínica o común («Sin Alergias»); una sigla sola no es comuna («HTA»)
+            if not words or norm(raw[0]) in _TAIL_NOT_COMMUNE \
+                    or any(w in _context_rejects() or w in _NON_NAME_NORM for w in words) \
+                    or len(raw) == 1 and raw[0].isupper():
+                break
+            m = c
+        assert m is not None
+        parts.append(m.group(0))
+        pos = m.end()
+    return parts
 
 
 def _address_signal(v: str) -> bool:
