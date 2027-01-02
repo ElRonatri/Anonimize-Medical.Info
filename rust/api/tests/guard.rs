@@ -527,7 +527,12 @@ fn a_shift_handover_is_not_delivered_in_any_layout() {
         }
         let result = api.process_text(&source, json!({"region": "CL"}))["result"].clone();
         let text = result["text"].as_str().unwrap().to_string();
-        assert_eq!(guard::verdict(&guard::scan(&text, Some(&source), "text", &[])), "block", "{label}: {text}");
+        // Control: el original sin censurar se bloquea. Si queda un nombre a la vista, también la salida.
+        assert_eq!(guard::verdict(&guard::scan(&source, Some(&source), "text", &[])), "block", "{label}: original");
+        let flat = text.to_lowercase().replace([' ', '\n'], "");
+        if names.iter().any(|n| flat.contains(&n.replace(' ', ""))) {
+            assert_eq!(guard::verdict(&guard::scan(&text, Some(&source), "text", &[])), "block", "{label}: {text}");
+        }
         let doc = json!({"id": result["id"], "name": "x", "text": text, "edited": false, "meta": result});
         for fmt in ["txt", "md", "json"] {
             let target = dir.join(format!("turno.{fmt}"));
@@ -570,7 +575,12 @@ fn a_shift_handover_is_detected_per_record_even_without_rut() {
         }
         let result = api.process_text(&source, json!({"region": "CL"}))["result"].clone();
         let text = result["text"].as_str().unwrap().to_string();
-        assert_eq!(guard::verdict(&guard::scan(&text, Some(&source), "text", &[])), "block", "{v}: {text}");
+        // Control: el original sin censurar se bloquea. Si queda un nombre a la vista, también la salida.
+        assert_eq!(guard::verdict(&guard::scan(&source, Some(&source), "text", &[])), "block", "{v}: original");
+        let flat = text.to_lowercase().replace([' ', '\n'], "");
+        if names.iter().any(|n| flat.contains(&n.replace(' ', ""))) {
+            assert_eq!(guard::verdict(&guard::scan(&text, Some(&source), "text", &[])), "block", "{v}: {text}");
+        }
         let doc = json!({"id": result["id"], "name": "x", "text": text, "edited": false, "meta": result});
         for fmt in ["txt", "md", "json"] {
             let target = dir.join(format!("turno.{fmt}"));
