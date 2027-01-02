@@ -471,6 +471,13 @@ def _signature_names(text: str) -> list[str]:
     return names
 
 
+def _dash_mid_line(text: str, m: re.Match[str]) -> bool:
+    """La etiqueta termina en « - » y no abre la línea: no es un campo («epicrisis paciente - …»)."""
+    if not m.group(0).rstrip().endswith(("-", "–")):
+        return False
+    return bool(text[text.rfind("\n", 0, m.start()) + 1:m.start()].strip(" \t*#>-•"))
+
+
 def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tuple[int, int]]:
     """Una sola pasada (regex combinada y precompilada) sobre el texto completo en minúsculas.
 
@@ -488,6 +495,8 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
     for m in regex.finditer(lowered):
         group = m.lastgroup or "r0"  # siempre hay un grupo con nombre (r0, r1, ...)
         rule = active[int(group[1:])]
+        if rule.colon_required and _dash_mid_line(text, m):
+            continue
         if rule.kind == "name" and rule.category != "PROFESSIONAL" and \
                 any(a <= m.start() < b for a, b in signatures):
             # "Nombre: Pedro Salinas" + "Médico Cirujano" en la línea siguiente: es quien firma.
@@ -712,6 +721,10 @@ def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> 
             # en minúscula o con un parentesco delante ("Contacto: hermano jürgen müller"): igual
             # que tras un contexto de persona
             knowledge.add_value(rule.category, loose)
+            if given := _comma_given_names(value, loose):
+                # «paciente: díaz quispe, paula»: el nombre de pila tras la coma (fuzz, minúsculas)
+                knowledge.add_value(rule.category, given[0])
+                loose = f"{loose} {given[1]}"
             value = _capitalized(loose)
         knowledge.add_name(rule.category, value)
     elif kind == "date":
@@ -816,6 +829,47 @@ def _capitalized(name: str) -> str:
     return " ".join(t if norm(t) in _CONTEXT_PARTICLES else t[:1].upper() + t[1:] for t in name.split())
 
 
+# Terminaciones de adjetivos clínicos habituales («diabetico», «consciente», «orientada», «afebril»):
+# tras la coma no se toman como nombre de pila, para no ocultar el estado del paciente.
+_CLINICAL_ADJ_RE = re.compile(r"(?:ic[oa]|ad[oa]|id[oa]|ente|il|os[oa]|iv[oa]|dor[a]?|ant[e])s?$")
+
+
+# Forma de término clínico (procedimiento, inflamación, estado): «colecistectomía», «apendicitis»,
+# «postoperado». En un listado de camas, el campo con una de estas palabras no es un nombre.
+_CLINICAL_WORD_RE = re.compile(
+    r"(?:ectomia|tomia|stomia|plastia|scopia|grafia|itis|osis|emia|algia|patia|operad[oa]s?)$|^post|^pre$")
+
+
+_BED_FIELD_END_RE = re.compile(rf"[ \t]*[,.(\-–]?[ \t]*(?:{rules._ID_WORDS})(?![\w])|\.[ \t]+\S")
+
+
+def _comma_given_names(value: str, loose: str) -> tuple[str, str] | None:
+    """«díaz quispe, paula»: apellidos de un nombre rotulado, coma y nombre de pila, en minúscula.
+
+    Devuelve (texto tal cual desde los apellidos hasta el nombre de pila, nombre de pila) o None. Como
+    en `parse_name`, hasta tres palabras antes de la coma; después, una o dos palabras que terminan el
+    campo (fin de línea o separador) y no son términos clínicos ni palabras comunes.
+    """
+    words = loose.split()
+    if len(words) > 3:
+        return None
+    m = re.search(r"[ \t]+".join(map(re.escape, words)) + r"[ \t]*,[ \t]*", value)
+    if not m:
+        return None
+    tail = re.match(r"([^\W\d_]{2,})(?:[ \t]+([^\W\d_]{2,}))?[ \t]*(?=$|\n|[|;\t]|[ \t]{2,})", value[m.end():])
+    if not tail:
+        return None
+    rejects = _context_rejects()
+    given = [w for w in tail.groups() if w]
+    for w in given:
+        key = norm(w)
+        if (key in rejects or key in _CONTEXT_PARTICLES or key in rules.PERSON_CONTEXT_STOP
+                or key in rules.PERSON_CONTEXT_LEAD or w.lower() in rules.NON_NAME_WORDS
+                or key in rules.NON_NAME_WORDS or _CLINICAL_ADJ_RE.search(key)):
+            return None
+    return value[m.start():m.end() + tail.end()].rstrip(), " ".join(given)
+
+
 def _context_person_name(rest: str) -> str:
     """Nombre tras un contexto de persona (PERSON_CONTEXT_RE), con o sin mayúsculas; "" si no hay.
 
@@ -906,6 +960,32 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
         if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
             knowledge.add_value("PERSON", name)
             knowledge.add_name("PERSON", fixed)
+
+    # Listado de camas: el campo tras «Cama N:» es el paciente si tiene forma de nombre (dos palabras o
+    # más sin términos clínicos, como tras un contexto de persona; «Cama 3: paciente estable» no).
+    for m in rules.BED_ROSTER_RE.finditer(text):
+        line_end = text.find("\n", m.end())
+        rest = text[m.end():line_end if line_end >= 0 else len(text)]
+        # el campo: hasta un separador, la etiqueta siguiente («. Dg:») o el documento («, RUT …»)
+        field = _cut_value(rest)
+        if cut := _BED_FIELD_END_RE.search(field):
+            field = field[:cut.start()]
+        field = field.rstrip(" \t,.;")
+        rejects = _context_rejects()
+        if any(norm(w.strip(".,;:()")) in rejects or _CLINICAL_WORD_RE.search(norm(w.strip(".,;:()")))
+               for w in field.split()):
+            continue  # «Cama 7: Post operado colecistectomía»: un término clínico en el campo
+        name = _context_person_name(field)
+        if not name or any(a <= m.end() < b for a, b in labeled_names):
+            continue
+        raw = name
+        if given := _comma_given_names(field, name):
+            raw, name = given[0], f"{name} {given[1]}"
+        fixed = _capitalized(name)
+        sig = {norm(t) for t in parse_name(fixed) if _significant(t)}
+        if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
+            knowledge.add_value("PATIENT", raw)
+            knowledge.add_name("PATIENT", fixed)
 
     if identifiers.resolver_region(opts.region) is not None:
         for hit in identifiers.contextuales(text):

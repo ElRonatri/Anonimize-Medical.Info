@@ -36,7 +36,7 @@ pub const NON_NAME_WORDS: &[&str] = &[
     "firma", "timbre", "edad:", "peso", "talla", "estado", "civil", "soltero", "soltera", "casado",
     "casada", "viudo", "viuda", "divorciado", "divorciada", "ocupación", "nacionalidad", "chilena",
     "chileno", "examen", "exámenes", "resultado", "resultados", "informe", "epicrisis", "ingreso",
-    "egreso", "alta", "unidad", "hospital", "clínico", "desconocido", "ninguno", "ninguna",
+    "egreso", "alta", "unidad", "hospital", "clínico", "desconocido", "ninguno", "ninguna", "sin",
     "anónimo", "anonimo", "n/a", "na", "s/i", "si", "sí",
     // descriptores clínicos que pueden ir con mayúscula tras «Paciente» ("Paciente Diabético Tipo 2")
     "diabético", "diabética", "hipertenso", "hipertensa", "tipo", "crónico", "crónica", "portador",
@@ -201,7 +201,8 @@ pub const LABEL_RULES: &[LabelRule] = &[
 pub const NUMBER_MARK: &str = r"(?:\s*(?:n[°º]|no\.|nro\.?|núm\.?|num\.?|#))?";
 
 pub fn sep_required() -> String {
-    format!(r"{NUMBER_MARK}\s*(?:[:：=](?:\s*\|)?|\|)\s*")
+    // « - » también separa si la etiqueta abre la línea (como Python; ver `extract_labeled`)
+    format!(r"{NUMBER_MARK}\s*(?:[:：=](?:\s*\|)?|\||(?<=[ \t])[-–](?=[ \t]))\s*")
 }
 
 pub fn sep_optional() -> String {
@@ -466,6 +467,14 @@ const ID_WORDS: &str = r"R[Uu][TtNn]|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I
 
 /// Contexto fuerte de una persona que no es el profesional (`PERSON_CONTEXT_RE` de Python): tras
 /// él, el detector toma el nombre aunque esté en minúscula o no sea conocido.
+/// Listado de camas («Cama 1: Diaz Cortes, Sebastian | J18.9»): como Python `BED_ROSTER_RE`.
+pub static BED_ROSTER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?im)^[ \t]*(?:[-*•][ \t]*)?(?:cama|box|camilla)[ \t]*(?:n[°º]?\.?[ \t]*)?\d{1,3}[a-z]?[ \t]*[:.)\-–][ \t]*")
+});
+/// Fin del campo de un listado de camas: el documento («, RUT …») o una frase nueva («. Dg:»).
+pub static BED_FIELD_END_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"[ \t]*[,.(\-–]?[ \t]*(?:{ID_WORDS})(?![\w])|\.[ \t]+\S")));
+
 pub static PERSON_CONTEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
         r"(?<![\w])(?i:",
