@@ -2,6 +2,25 @@ ESTADO: NO_FUSIONAR
 
 # Revisión acumulativa · sesión 2 de enero de 2027
 
+## Ronda 2 · Clínica y domicilios
+
+Corte 08:52 UTC. 15 PR sin conflicto con su base. #21 incorpora 614cd5c. El CI de #21 falló en Python 3.13 (run 53273329621, log denegado). #29 continúa sin checks y #38 aún en curso al consultar. El resto tiene diez éxitos y dos omisiones. Las secciones de cada PR dan el último estado. Las rondas anteriores son históricas.
+
+- [ ] rust/core/src/detector.rs:1 — P1 de integración. Conflicto al combinar #27 con #20, #21 o #29. Reconciliar el reconocimiento de ecuaciones con el límite del domicilio y repetir en ambos motores. También #29 con #26 o #27 en context_names.rs y con #26 en test_corpus_eval.py.
+
+[Batería reproducible](https://github.com/ElRonatri/Anonimize-Medical.Info/tree/a7a35a5/qa/integral). Domicilios de #21, entregas con fragmento / entregas totales en 770 intentos Python por versión, 122/316 en 0ddf418, 72/326 en 12c68ad y 0/344 en ff91b41. En #20 y #21 actuales, 361 bloqueos y 65 revisiones por rama. Solo se buscaron fragmentos anotados.
+
+Clínica, 246 entradas por rama. En #20 y #21 faltaron cadenas de control en 68 textos y en 352 de 836 archivos entregados de 1.230 intentos por rama. El recuento incluye cambios de representación. En #21 Rust faltaron 70 en texto y hubo dos diferencias de controles frente a Python. En #27 faltaron 27 en ambos, con paridad en los controles.
+
+- [ ] backend/anonymizer/rules.py:254 — P0 #20 614cd5c y #21 ff91b41. «Domicilio: Los Aromos 2345 Na+=139» se reduce al marcador de dirección, sin sodio, en TXT, MD, JSON, DOCX y PDF reconstruido de Python. #21 da verde y Rust devuelve pass sin el resultado. Separar el analito del domicilio antes de censurar y verificar conservación al exportar.
+- [ ] backend/anonymizer/rules.py:262 — P0 #27 ed625f6. Con «Domicilio: Los Aromos 2345 Cl-=103» ambos motores eliminan el cloruro en texto y Python lo pierde en TXT. Igual con HCO3-=24. Admitir y normalizar signos negativos ASCII y Unicode en la lista clínica, manteniendo protegido el domicilio.
+- [ ] backend/anonymizer/detector.py:98 — P0 #33 81e4165. «Domicilio: Los Aromos 2345 SpO₂=98%» pierde la saturación en ambos textos y TXT Python. main mantenía la saturación pero dejaba visible la calle. Exigir ambas propiedades antes de integrar.
+- [ ] backend/anonymizer/rebuild_pdf.py:124 — P1 preexistente, #21 ff91b41, Python. SpO₂=98% aislado se convierte en SpO?=98% en PDF reconstruido. Nueve de 41 controles aislados cambiaron en PDF. Usar fuente Unicode con mapa de extracción y verificar al reabrir.
+
+Pendiente la repetición completa con cobertura en Python 3.13 local.
+
+## Histórico de partida
+
 Base main 38e8a95. Ronda 1, 08:22 UTC. #29 sin checks y #35 con un check en curso al consultar. Los demás PR abiertos tienen diez éxitos y dos omisiones. Pruebas en Linux con datos sintéticos.
 
 - [x] CHANGELOG.md:10 — #21 incluye 5463550 del #20.
@@ -44,7 +63,7 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 
 ## PR #20 · Segunda capa de privacidad
 
-Última revisión: 5463550 frente a d36c9be. NO_FUSIONAR. También afecta a #21. Pasaron 470 pruebas locales del verificador.
+Última revisión: 614cd5c frente a 5463550. NO_FUSIONAR por pérdida clínica.
 
 - [x] backend/anonymizer/guard.py:243 — Corregida la línea vacía entre AV. y BRASIL 1234. Repetido en ambos motores.
 - [x] backend/anonymizer/detector.py:502 — Corregida la dirección partida tras AV. PEDRO en ambos motores.
@@ -56,7 +75,7 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 
 - [x] backend/anonymizer/detector.py:515 — Corregidas «2345, Depto 601, Providencia» y «2345, Providencia» en la tercera línea del domicilio. Verificado en los cinco formatos de Python y en el texto Rust de #21.
 - [x] backend/anonymizer/guard.py:253 — P0 resuelto para las variantes sin coma, con N° y con guion después de Los Aromos.
-- [ ] backend/anonymizer/rules.py:256 — P0 en #20 y #21. «Domicilio: Los Aromos 2345    Interior=403\nPA 120/80» deja visible Interior=403. Los cuatro espacios detienen el campo. También se reproducen fragmentos de Depto, CP y Piso. TXT, MD, JSON, DOCX y PDF reconstruido de Python entregan el dato. Rust #21 conserva el fragmento y devuelve pass. Examinar el resto de la misma línea tras huecos o tabulaciones y bloquear o enviar a revisión si parece parte de la vivienda. Mantener PA 120/80.
+- [x] backend/anonymizer/rules.py:256 — #20 y #21 ya impiden entregar Interior=403 después de cuatro espacios y los demás fragmentos del corpus en los cinco formatos Python.
 - [x] backend/anonymizer/detector.py:516 — P0 resuelto. «2345, Providencia Hb=13.2» conserva Hb en los dos motores del #21 y oculta el domicilio.
 
 - [x] backend/anonymizer/guard.py:358 — Eliminado el límite de tres campos en Python y Rust. Repetí en Python las 24 permutaciones de la prueba siguiente con D = «J18.9 | I10 | E11.9 | N18.3». Ambos PR denegaron la copia simulada y la exportación a TXT, MD, JSON y DOCX en todos los órdenes, incluidos los ocho que fallaban.
@@ -72,12 +91,12 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 
 ## PR #21 · Semáforo de privacidad
 
-Última revisión: 12c68ad frente a 0ddf418. NO_FUSIONAR. Pasaron 497 pruebas locales de guard y review.
+Última revisión: ff91b41 frente a 12c68ad. NO_FUSIONAR por pérdida clínica y CI. 549 pruebas dirigidas locales pasaron.
 
 - [x] backend/api.py:962 — Repetí el recorrido start_batch → review_documents → export_document con RapidOCR a 200 ppp y un trabajador. Los cinco PDF de sint-001 (limpio, inclinado y bajo contraste) y sint-005 (limpio y bajo contraste) salieron en verde. Al releerlos con PDFium no aparecieron los apellidos «Núñez» ni «Espinoza» que motivaron la revisión.
 - [x] backend/api.py:744 — Los 24 órdenes con varios códigos dieron rojo. La prueba de regresión también verifica que se conserven los cuatro códigos clínicos.
 - [x] backend/api.py:825 — A 150 ppp, sint-003 y sint-007 con degradación combinada continúan en amarillo. No se escribió ningún PDF sin aceptar las alertas. Sigue pendiente la anonimización antes de la revisión manual.
-- [ ] backend/api.py:744 — P1. El semáforo da verde en los 16 casos de separadores con fuga del #20. Impedir la autorización automática si quedan fragmentos de la dirección.
+- [x] backend/api.py:744 — #21 ya no entrega los fragmentos del grupo de separadores.
 
 [QA reproducible](https://github.com/ElRonatri/Anonimize-Medical.Info/tree/22434b3/qa/integral). 154 casos × 5 formatos en Python por PR. Los #20 y #21 coinciden. De 770 intentos por PR, las entregas con fragmentos pasaron de 122 a 72, las entregas totales de 316 a 326. Los 72 corresponden a 18 por familia (Interior, Depto, CP, Piso). 334 bloqueos y 110 revisiones. No se perdió el control clínico en las entregas. Coincidencia de los 154 controles de texto Python/Rust del #21. La muestra es adversarial, sin estimar prevalencia.
 - [x] tests/test_review.py:161 — La aceptación de páginas se asocia al ID del documento. Pasaron las pruebas de sustitución y reordenamiento y las 11 pruebas locales de revisión en total.
@@ -115,14 +134,14 @@ Las aprobaciones de #22 y #23 se limitan a sus cambios. Estas ramas no incluyen 
 
 ## PR #27 · Separador de etiqueta
 
-Última revisión: b66551f frente a 3421c1b. NO_FUSIONAR. Pasaron 38 pruebas de test_anonymizer.
+Última revisión: ed625f6 frente a b66551f. NO_FUSIONAR por pérdida clínica. Pasaron 43 pruebas.
 
 - [x] backend/anonymizer/detector.py:428 — Se conserva Hb= 13.2 después del domicilio.
 - [x] backend/anonymizer/rules.py:260 — Depto=503 y la comuna ya se ocultan.
 - [x] backend/anonymizer/detector.py:428 — Se conserva T°=37,2.
 - [x] backend/anonymizer/rules.py:262 — P0 resuelto en el caso con un espacio antes de Interior=403 o CP=7500000.
 - [x] backend/anonymizer/detector.py:428 — Se preservan Na+, K+, SpO₂ y Tº en los ejemplos anteriores en Python. Rust también conserva Na+, K+ y SpO₂.
-- [ ] backend/anonymizer/rules.py:255 — P0. «Domicilio: Los Aromos 1234 Código postal=7500000» deja el código visible en ambos motores. También con «Unidad=905». NEXT_LABEL_RE interrumpe el valor y el segundo campo queda expuesto. Antes de introducir el separador igual, ambos valores se ocultaban. Tratar el segundo campo como parte sensible en este contexto. Verificación sobre texto, sin inferir entrega final.
+- [x] backend/anonymizer/rules.py:255 — #27 oculta Unidad=905 y Código postal=7500000 tras Los Aromos 1234 en ambos motores.
 
 ## PR #28 · Normalización de entrada
 
@@ -157,7 +176,7 @@ Las aprobaciones de #22 y #23 se limitan a sus cambios. Estas ramas no incluyen 
 
 ## PR #33 · Caracteres de compatibilidad
 
-Última revisión: 81e4165. APROBADO_PARA_FUSION para el cambio aislado. Seis pruebas Python exitosas.
+Última revisión: 81e4165. NO_FUSIONAR por regresión en la nueva batería.
 
 - [x] backend/anonymizer/detector.py:1 — Valores con Nº y 2ª se ocultan en las comprobaciones de ambos motores. En los 154 controles dirigidos no hubo discrepancias de fragmentos entre Python y Rust. Sin segunda capa en esta rama.
 
@@ -167,6 +186,24 @@ Las aprobaciones de #22 y #23 se limitan a sus cambios. Estas ramas no incluyen 
 
 ## PR #35 · Analizador sin activar
 
-Última revisión: 086948c. NO_FUSIONAR hasta completar CI. Pasaron 23 pruebas Python y 3 de Rust. La comparación de estructura no encontró diferencias en 2.000 casos.
+Última revisión: 4a93fe6 frente a 086948c. APROBADO_PARA_FUSION solo como módulo inactivo. Pasaron 26 pruebas.
 
-- [ ] backend/anonymizer/structure.py:163 — P2 antes de activar. analyze en Python considera «Av. Los Aromos 2345 Na+=139» un solo segmento de dirección no ambiguo tras «Domicilio: ». Separar el resultado también en la primera línea y añadir regresión en los dos motores. Riesgo de integración, sin pérdida de exportación atribuible a este PR todavía.
+- [x] backend/anonymizer/structure.py:163 — #35 separa Na+=139 en la primera línea en Python. Cl-=103 todavía queda dentro del domicilio.
+
+## PR #36 · Intervalos clínicos
+
+Última revisión: 20193f5. APROBADO_PARA_FUSION solo como módulo inactivo. 45 pruebas pasaron.
+
+- [ ] backend/anonymizer/clinical.py:115 — P2 en Python. «Diagnóstico: Neumonía Paciente= Jorge Rivera» incluye al paciente en el intervalo protegido. Antes de activar, terminar el diagnóstico en la etiqueta y evitar que la protección clínica autorice datos personales. Riesgo sin entrega demostrada.
+
+## PR #37 · Nombres repetidos
+
+Última revisión: acdf956. APROBADO_PARA_FUSION para el cambio aislado. 18 pruebas pasaron.
+
+- [x] scripts/synth_corpus.py:209 — En esta rama se reabrieron los PDF reconstruidos por Python para sint-003 y sint-007, todo a 150 ppp. No aparecen las cadenas exactas Pedro Álvarez ni Francisco Silva. Falta la comparación ampliada en combinación con #21.
+
+## PR #38 · Progreso de cola
+
+Última revisión: bc8b14a. NO_FUSIONAR en espera del CI y de verificar latencia.
+
+- [ ] tests/test_parallel.py:168 — P2. Con compilaciones y QA concurrentes, test_cancel_stops_running_documents_midway[1] tardó 16,79 s frente al límite de 8 s. Pasaron 17/18. Al repetir por separado, 2,74 y 2,81 s para 1 y 2 workers. Separar tiempo de arranque y latencia de cancelación. Sin evidencia de que el cambio visual en backend/api.py:477 lo cause.
