@@ -287,3 +287,27 @@ def test_split_addresses_are_red_and_clinical_lines_stay_green(tmp_path):
                "meta": res["result"]}
         assert line.split(": ")[-1] in doc["text"]
         assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green", line
+
+
+@pytest.mark.parametrize("fragment,leak", [
+    ("AV.\nBrasil 1234/5", "1234/5"),
+    ("AV.\nColón 1234-B", "1234-B"),
+    ("AV.\n21 de Mayo 987", "Mayo 987"),
+    ("AV.\nLos Aromos 1234\nDepto 503, Providencia", "Depto 503"),
+])
+def test_the_four_new_split_addresses_are_hidden_and_red_if_left(fragment, leak, tmp_path):
+    """Revisión de Codex 1cbe184: verde y TXT autorizado con la calle o el departamento visibles."""
+    from api import Api
+
+    api = Api()
+    res = api.process_text("DOMICILIO : " + fragment, {"region": "CL"})
+    text = res["result"]["text"]
+    assert leak not in text, text
+    doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": False, "meta": res["result"]}
+    assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green"
+    # control: el mismo resultado con el fragmento a la vista se detiene
+    shown = "- **DOMICILIO:** " + fragment.replace("Los Aromos 1234\n", "[DIRECCION_1]\n", 1)
+    doc = {**doc, "text": shown, "edited": True}
+    assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "red"
+    assert not api.export_document(tmp_path / "a.txt", doc, "txt", {}).get("ok")
+    assert not (tmp_path / "a.txt").exists()
