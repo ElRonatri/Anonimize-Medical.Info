@@ -1595,8 +1595,26 @@ impl Redactor {
         });
         let mut chosen: Vec<Span> = vec![];
         for span in spans {
-            if chosen.iter().all(|c| span.end <= c.start || span.start >= c.end) {
+            let mut overlapping: Vec<(usize, usize)> =
+                chosen.iter().filter(|c| span.start < c.end && c.start < span.end).map(|c| (c.start, c.end)).collect();
+            if overlapping.is_empty() {
                 chosen.push(span);
+                continue;
+            }
+            // El que pierde no se descarta entero: lo que queda fuera del ganador también es un dato.
+            overlapping.sort();
+            overlapping.push((span.end, span.end));
+            let mut at = span.start;
+            for (cs, ce) in overlapping {
+                let stop = cs.min(span.end);
+                let piece = if at < stop { &text[at..stop] } else { "" };
+                let lead = piece.len() - piece.trim_start_matches(|c: char| !c.is_alphanumeric()).len();
+                let body = piece.trim_matches(|c: char| !c.is_alphanumeric());
+                if body.chars().count() >= 2 {
+                    let a = at + lead;
+                    chosen.push(Span { start: a, end: a + body.len(), ..span.clone() });
+                }
+                at = at.max(ce);
             }
         }
         chosen.sort_by_key(|s| s.start);

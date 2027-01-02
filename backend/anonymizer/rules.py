@@ -133,7 +133,8 @@ RECORD_LABELS = (
 ID_LABELS_STRONG = (
     r"r\.?u\.?t\.?", r"r\.u\.n\.?", r"d\.?n\.?i\.?", r"n\.?i\.?e\.?", r"n\.?i\.?f\.?",
     r"c[ée]dula(?:\s+de\s+(?:identidad|ciudadan[ií]a))?", r"cuil", r"cuit", r"curp",
-    r"rfc", r"nss", r"n[°ºo]?\.?\s*(?:de\s+)?seguridad\s+social", r"pasaporte",
+    r"rfc", r"nss", r"nass", r"nuss",
+    r"n[°ºo]?\.?\s*(?:de\s+)?afiliaci[oó]n", r"n[°ºo]?\.?\s*(?:de\s+)?seguridad\s+social", r"pasaporte",
     r"documento(?:\s+de\s+identidad)?", r"identificaci[oó]n", r"tarjeta\s+sanitaria",
     r"n[°ºo]?\.?\s*(?:de\s+)?afiliad[oa]", r"n[°ºo]?\.?\s*(?:de\s+)?p[oó]liza", r"p[oó]liza",
     # inglés
@@ -343,11 +344,29 @@ PHONE_PATTERNS = [
     re.compile(r"(?<![\w.\-])\d{3}[\-.]\d{3}[\-.]\d{4}(?![\w.\-])"),
 ]
 
-_STREET_ES = (r"calle|c/|avenida|av\.|avda\.?|pasaje|psje\.?|pje\.|carrera|cra\.?|"
-              r"jir[oó]n|jr\.|diagonal|camino|paseo|transversal|villa|poblaci[oó]n")
+# Tipo de vía. Los de siempre aceptan cualquier caja («calle los aromos 2267»), pero no una partícula
+# seguida de número («paseo de 30 minutos»). Los agregados por MEDDOCAN train piden mayúscula o número.
+_STREET_PARTICLE = r"(?:de|del|la|las|los|el|y|do|da|dos|das)"
+_STREET_OLD = (r"calle|c/\.?|avenida|av\.|avda\.?|pasaje|psje\.?|pje\.|carrera|cra\.?|"
+               r"jir[oó]n|jr\.|diagonal|camino|paseo|transversal|villa|poblaci[oó]n")
+_STREET_NEW = r"carrer|avinguda|passeig|plaza|pza\.|carretera|ctra\.|glorieta|traves[ií]a|r[úu]a|rambla"
+# Fecha como nombre de calle («Calle de 9 de Julio 4532», «Avenida 21 de Mayo 12»): sí es calle.
+_STREET_MONTH = (r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre"
+                 r"|diciembre)(?![\w])")
+_STREET_DATE = rf"\d{{1,2}}\s+de\s+{_STREET_MONTH}"
+_STREET_ES = (rf"(?:{_STREET_OLD})(?=\s+(?!(?:{_STREET_PARTICLE}\s+)+(?!{_STREET_DATE})\d))"
+              rf"|(?:{_STREET_NEW})(?=\s+(?:\d|(?:{_STREET_PARTICLE}\s+)*(?-i:[{UPPER}]|d[´'’])))")
+# Numeración: «, 3», «119-129», «1703-A», «s/n»; después, piso y puerta («, 3º A», «4 Izq», «1B») o unidad
+# («Depto 5»). Casos de MEDDOCAN train (revisión de Codex 8bb6657: calles 250/413 en test).
+_HOUSE_NUMBER = rf"(?:\d{{1,5}}(?![0-9])(?!\s+de\s+{_STREET_MONTH})(?:\s*-\s*(?:\d{{1,5}}|[A-Za-z]))?|s/n)"
+# La letra de puerta no va seguida de «de», «por», «cada»: «5 U de insulina», «2 L de oxígeno» son dosis.
+_FLOOR_DOOR = (r"(?:(?:,\s*|\s+)\d{1,2}\s*[ºª°]?\s*(?:(?-i:[A-Z])(?![\w])(?![ \t]+(?:de|del|por|cada|x)(?![\w]))"
+               r"|(?:izq(?:da|uierda)?\.?|dcha\.?|der(?:echa)?\.?)(?![\w]))"
+               r"|(?<=\d)(?-i:[A-Z])(?![\w])(?![ \t]+(?:de|del|por|cada|x)(?![\w]))"
+               r"|\s*[-,]?\s*(?:depto\.?|dpto\.?|apto\.?|of\.?|casa)\s*\w+)")
 ADDRESS_PATTERNS = [
-    re.compile(rf"(?<![\w])(?:{_STREET_ES})\s+[{LETTER}0-9][{LETTER}0-9.'’\- ]{{1,45}}?\s*"
-               rf"(?:n[°º]\.?\s*|#\s*|no\.?\s*)?\d{{1,5}}(?:\s*[-,]?\s*(?:depto\.?|dpto\.?|apto\.?|of\.?|casa)\s*\w+)?(?![\w])",
+    re.compile(rf"(?<![\w])(?:{_STREET_ES})\s+[{LETTER}0-9][{LETTER}0-9.'’´\- ]{{1,45}}?\s*,?\s*"
+               rf"(?:n[°º]\.?\s*|#\s*|no\.?\s*)?{_HOUSE_NUMBER}(?:{_FLOOR_DOOR})?(?![\w])",
                re.IGNORECASE),
     re.compile(rf"(?<![\w])\d{{1,5}}\s+(?:[{UPPER}][{LOWER}]+\s+){{1,3}}"
                rf"(?:Street|St\.|Avenue|Ave\.?|Road|Rd\.|Boulevard|Blvd\.?|Lane|Ln\.|Drive|Court|Ct\.|Way|Place|Pl\.)"

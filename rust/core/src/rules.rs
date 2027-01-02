@@ -137,7 +137,8 @@ pub const RECORD_LABELS: &[&str] = &[
 pub const ID_LABELS_STRONG: &[&str] = &[
     r"r\.?u\.?t\.?", r"r\.u\.n\.?", r"d\.?n\.?i\.?", r"n\.?i\.?e\.?", r"n\.?i\.?f\.?",
     r"c[ée]dula(?:\s+de\s+(?:identidad|ciudadan[ií]a))?", r"cuil", r"cuit", r"curp",
-    r"rfc", r"nss", r"n[°ºo]?\.?\s*(?:de\s+)?seguridad\s+social", r"pasaporte",
+    r"rfc", r"nss", r"nass", r"nuss",
+    r"n[°ºo]?\.?\s*(?:de\s+)?afiliaci[oó]n", r"n[°ºo]?\.?\s*(?:de\s+)?seguridad\s+social", r"pasaporte",
     r"documento(?:\s+de\s+identidad)?", r"identificaci[oó]n", r"tarjeta\s+sanitaria",
     r"n[°ºo]?\.?\s*(?:de\s+)?afiliad[oa]", r"n[°ºo]?\.?\s*(?:de\s+)?p[oó]liza", r"p[oó]liza",
     // inglés
@@ -360,13 +361,44 @@ pub static PHONE_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ]
 });
 
-const STREET_ES: &str = r"calle|c/|avenida|av\.|avda\.?|pasaje|psje\.?|pje\.|carrera|cra\.?|jir[oó]n|jr\.|diagonal|camino|paseo|transversal|villa|poblaci[oó]n";
+// Tipo de vía (como Python `_STREET_ES`): los de siempre en cualquier caja salvo partícula + número; los
+// agregados por MEDDOCAN train piden mayúscula o número.
+const STREET_PARTICLE: &str = r"(?:de|del|la|las|los|el|y|do|da|dos|das)";
+const STREET_OLD: &str = concat!(
+    r"calle|c/\.?|avenida|av\.|avda\.?|pasaje|psje\.?|pje\.|carrera|cra\.?|",
+    r"jir[oó]n|jr\.|diagonal|camino|paseo|transversal|villa|poblaci[oó]n"
+);
+const STREET_NEW: &str = r"carrer|avinguda|passeig|plaza|pza\.|carretera|ctra\.|glorieta|traves[ií]a|r[úu]a|rambla";
+
+/// Fecha como nombre de calle («Calle de 9 de Julio 4532»), como Python `_STREET_DATE`.
+macro_rules! street_month {
+    () => {
+        r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)(?![\w])"
+    };
+}
+const STREET_DATE: &str = concat!(r"\d{1,2}\s+de\s+", street_month!());
+
+fn street_es() -> String {
+    format!(
+        r"(?:{STREET_OLD})(?=\s+(?!(?:{STREET_PARTICLE}\s+)+(?!{STREET_DATE})\d))|(?:{STREET_NEW})(?=\s+(?:\d|(?:{STREET_PARTICLE}\s+)*(?-i:[{UPPER}]|d[´'’])))"
+    )
+}
+
+// Numeración, piso y puerta (como Python `_HOUSE_NUMBER` y `_FLOOR_DOOR`).
+const HOUSE_NUMBER: &str = concat!(r"(?:\d{1,5}(?![0-9])(?!\s+de\s+", street_month!(), r")(?:\s*-\s*(?:\d{1,5}|[A-Za-z]))?|s/n)");
+const FLOOR_DOOR: &str = concat!(
+    r"(?:(?:,\s*|\s+)\d{1,2}\s*[ºª°]?\s*(?:(?-i:[A-Z])(?![\w])(?![ \t]+(?:de|del|por|cada|x)(?![\w]))",
+    r"|(?:izq(?:da|uierda)?\.?|dcha\.?|der(?:echa)?\.?)(?![\w]))",
+    r"|(?<=\d)(?-i:[A-Z])(?![\w])(?![ \t]+(?:de|del|por|cada|x)(?![\w]))",
+    r"|\s*[-,]?\s*(?:depto\.?|dpto\.?|apto\.?|of\.?|casa)\s*\w+)"
+);
 
 pub static ADDRESS_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let l = letter();
+    let street = street_es();
     vec![
         re(&format!(
-            r"(?i)(?<![\w])(?:{STREET_ES})\s+[{l}0-9][{l}0-9.'’\- ]{{1,45}}?\s*(?:n[°º]\.?\s*|#\s*|no\.?\s*)?\d{{1,5}}(?:\s*[-,]?\s*(?:depto\.?|dpto\.?|apto\.?|of\.?|casa)\s*\w+)?(?![\w])"
+            r"(?i)(?<![\w])(?:{street})\s+[{l}0-9][{l}0-9.'’´\- ]{{1,45}}?\s*,?\s*(?:n[°º]\.?\s*|#\s*|no\.?\s*)?{HOUSE_NUMBER}(?:{FLOOR_DOOR})?(?![\w])"
         )),
         re(&format!(
             r"(?<![\w])\d{{1,5}}\s+(?:[{UPPER}][{LOWER}]+\s+){{1,3}}(?:Street|St\.|Avenue|Ave\.?|Road|Rd\.|Boulevard|Blvd\.?|Lane|Ln\.|Drive|Court|Ct\.|Way|Place|Pl\.)(?:,?\s+(?:Apt|Suite|Unit)\.?\s*#?\w+)?"
