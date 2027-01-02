@@ -131,7 +131,7 @@ def evaluate_case(case: dict[str, Any], engine: str = "real", options: dict[str,
         output = result["text"]
         detected = {}
         for n, text in enumerate(case["pages"], start=1):
-            spans = redactor._merge_names(text, redactor._resolve(redactor._find_spans(text)))
+            spans = redactor._merge_names(text, redactor._resolve(text, redactor._find_spans(text)))
             detected[n] = [(s.start, s.end) for s in spans]
 
     gold = []

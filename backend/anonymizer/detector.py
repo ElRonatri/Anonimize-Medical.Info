@@ -923,15 +923,30 @@ class Redactor:
                               label, rank))
 
     @staticmethod
-    def _resolve(spans: list[Span]) -> list[Span]:
+    def _resolve(text: str, spans: list[Span]) -> list[Span]:
         # A igual longitud gana lo más específico. La capa agresiva (rank 3, "[NUMERO]") siempre
         # pierde frente a un dato reconocido (p. ej. N° de ficha), sea cual sea su categoría.
         spans.sort(key=lambda s: (-s.length, s.rank >= 3, CATEGORY_PRIORITY.get(s.category, 99),
                                   s.rank, s.start))
         chosen: list[Span] = []
         for span in spans:
-            if all(span.end <= c.start or span.start >= c.end for c in chosen):
+            overlapping = sorted((c for c in chosen if span.start < c.end and c.start < span.end),
+                                 key=lambda c: c.start)
+            if not overlapping:
                 chosen.append(span)
+                continue
+            # El que pierde no se descarta entero: lo que queda fuera del ganador también es un dato
+            # («Dra. Begoña Zalba Etayo Avda. San Juan 13»: profesional y dirección se tocan).
+            at = span.start
+            for c in [*overlapping, Span(span.end, span.end, "", "")]:
+                a, b = at, min(c.start, span.end)
+                while a < b and not text[a].isalnum():
+                    a += 1
+                while b > a and not text[b - 1].isalnum():
+                    b -= 1
+                if b - a >= 2:
+                    chosen.append(Span(a, b, span.category, span.key, span.label, span.rank))
+                at = max(at, c.end)
         chosen.sort(key=lambda s: s.start)
         return chosen
 
@@ -953,13 +968,13 @@ class Redactor:
         """
         if not text or not text.strip():
             return []
-        spans = self._merge_names(text, self._resolve(self._find_spans(text)))
+        spans = self._merge_names(text, self._resolve(text, self._find_spans(text)))
         return [(s.start, s.end, self.placeholder(s.category, s.key, s.label)) for s in spans]
 
     def redact(self, text: str) -> str:
         if not text or not text.strip():
             return text
-        spans = self._merge_names(text, self._resolve(self._find_spans(text)))
+        spans = self._merge_names(text, self._resolve(text, self._find_spans(text)))
         if not spans:
             return text
         out, pos = [], 0
