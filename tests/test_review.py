@@ -355,3 +355,31 @@ def test_the_rest_of_the_address_line_is_hidden_and_red_if_left(tail, leak, tmp_
     assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "red"
     assert not api.export_document(tmp_path / "a.txt", doc, "txt", {}).get("ok")
     assert not (tmp_path / "a.txt").exists()
+
+
+@pytest.mark.parametrize("source, kept, left, leak", [
+    ("Nombre: Jara\nRojas, Diego\nPA 120/80 mmHg", "PA 120/80 mmHg",
+     "Nombre: [PACIENTE_1]\nRojas, Diego\nPA 120/80 mmHg", "Rojas"),
+    ("Calle de 9 de Julio 4532\nPA 120/80 mmHg", "PA 120/80 mmHg",
+     "[DIRECCION_1] de Julio 4532\nPA 120/80 mmHg", "4532"),
+    ("Domicilio: Los Aromos 2345 Na+=139\nPA 120/80 mmHg", "Na+=139", "", "Aromos"),
+])
+def test_the_aa02ac8_cases_are_hidden_and_never_green_if_left(source, kept, left, leak, tmp_path):
+    """Revisión de Codex aa02ac8: verde con «Rojas, Diego» o «de Julio 4532» a la vista; sodio perdido."""
+    from api import Api
+
+    api = Api()
+    res = api.process_text(source, {"region": "CL"})
+    text = res["result"]["text"]
+    assert kept in text, text
+    doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": False, "meta": res["result"]}
+    status = api.review_documents([doc], {})["reviews"][doc["id"]]["status"]
+    # nunca verde con el dato a la vista («Calle de 9 de Julio» lo oculta el detector de #39; aquí lo detiene
+    # el verificador)
+    assert leak not in text and status == "green" or leak in text and status != "green", (text, status)
+    if left:
+        # control: el mismo resultado con el dato a la vista no queda en verde ni se escribe sin decidir
+        doc = {**doc, "text": left, "edited": True}
+        assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] != "green"
+        assert not api.export_document(tmp_path / "a.txt", doc, "txt", {}).get("ok")
+        assert not (tmp_path / "a.txt").exists()
