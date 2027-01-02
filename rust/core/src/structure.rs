@@ -207,6 +207,14 @@ fn value_extent(text: &str, start: usize, end: usize) -> (usize, usize) {
     strip_span(text, start, start + cut)
 }
 
+/// Un resultado («Na+=139», «Hb: 13.2») cierra el tramo de domicilio en la misma línea.
+fn cut_result(text: &str, start: usize, end: usize) -> (usize, usize) {
+    match RESULT_START_RE.find(&text[start..end]).ok().flatten() {
+        Some(cut) if cut.start() > 0 => strip_span(text, start, start + cut.start()),
+        _ => (start, end),
+    }
+}
+
 fn words(s: &str) -> Vec<&str> {
     WORD_RE.find_iter(s).map_while(Result::ok).map(|m| m.as_str()).collect()
 }
@@ -364,7 +372,12 @@ fn field(
         ambiguous: false,
     };
     let line = &lines[i];
+    let address = rule.kind == "address";
     let (mut start, mut end) = value_extent(text, me, line.end);
+    let mut full = end;
+    if address {
+        (start, end) = cut_result(text, start, end);
+    }
     if end > start {
         f.segments.push((start, end));
     } else {
@@ -382,13 +395,18 @@ fn field(
             return f;
         }
         (start, end) = value_extent(text, lines[j].start, lines[j].end);
+        full = end;
+        if address {
+            (start, end) = cut_result(text, start, end);
+        }
         if end > start {
             f.segments.push((start, end));
         }
         i = j;
     }
     let _ = start;
-    if rule.kind != "address" || f.segments.is_empty() {
+    if !address || f.segments.is_empty() || end < full {
+        // tras un resultado no sigue el domicilio
         f.closed_by = if end < lines[i].end && !text[end..lines[i].end].trim().is_empty() { "label" } else { "end" };
         return f;
     }
@@ -402,12 +420,8 @@ fn field(
             return f;
         };
         let nxt = &lines[j];
-        let (mut s, mut e) = value_extent(text, nxt.start, nxt.end);
-        if let Some(cut) = RESULT_START_RE.find(&text[s..e]).ok().flatten() {
-            if cut.start() > 0 {
-                (s, e) = strip_span(text, s, s + cut.start());
-            }
-        }
+        let (s, e) = value_extent(text, nxt.start, nxt.end);
+        let (s, e) = cut_result(text, s, e);
         let raw = &text[s..e];
         let close = closing(nxt.kind);
         // una línea en mayúsculas sin «#» puede ser la calle («AV.» + «PEDRO DE VALDIVIA»)

@@ -173,6 +173,14 @@ def _value_extent(text: str, start: int, end: int) -> tuple[int, int]:
     return _strip_span(text, start, start + cut)
 
 
+def _cut_result(text: str, start: int, end: int) -> tuple[int, int]:
+    """Un resultado («Na+=139», «Hb: 13.2») cierra el tramo de domicilio en la misma línea."""
+    cut = _RESULT_START_RE.search(text[start:end])
+    if cut and cut.start() > 0:
+        return _strip_span(text, start, start + cut.start())
+    return start, end
+
+
 def _address_shape(value: str, previous: str, clinical: Callable[[str], bool]) -> str | None:
     """Forma de la línea como parte de un domicilio, según lo que ya se tomó del campo.
 
@@ -290,6 +298,9 @@ def _field(text: str, lines: list[Line], i: int, m: re.Match[str], rule: rules.L
     f = Field(m.start(), m.end(), rule.kind, rule.category)
     line = lines[i]
     start, end = _value_extent(text, m.end(), line.end)
+    full = end
+    if rule.kind == "address":
+        start, end = _cut_result(text, start, end)
     if end > start:
         f.segments.append((start, end))
     else:
@@ -299,10 +310,13 @@ def _field(text: str, lines: list[Line], i: int, m: re.Match[str], rule: rules.L
             f.closed_by = "blank" if j is None else (_closing(lines[j].kind) or "page")
             return f
         start, end = _value_extent(text, lines[j].start, lines[j].end)
+        full = end
+        if rule.kind == "address":
+            start, end = _cut_result(text, start, end)
         if end > start:
             f.segments.append((start, end))
         i = j
-    if rule.kind != "address" or not f.segments:
+    if rule.kind != "address" or not f.segments or end < full:  # tras un resultado no sigue el domicilio
         f.closed_by = "label" if end < lines[i].end and text[end:lines[i].end].strip() else "end"
         return f
     # domicilio: continuación por gramática, no por número de líneas
@@ -315,10 +329,7 @@ def _field(text: str, lines: list[Line], i: int, m: re.Match[str], rule: rules.L
             f.closed_by = "blank" if i + 1 < len(lines) else "end"
             return f
         nxt = lines[j]
-        s, e = _value_extent(text, nxt.start, nxt.end)
-        cut = _RESULT_START_RE.search(text[s:e])
-        if cut and cut.start() > 0:
-            s, e = _strip_span(text, s, s + cut.start())
+        s, e = _cut_result(text, *_value_extent(text, nxt.start, nxt.end))
         raw = text[s:e]
         closing = _closing(nxt.kind)
         # una línea en mayúsculas sin «#» puede ser la calle («AV.» + «PEDRO DE VALDIVIA»), no un título

@@ -38,6 +38,14 @@ def test_an_address_continues_by_shape_not_by_a_fixed_number_of_lines(text, expe
     assert _values(text)[0] == expected
 
 
+@pytest.mark.parametrize("line", ["Domicilio: Av. Los Aromos 2345 Na+=139", "Domicilio: Av. Los Aromos 2345 K+=4,1",
+                                  "Domicilio: Av. Los Aromos 2345 SpO₂=98%\nDepto 5"])
+def test_a_result_on_the_first_line_closes_the_address(line):
+    # revisión de Codex 8bb6657 (structure.py:163)
+    values, f = _values(line)
+    assert values == ["Av. Los Aromos 2345"] and not f.ambiguous, values
+
+
 def test_a_result_on_the_house_line_closes_the_segment():
     values, _ = _values("DOMICILIO : AV.\nLos Aromos\n2345 Providencia Hb=13.2")
     assert values == ["AV.", "Los Aromos", "2345 Providencia"]
