@@ -499,43 +499,73 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
             _register_value(knowledge, rule, value)
             if rule.kind == "name":
                 name_spans.append((m.end(), span_end))
-            if rule.kind == "address" and not any(ch.isdigit() for ch in value) and line_end < length:
+            if rule.kind == "address" and line_end < length:
                 # «Domicilio: Av.» / «Domicilio: Av. Pedro» + salto (y hasta dos líneas en blanco): la
                 # dirección sigue abajo. Sólo si la línea parece una dirección: nunca otro campo
                 # («Diagnóstico: …») ni un valor clínico («Glucosa 92 mg/dL») (revisión de Codex 9291a09).
-                cont = _next_line(text, line_end)
-                kind = _continuation_kind(cont)
-                if kind == "sure" or kind == "maybe" and _street_prefix_only(value):
+                cont, cont_end = _next_line(text, line_end)
+                if not any(ch.isdigit() for ch in value):
+                    kind = _continuation_kind(cont)
+                    if not (kind == "sure" or kind == "maybe" and _street_prefix_only(value)):
+                        continue
+                    _register_value(knowledge, rule, cont)
+                    cont, cont_end = _next_line(text, cont_end)
+                # y el departamento o el block en la línea siguiente («Depto 503, Providencia»)
+                if _UNIT_LINE_RE.match(cont.strip()):
                     _register_value(knowledge, rule, cont)
     return name_spans
 
 
-def _next_line(text: str, line_end: int) -> str:
-    """La siguiente línea con texto, saltando hasta dos líneas en blanco."""
+def _next_line(text: str, line_end: int) -> tuple[str, int]:
+    """La siguiente línea con texto, saltando hasta dos líneas en blanco, y dónde termina."""
     pos = line_end
     for _ in range(3):
         if pos >= len(text):
-            return ""
+            return "", len(text)
         nxt = text.find("\n", pos + 1)
-        line = text[pos + 1: len(text) if nxt < 0 else nxt]
+        end = len(text) if nxt < 0 else nxt
+        line = text[pos + 1: end]
         if line.strip():
-            return _cut_value(line)
-        pos = len(text) if nxt < 0 else nxt
-    return ""
+            return _cut_value(line), end
+        pos = end
+    return "", pos
 
 
 _CONT_LABEL_RE = re.compile(r"^[^\W\d_][\w .()/]{0,30}:")
-# Un número con unidad o una fracción («92 mg/dL», «120/80», «20 mg», «3 días»): un valor clínico.
-_CONT_CLINICAL_RE = re.compile(
+# Un número con unidad («92 mg/dL», «20 mg», «3 días») o una fracción («120/80»): un valor clínico.
+_CONT_UNIT_RE = re.compile(
     r"\d[ \t]*(?:mg|mcg|ug|g|kg|ml|dl|l|mmhg|mm|cm|ui|u|meq|mmol|lpm|rpm|%|x|hrs?|horas?|d[ií]as?|semanas?"
-    r"|meses|años?)(?![^\W\d_])|\d[ \t]*/[ \t]*\d", re.IGNORECASE)
+    r"|meses|años?)(?![^\W\d_])", re.IGNORECASE)
+_CONT_FRACTION_RE = re.compile(r"\d[ \t]*/[ \t]*\d")
+# Señales fuertes de dirección, aunque la calle tenga nombre clínico o común (revisión de Codex
+# 1cbe184): «Colón 1234-B», «Brasil 1234/5», «21 de Mayo 987», «Depto 503, Providencia».
+# Igual en `guard.py` (propio del verificador) y en `rust/core/src/detector.rs`.
+_MONTHS = "enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre"
+_CALENDAR_STREET_RE = re.compile(rf"^\d{{1,2}}[ \t]+de[ \t]+(?:{_MONTHS})[ \t]+(?P<n>\d{{1,5}})(?!\d)", re.IGNORECASE)
+_HOUSE_SUFFIX_RE = re.compile(r"(?<!\d)\d{1,5}[ \t]?-[ \t]?[A-Za-z](?![^\W\d_])|(?<!\d)\d{1,5}[A-Z](?![^\W\d_])")
+_BIG_FRACTION_RE = re.compile(r"(?<!\d)\d{4,5}[ \t]*/[ \t]*\d{1,4}(?!\d)")
+_UNIT_LINE_RE = re.compile(
+    r"^(?:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio|condominio)"
+    r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d", re.IGNORECASE)
 _CONT_PARTICLES = frozenset({"de", "del", "la", "las", "los", "el", "y"})
+
+
+def _address_signal(v: str) -> bool:
+    """La línea tiene forma de dirección aunque su primera palabra sea clínica o común."""
+    cal = _CALENDAR_STREET_RE.match(v)
+    if cal and not 1900 <= int(cal.group("n")) <= 2100:
+        return True
+    return bool(_HOUSE_SUFFIX_RE.search(v) or _BIG_FRACTION_RE.search(v) or _UNIT_LINE_RE.match(v))
 
 
 def _continuation_kind(line: str) -> str | None:
     """«sure»: parece el resto de una dirección (palabras y número); «maybe»: sólo palabras."""
     v = line.strip()
-    if not v or v.startswith("[") or _CONT_LABEL_RE.match(v) or _CONT_CLINICAL_RE.search(v):
+    if not v or v.startswith("[") or _CONT_LABEL_RE.match(v) or _CONT_UNIT_RE.search(v):
+        return None
+    if _address_signal(v):
+        return "sure"
+    if _CONT_FRACTION_RE.search(v):
         return None
     words = [norm(w) for w in re.findall(r"[^\W\d_]+", v)]
     head = next((w for w in words if w not in _CONT_PARTICLES), "")

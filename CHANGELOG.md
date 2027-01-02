@@ -19,6 +19,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Verificador: todos los campos de un registro de cama (también varios códigos CIE-10) y el resto
   de un nombre entre un marcador de persona y un identificador (`marker_residue`). La detección
   separa «·», «•» y «|» pegados por el OCR a un apellido («Núñez·RUT»).
+- Domicilio partido en dos líneas: también «Colón 1234-B», «Brasil 1234/5», «21 de Mayo 987» y el «Depto 503, Providencia» de la línea siguiente, en la primera y la segunda capa. Los valores clínicos («PA 120/80», «Glucosa 92 mg/dL») se conservan.
 - Verificador: nombres con letras latinas fuera del español («João Conceição», «Wiśniewski»).
 - Verificador: revisa el texto tal como se ve (sin invisibles, ancho completo en ASCII, tildes
   compuestas) y detecta restos pegados a un marcador (`[ID_1]45.678-5`, `juan[EMAIL_1]`).

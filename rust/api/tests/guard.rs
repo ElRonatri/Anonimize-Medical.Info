@@ -815,3 +815,41 @@ fn names_with_other_latin_letters_are_stopped() {
         assert_eq!(verdict(&scan(text, None, "text", &[])), "pass", "{text}");
     }
 }
+
+#[test]
+fn a_split_address_is_hidden_and_clinical_values_are_kept() {
+    // revisión de Codex 1cbe184 (como los tests de domicilios partidos de Python)
+    use anonimizer_core::guard::{scan, verdict};
+    for (fragment, token) in [
+        ("AV.\nBrasil 1234/5", "1234/5"),
+        ("AV.\nColón 1234-B", "1234-B"),
+        ("AV.\n21 de Mayo 987", "Mayo 987"),
+        ("AV.\nLos Aromos 1234\nDepto 503, Providencia", "Depto 503"),
+        ("Los Aromos 1234\nDepto 503, Providencia", "Depto 503"),
+    ] {
+        let o = anonymized(&format!("DOMICILIO : {fragment}"));
+        assert!(!o.to_lowercase().contains(&token.to_lowercase()), "{o:?}");
+        let text = format!("- **DOMICILIO:** {}", fragment.replacen("Los Aromos 1234\n", "[DIRECCION_1]\n", 1));
+        assert_eq!(verdict(&scan(&text, None, "text", &[])), "block", "{text:?}");
+    }
+    for (fragment, token) in [
+        ("AV.\nDiagnóstico: Neumonía", "Neumonía"),
+        ("AV.\nAtorvastatina 20 mg en la noche", "Atorvastatina 20 mg"),
+        ("AV.\nPA 120/80 mmHg", "120/80"),
+        ("AV.\nGlucosa 92 mg/dL", "Glucosa 92"),
+    ] {
+        let o = anonymized(&format!("DOMICILIO : {fragment}"));
+        assert!(o.contains(token), "{o:?}");
+        assert_eq!(verdict(&scan(&o, None, "text", &[])), "pass", "{o:?}");
+    }
+    assert_eq!(verdict(&scan("- **DOMICILIO:** AV.\n\nColón 1234", None, "text", &[])), "review");
+}
+
+fn anonymized(text: &str) -> String {
+    use anonimizer_core::document::{Block, Document, Page};
+    use anonimizer_core::detector::Options;
+    use anonimizer_core::pipeline::anonymize_document;
+    let page = Page { number: 1, blocks: text.lines().map(Block::line).collect(), ocr: false, ocr_failed: false };
+    let doc = Document { name: "nota.txt".into(), pages: vec![page], ..Default::default() };
+    anonymize_document(&doc, &Options::from_value(&json!({"region": "CL"})))["text"].as_str().unwrap().to_string()
+}

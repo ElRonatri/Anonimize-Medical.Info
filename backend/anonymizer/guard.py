@@ -235,35 +235,77 @@ _CONTINUATION_RE = re.compile(
 
 
 _CONT_LABEL_RE = re.compile(r"^[^\W\d_][\w .()/]{0,30}:")
-# Un número con unidad o una fracción («92 mg/dL», «120/80», «20 mg», «3 días»): un valor clínico.
-_CONT_CLINICAL_RE = re.compile(
+# Un número con unidad («92 mg/dL», «20 mg», «3 días») o una fracción («120/80»): un valor clínico.
+_CONT_UNIT_RE = re.compile(
     r"\d[ \t]*(?:mg|mcg|ug|g|kg|ml|dl|l|mmhg|mm|cm|ui|u|meq|mmol|lpm|rpm|%|x|hrs?|horas?|d[ií]as?|semanas?"
-    r"|meses|años?)(?![^\W\d_])|\d[ \t]*/[ \t]*\d", re.IGNORECASE)
+    r"|meses|años?)(?![^\W\d_])", re.IGNORECASE)
+_CONT_FRACTION_RE = re.compile(r"\d[ \t]*/[ \t]*\d")
+# Señales fuertes de dirección aunque la calle tenga nombre clínico o común (revisión de Codex
+# 1cbe184): «Colón 1234-B», «Brasil 1234/5», «21 de Mayo 987», «Depto 503, Providencia».
+_MONTHS = "enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre"
+_CALENDAR_STREET_RE = re.compile(rf"^\d{{1,2}}[ \t]+de[ \t]+(?:{_MONTHS})[ \t]+(?P<n>\d{{1,5}})(?!\d)", re.IGNORECASE)
+_HOUSE_SUFFIX_RE = re.compile(r"(?<!\d)\d{1,5}[ \t]?-[ \t]?[A-Za-z](?![^\W\d_])|(?<!\d)\d{1,5}[A-Z](?![^\W\d_])")
+_BIG_FRACTION_RE = re.compile(r"(?<!\d)\d{4,5}[ \t]*/[ \t]*\d{1,4}(?!\d)")
+_UNIT_LINE_RE = re.compile(
+    r"^(?:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio|condominio)"
+    r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d", re.IGNORECASE)
 _CONT_PARTICLES = frozenset({"de", "del", "la", "las", "los", "el", "y"})
 
 
+def _address_signal(v: str) -> bool:
+    cal = _CALENDAR_STREET_RE.match(v)
+    if cal and not 1900 <= int(cal.group("n")) <= 2100:
+        return True
+    return bool(_HOUSE_SUFFIX_RE.search(v) or _BIG_FRACTION_RE.search(v) or _UNIT_LINE_RE.match(v))
+
+
 def _address_continuation(c: _Collector, text: str, pos: int, label: str) -> None:
-    """Resto de una dirección en la línea siguiente (revisión de Codex 9291a09): con número, crítico;
-    sólo palabras, a revisar. Nunca otro campo («Diagnóstico: …») ni un valor clínico («92 mg/dL»)."""
+    """Resto de una dirección en la línea siguiente (revisión de Codex 9291a09 y 1cbe184): con número,
+    crítico; sólo palabras, a revisar. Nunca otro campo («Diagnóstico: …») ni un valor con unidad
+    («92 mg/dL»). Una calle con nombre clínico o común y número sin más señales («Colón 1234») queda
+    a revisar: puede ser un valor sin unidad."""
     m = _CONTINUATION_RE.match(text, pos)
     if not m:
         return
     value = m.group("value").rstrip(" *_")
-    if PLACEHOLDER_RE.match(value) or _LABEL_RE.match(value) or _CONT_LABEL_RE.match(value) \
-            or _CONT_CLINICAL_RE.search(value):
+    if _LABEL_RE.match(value) or _CONT_LABEL_RE.match(value):
+        return
+    if PLACEHOLDER_RE.match(value):
+        _address_unit_line(c, text, m.end("value"), label)  # «[DIRECCION_1]» + «Depto 503» abajo
+        return
+    if _CONT_UNIT_RE.search(value):
+        return
+    strong = _address_signal(value)
+    if not strong and _CONT_FRACTION_RE.search(value):
         return
     stripped = PLACEHOLDER_RE.sub("", value)
     words = _WORD_RE.findall(stripped)
     head = next((_plain(w) for w in words if _plain(w) not in _CONT_PARTICLES), "")
-    if not head or head in _COMMON or head in _CLINICAL:
+    digits = _ndigits(stripped)
+    if strong:
+        severity = CRITICAL
+    elif not head:
         return
-    if _ndigits(stripped):
+    elif head in _COMMON or head in _CLINICAL:
+        if not digits:
+            return
+        severity = REVIEW
+    elif digits:
         severity = CRITICAL
     elif len(words) >= 2:
         severity = REVIEW
     else:
         return
     c.add("ADDRESS", f"label:{_plain(label)}", severity, m.start("value"), m.start("value") + len(value))
+    _address_unit_line(c, text, m.end("value"), label)
+
+
+def _address_unit_line(c: _Collector, text: str, pos: int, label: str) -> None:
+    """«Depto 503, Providencia» en la línea que sigue a una dirección."""
+    m = _CONTINUATION_RE.match(text, pos)
+    if m and _UNIT_LINE_RE.match(m.group("value")):
+        value = m.group("value").rstrip(" *_")
+        c.add("ADDRESS", f"label:{_plain(label)}", CRITICAL, m.start("value"), m.start("value") + len(value))
 
 
 def _context_names(c: _Collector, text: str) -> None:

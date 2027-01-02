@@ -18,8 +18,9 @@ import zipfile
 
 import pytest
 
-from anonymizer import file_guard, guard
+from anonymizer import file_guard, guard, load_text
 from anonymizer.exporters import export_bytes
+from anonymizer.pipeline import anonymize_document
 
 PERSON = "Ignatius Okonkwo-Prieto"
 TEXTS_WITH_DATA = {
@@ -930,3 +931,46 @@ def test_names_with_other_latin_letters_are_stopped(text):
 def test_eponyms_with_other_latin_letters_pass():
     for text in ("Reflejo de Babiński positivo a derecha.", "Síndrome de Sjögren en control."):
         assert guard.verdict(guard.scan(text)) == "pass", text
+
+
+# --------------------------------------------------------------------------- domicilios partidos (Codex 1cbe184)
+
+SPLIT_ADDRESSES = [
+    ("AV.\nBrasil 1234/5", "1234/5"),
+    ("AV.\nColón 1234-B", "1234-B"),
+    ("AV.\n21 de Mayo 987", "Mayo 987"),
+    ("AV.\nLos Aromos 1234\nDepto 503, Providencia", "Depto 503"),
+    ("Los Aromos 1234\nDepto 503, Providencia", "Depto 503"),
+]
+SPLIT_CLINICAL = [
+    ("AV.\nDiagnóstico: Neumonía", "Neumonía"),
+    ("AV.\nAtorvastatina 20 mg en la noche", "Atorvastatina 20 mg"),
+    ("AV.\nPA 120/80 mmHg", "120/80"),
+    ("AV.\nGlucosa 92 mg/dL", "Glucosa 92"),
+]
+
+
+@pytest.mark.parametrize("fragment,token", SPLIT_ADDRESSES)
+def test_a_split_address_is_hidden_by_the_first_layer(fragment, token):
+    out = anonymize_document(load_text("DOMICILIO : " + fragment, "x.txt"), {"region": "CL"})["text"]
+    assert token.casefold() not in out.casefold(), out
+
+
+@pytest.mark.parametrize("fragment,token", SPLIT_ADDRESSES)
+def test_a_split_address_left_visible_is_stopped_by_the_second_layer(fragment, token):
+    # control: la segunda capa sola, sobre el texto sin censurar de la línea siguiente
+    text = "- **DOMICILIO:** " + fragment.replace("Los Aromos 1234\n", "[DIRECCION_1]\n", 1)
+    assert token in text
+    assert guard.verdict(guard.scan(text)) == "block", text
+
+
+@pytest.mark.parametrize("fragment,token", SPLIT_CLINICAL)
+def test_clinical_values_after_a_street_prefix_are_kept(fragment, token):
+    out = anonymize_document(load_text("DOMICILIO : " + fragment, "x.txt"), {"region": "CL"})["text"]
+    assert token in out, out
+    assert guard.verdict(guard.scan(out)) == "pass", out
+
+
+def test_a_street_with_a_common_name_and_a_bare_number_is_sent_to_review():
+    assert guard.verdict(guard.scan("- **DOMICILIO:** AV.\n\nColón 1234")) == "review"
+    assert guard.verdict(guard.scan("- **DOMICILIO:** AV.\n\n21 de Mayo 2024")) != "block"

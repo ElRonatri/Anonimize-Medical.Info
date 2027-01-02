@@ -686,14 +686,26 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
             if rule.kind == "name" {
                 name_spans.push((m.end(), span_end));
             }
-            if rule.kind == "address" && !value.chars().any(|c| c.is_ascii_digit()) && line_end < length {
+            if rule.kind == "address" && line_end < length {
                 // «Domicilio: Av.» / «Av. Pedro» + salto (y hasta dos líneas en blanco): la dirección sigue
                 // abajo, sólo si la línea parece una dirección, nunca otro campo ni un valor clínico (como Python)
-                let cont = next_line(text, line_end);
-                match continuation_kind(&cont) {
-                    Some("sure") => sink(rule, &cont),
-                    Some("maybe") if street_prefix_only(&value) => sink(rule, &cont),
-                    _ => {}
+                let (mut cont, mut cont_end) = next_line(text, line_end);
+                if !value.chars().any(|c| c.is_ascii_digit()) {
+                    let ok = match continuation_kind(&cont) {
+                        Some("sure") => true,
+                        Some("maybe") => street_prefix_only(&value),
+                        _ => false,
+                    };
+                    if !ok {
+                        continue;
+                    }
+                    sink(rule, &cont);
+                    (cont, cont_end) = next_line(text, cont_end);
+                }
+                let _ = cont_end;
+                // y el departamento o el block en la línea siguiente («Depto 503, Providencia»)
+                if UNIT_LINE_RE.is_match(cont.trim()).unwrap_or(false) {
+                    sink(rule, &cont);
                 }
             }
         }
@@ -702,31 +714,66 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
 }
 
 /// La siguiente línea con texto, saltando hasta dos líneas en blanco (como Python).
-fn next_line(text: &str, line_end: usize) -> String {
+fn next_line(text: &str, line_end: usize) -> (String, usize) {
     let mut pos = line_end;
     for _ in 0..3 {
         if pos >= text.len() {
-            return String::new();
+            return (String::new(), text.len());
         }
         let nxt = text[pos + 1..].find('\n').map_or(text.len(), |i| pos + 1 + i);
         let line = &text[pos + 1..nxt];
         if !line.trim().is_empty() {
-            return cut_value(line);
+            return (cut_value(line), nxt);
         }
         pos = nxt;
     }
-    String::new()
+    (String::new(), pos)
 }
 
 static CONT_LABEL_RE: LazyLock<Regex> =
     LazyLock::new(|| crate::rx::fancy(r"^[^\W\d_][\w .()/]{0,30}:").expect("regex"));
-static CONT_CLINICAL_RE: LazyLock<Regex> = LazyLock::new(|| {
+static CONT_UNIT_RE: LazyLock<Regex> = LazyLock::new(|| {
     crate::rx::fancy(concat!(
         r"(?i)\d[ \t]*(?:mg|mcg|ug|g|kg|ml|dl|l|mmhg|mm|cm|ui|u|meq|mmol|lpm|rpm|%|x|hrs?|horas?|d[ií]as?|semanas?",
-        r"|meses|años?)(?![^\W\d_])|\d[ \t]*/[ \t]*\d"
+        r"|meses|años?)(?![^\W\d_])"
     ))
     .expect("regex")
 });
+static CONT_FRACTION_RE: LazyLock<Regex> = LazyLock::new(|| crate::rx::fancy(r"\d[ \t]*/[ \t]*\d").expect("regex"));
+// Señales fuertes de dirección aunque la calle tenga nombre clínico o común (revisión de Codex 1cbe184):
+// «Colón 1234-B», «Brasil 1234/5», «21 de Mayo 987», «Depto 503, Providencia». Igual que Python.
+static CALENDAR_STREET_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"(?i)^\d{1,2}[ \t]+de[ \t]+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre",
+        r"|octubre|noviembre|diciembre)[ \t]+(?P<n>\d{1,5})(?!\d)"
+    ))
+    .expect("regex")
+});
+static HOUSE_SUFFIX_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(r"(?<!\d)\d{1,5}[ \t]?-[ \t]?[A-Za-z](?![^\W\d_])|(?<!\d)\d{1,5}[A-Z](?![^\W\d_])").expect("regex")
+});
+static BIG_FRACTION_RE: LazyLock<Regex> =
+    LazyLock::new(|| crate::rx::fancy(r"(?<!\d)\d{4,5}[ \t]*/[ \t]*\d{1,4}(?!\d)").expect("regex"));
+pub(crate) static UNIT_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    crate::rx::fancy(concat!(
+        r"(?i)^(?:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio|condominio)",
+        r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d"
+    ))
+    .expect("regex")
+});
+
+/// La línea tiene forma de dirección aunque su primera palabra sea clínica o común (como Python).
+fn address_signal(v: &str) -> bool {
+    if let Some(cal) = CALENDAR_STREET_RE.captures(v).ok().flatten() {
+        let n: u32 = cal.name("n").map_or(0, |m| m.as_str().parse().unwrap_or(0));
+        if !(1900..=2100).contains(&n) {
+            return true;
+        }
+    }
+    HOUSE_SUFFIX_RE.is_match(v).unwrap_or(false)
+        || BIG_FRACTION_RE.is_match(v).unwrap_or(false)
+        || UNIT_LINE_RE.is_match(v).unwrap_or(false)
+}
 const CONT_PARTICLES: &[&str] = &["de", "del", "la", "las", "los", "el", "y"];
 
 /// «sure»: parece el resto de una dirección (palabras y número); «maybe»: sólo palabras (como Python).
@@ -735,8 +782,14 @@ fn continuation_kind(line: &str) -> Option<&'static str> {
     if v.is_empty()
         || v.starts_with('[')
         || CONT_LABEL_RE.is_match(v).unwrap_or(true)
-        || CONT_CLINICAL_RE.is_match(v).unwrap_or(true)
+        || CONT_UNIT_RE.is_match(v).unwrap_or(true)
     {
+        return None;
+    }
+    if address_signal(v) {
+        return Some("sure");
+    }
+    if CONT_FRACTION_RE.is_match(v).unwrap_or(true) {
         return None;
     }
     let words: Vec<String> = v.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).map(norm).collect();
