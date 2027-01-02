@@ -24,7 +24,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Verificador: todos los campos de un registro de cama (también varios códigos CIE-10) y el resto
   de un nombre entre un marcador de persona y un identificador (`marker_residue`). La detección
   separa «·», «•» y «|» pegados por el OCR a un apellido («Núñez·RUT»).
-- Domicilio partido en tres líneas: la numeración bajo una calle sin número («Los Aromos» + «2345, Providencia») se oculta. Un número solo («2345») no se busca en el resto del texto; la segunda capa lo detiene.
+- Domicilio partido en tres líneas: la numeración bajo una calle sin número se oculta con o sin coma, con guion o con «N°» («2345 Providencia», «N° 2345, Providencia», «2345 - Providencia»). Solo la parte del domicilio: un campo siguiente («Hb=13.2») se conserva. Un número solo («2345») no se busca en el resto del texto; la segunda capa lo detiene.
 - Domicilio partido en dos líneas: también «Colón 1234-B», «Brasil 1234/5», «21 de Mayo 987» y el «Depto 503, Providencia» de la línea siguiente, en la primera y la segunda capa. Los valores clínicos («PA 120/80», «Glucosa 92 mg/dL») se conservan.
 - Verificador: nombres con letras latinas fuera del español («João Conceição», «Wiśniewski»).
 - Verificador: revisa el texto tal como se ve (sin invisibles, ancho completo en ASCII, tildes

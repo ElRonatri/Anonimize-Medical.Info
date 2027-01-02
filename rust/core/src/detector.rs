@@ -703,8 +703,10 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
                     if !cont.chars().any(|c| c.is_ascii_digit()) {
                         // la calle sin número y la numeración abajo («Los Aromos» + «2345, Providencia»)
                         let (nxt, nxt_end) = next_line(text, cont_end);
-                        if HOUSE_LINE_RE.is_match(nxt.trim()).unwrap_or(false) {
-                            sink(rule, &nxt);
+                        // la línea tal cual: el corte de valor se detiene en « - » («2345 - Providencia»)
+                        let raw = &text[text[..nxt_end].rfind('\n').map_or(0, |i| i + 1)..nxt_end];
+                        if let Some(house) = if nxt.is_empty() { None } else { house_part(raw) } {
+                            sink(rule, &house);
                             cont_end = nxt_end;
                         }
                     }
@@ -770,14 +772,37 @@ pub(crate) static UNIT_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("regex")
 });
 
-// Numeración sola al comienzo de la línea («2345, Providencia»), nunca una dosis ni un signo vital (como Python).
-static HOUSE_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
+// Numeración al comienzo de la línea bajo una calle sin número: «2345», «2345 Providencia», «N° 2345,
+// Providencia», «2345 - Providencia», «2345-B, Depto 601». Sólo la parte del domicilio, nunca un campo
+// siguiente («Hb=13.2») ni una dosis o un signo vital (revisión de Codex f0619f3 y d36c9be, como Python).
+const UNIT_WORDS: &[&str] =
+    &["depto", "dpto", "departamento", "block", "blk", "torre", "casa", "piso", "of", "oficina", "local", "interior", "int"];
+static HOUSE_PART_RE: LazyLock<Regex> = LazyLock::new(|| {
     crate::rx::fancy(concat!(
-        r"^\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3})?[ \t]*(?:,[ \t]*[^\W\d_]|$",
-        r"|[ \t]+(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local)\b)"
+        r"^(?P<num>(?:(?i:n[°º]|nro|n[úu]m|#)\.?[ \t]*)?\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3}(?![^\W\d_]))?)",
+        r"(?P<tail>(?:(?:[ \t]*[,\-–][ \t]*|[ \t]+)(?:(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina",
+        r"|local|interior|int)\.?[ \t]*(?:(?i:n[°º])\.?[ \t]*)?\d{1,5}[A-Za-z]?",
+        r"|[A-ZÁÉÍÓÚÑ][^\W\d_]*(?![\w°º⁺₀-₉+]*[ \t]*[=:])))*)"
     ))
     .expect("regex")
 });
+
+fn house_part(line: &str) -> Option<String> {
+    let v = line.trim();
+    let caps = HOUSE_PART_RE.captures(v).ok().flatten()?;
+    let all = caps.get(0).expect("match");
+    let tail = caps.name("tail").map_or("", |m| m.as_str());
+    if tail.is_empty() && !v[all.end()..].trim().is_empty() {
+        return None;
+    }
+    let words: Vec<String> = tail.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).map(norm).collect();
+    if let Some(head) = words.iter().find(|w| !UNIT_WORDS.contains(&w.as_str())) {
+        if CONTEXT_REJECTS.contains(head) || NON_NAME_NORM.contains(head) {
+            return None;
+        }
+    }
+    Some(all.as_str().trim_end_matches([' ', ',', '-', '–']).to_string())
+}
 
 /// La línea tiene forma de dirección aunque su primera palabra sea clínica o común (como Python).
 fn address_signal(v: &str) -> bool {

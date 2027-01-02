@@ -943,11 +943,16 @@ SPLIT_ADDRESSES = [
     ("Los Aromos 1234\nDepto 503, Providencia", "Depto 503"),
     ("AV.\nLos Aromos\n2345, Depto 601, Providencia", "2345"),
     ("AV.\nLos Aromos\n2345, Providencia", "2345"),
+    ("AV.\nLos Aromos\n2345 Providencia", "2345"),
+    ("AV.\nLos Aromos\nN° 2345, Providencia", "2345"),
+    ("AV.\nLos Aromos\n2345 - Providencia", "2345"),
+    ("AV.\nLos Aromos\n2345, Providencia Hb=13.2", "Providencia"),
 ]
 SPLIT_CLINICAL = [
     ("AV.\nLos Aromos\n2 comprimidos cada 8 horas", "2 comprimidos"),
     ("AV.\nLos Aromos\n38,5 °C axilar", "38,5 °C"),
     ("AV.\nLos Aromos\n120/80 mmHg", "120/80"),
+    ("AV.\nLos Aromos\n2345, Providencia Hb=13.2", "Hb=13.2"),
     ("AV.\nDiagnóstico: Neumonía", "Neumonía"),
     ("AV.\nAtorvastatina 20 mg en la noche", "Atorvastatina 20 mg"),
     ("AV.\nPA 120/80 mmHg", "120/80"),

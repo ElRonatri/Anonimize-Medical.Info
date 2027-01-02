@@ -461,13 +461,18 @@ static UNIT_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
         r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d"
     ))
 });
-// Numeración sola al comienzo de la línea tras una calle sin número («2345, Providencia») (como Python).
-static HOUSE_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    rx(concat!(
-        r"^\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3})?[ \t]*(?:,[ \t]*[^\W\d_]|$",
-        r"|[ \t]+(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local)\b)"
-    ))
-});
+// Tras una calle sin número, una línea que empieza con numeración es parte del domicilio salvo que sea una
+// medida («38,5 °C», «120/80», «8 horas») o una dosis en minúscula («2 comprimidos»). Criterio propio del
+// verificador, más amplio que el de la primera capa (revisión de Codex d36c9be, como Python).
+static HOUSE_START_RE: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?i)^(?:(?:n[°º]|nro|n[úu]m|#)\.?[ \t]*)?\d{1,5}(?!\d)(?![.,]\d)(?P<after>.*)$"));
+static DOSE_WORD_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"^[ \t]*[a-záéíóúñü]"));
+
+fn house_start(value: &str) -> bool {
+    let Some(caps) = ok(HOUSE_START_RE.captures(value.trim())) else { return false };
+    let after = caps.name("after").map_or("", |m| m.as_str());
+    !(is_match(&CONT_UNIT_RE, value) || is_match(&CONT_FRACTION_RE, value) || is_match(&DOSE_WORD_RE, after))
+}
 const CONT_PARTICLES: &[&str] = &["de", "del", "la", "las", "los", "el", "y"];
 
 fn address_signal(v: &str) -> bool {
@@ -534,7 +539,7 @@ fn address_continuation(c: &mut Collector, t: &Text, pos: usize, label: &str) {
 fn address_unit_line(c: &mut Collector, t: &Text, pos: usize, label: &str, house: bool) {
     let Some(caps) = ok(CONTINUATION_RE.captures(&t.s[pos..])) else { return };
     let vm = caps.name("value").expect("value");
-    if is_match(&UNIT_LINE_RE, vm.as_str()) || house && is_match(&HOUSE_LINE_RE, vm.as_str()) {
+    if is_match(&UNIT_LINE_RE, vm.as_str()) || house && house_start(vm.as_str()) {
         let value = vm.as_str().trim_end_matches([' ', '*', '_']);
         let start = t.ch(pos + vm.start());
         c.add("ADDRESS", &format!("label:{}", plain(label)), CRITICAL, start, start + value.chars().count());
