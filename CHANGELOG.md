@@ -46,6 +46,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   exactas). Medición reproducible con `scripts/bench_ocr_rust.py`; ver `docs/rendimiento-rust.md`.
 
 ### Seguridad
+- Detección (Python y Rust): nombres con letras latinas fuera del español (portugués, polaco,
+  rumano, turco, checo, nórdico, vietnamita: «João Conceição», «Łukasz Wiśniewski»). Antes
+  quedaban a la vista con etiqueta y en prosa. La búsqueda literal también reconoce sus variantes
+  con tilde («Wiśniewski» ya no escapa como «Wisniewski»).
 - Detección (Python y Rust, mismo comportamiento): nombres sin etiqueta tras «paciente», una
   derivación («derivo a ...») o un parentesco («su hija ...»), y nombres justo antes de un RUT/DNI
   (listados con varios pacientes); teléfonos fijos con código de área entre paréntesis

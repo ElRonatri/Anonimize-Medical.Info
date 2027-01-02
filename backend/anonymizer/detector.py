@@ -71,8 +71,11 @@ def lookup_key(text: str) -> str:
     return _SEP_CLASS_RE.sub("/", norm(text.replace(",", " ")))
 
 
-_EQUIV = {"a": "aáàäâ", "e": "eéèëê", "i": "iíìïî", "o": "oóòöô", "u": "uúùüû",
-          "n": "nñ", "c": "cç"}
+# Variantes con tilde de cada letra (las letras de `rules.LOWER`), igual en `normalize.rs`.
+_EQUIV = {"a": "aáàäâãåāăąạảấầẩẫậắằẳẵặ", "c": "cçćĉċč", "d": "dď", "e": "eéèëêēĕėęěẹẻẽếềểễệ", "g": "gĝğġģ",
+          "h": "hĥ", "i": "iíìïîĩīĭįỉị", "j": "jĵ", "k": "kķ", "l": "lĺļľ", "n": "nñńņň",
+          "o": "oóòöôõōŏőơọỏốồổỗộớờởỡợ", "r": "rŕŗř", "s": "sśŝşšſș", "t": "tţťț", "u": "uúùüûũūŭůűųưụủứừửữự",
+          "w": "wŵ", "y": "yýÿŷỳỵỷỹ", "z": "zźżž"}
 
 
 def fuzzy_text_pattern(value: str, space: str = r"\s+") -> str:

@@ -26,13 +26,25 @@ pub fn lookup_key(text: &str) -> String {
 
 fn equiv(c: char) -> Option<&'static str> {
     Some(match c {
-        'a' => "aáàäâ",
-        'e' => "eéèëê",
-        'i' => "iíìïî",
-        'o' => "oóòöô",
-        'u' => "uúùüû",
-        'n' => "nñ",
-        'c' => "cç",
+        'a' => "aáàäâãåāăąạảấầẩẫậắằẳẵặ",
+        'c' => "cçćĉċč",
+        'd' => "dď",
+        'e' => "eéèëêēĕėęěẹẻẽếềểễệ",
+        'g' => "gĝğġģ",
+        'h' => "hĥ",
+        'i' => "iíìïîĩīĭįỉị",
+        'j' => "jĵ",
+        'k' => "kķ",
+        'l' => "lĺļľ",
+        'n' => "nñńņň",
+        'o' => "oóòöôõōŏőơọỏốồổỗộớờởỡợ",
+        'r' => "rŕŗř",
+        's' => "sśŝşšſș",
+        't' => "tţťț",
+        'u' => "uúùüûũūŭůűųưụủứừửữự",
+        'w' => "wŵ",
+        'y' => "yýÿŷỳỵỷỹ",
+        'z' => "zźżž",
         _ => return None,
     })
 }
@@ -113,7 +125,7 @@ mod tests {
         assert_eq!(norm_digits("12.345.678-K"), "12345678k");
         assert_eq!(lookup_key("Pérez, Ana"), "perez ana");
         assert_eq!(lookup_key("01-02.2020"), "01/02/2020");
-        assert_eq!(fuzzy_text_pattern("Ana Ñ.", SPACE), r"[aáàäâ][nñ][aáàäâ]\s+[nñ][/.\-]");
+        assert_eq!(fuzzy_text_pattern("Ana Ñ.", SPACE), r"[aáàäâãåāăąạảấầẩẫậắằẳẵặ][nñńņň][aáàäâãåāăąạảấầẩẫậắằẳẵặ]\s+[nñńņň][/.\-]");
         assert_eq!(fuzzy_digits_pattern("1.2-3"), r"1[\s.\-/():]*2[\s.\-/():]*3");
     }
 
