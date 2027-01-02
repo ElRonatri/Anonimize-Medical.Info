@@ -101,3 +101,21 @@ fn name_lists_match_python() {
         assert_eq!(body.split_whitespace().collect::<Vec<_>>().join(" "), rust, "{name}");
     }
 }
+
+#[test]
+fn an_equation_after_a_sensitive_field_is_kept() {
+    // revisión de Codex 639e77f (como test_an_equation_after_a_sensitive_field_is_kept de Python)
+    for (line, leaks, clinical) in [
+        ("Domicilio= Los Aromos 1234 Hb= 13.2", &["Aromos", "1234"][..], "Hb= 13.2"),
+        ("Nombre= Paula Soto pH = 7.35", &["Paula", "Soto"][..], "pH = 7.35"),
+        ("RUT= 13.775.513-0 K= 4.1", &["13.775.513-0"][..], "K= 4.1"),
+        ("Teléfono= +56 9 7123 4567 Na=139", &["7123 4567"][..], "Na=139"),
+        ("Dirección: Los Leones 1234 PaCO2=40", &["Leones"][..], "PaCO2=40"),
+    ] {
+        let o = out(line);
+        for leak in leaks {
+            assert!(!o.contains(leak), "{o:?}");
+        }
+        assert!(o.contains(clinical), "{o:?}");
+    }
+}

@@ -594,6 +594,11 @@ fn cut_value(rest: &str) -> String {
             rest = &rest[..m.start()];
         }
     }
+    if let Some(m) = rules::EQUATION_RE.find(rest).ok().flatten() {
+        if m.start() > 0 {
+            rest = &rest[..m.start()];
+        }
+    }
     rest.trim().to_string()
 }
 

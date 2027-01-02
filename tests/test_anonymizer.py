@@ -228,3 +228,17 @@ def test_equals_separator_for_labels_preserves_clinical_equations():
     for clinical in ("45 años", "pH = 7.35", "PaCO2 = 40", "Hb = 13.2", "Na= 139", "K= 4.1"):
         assert clinical in out, f"Se perdió valor clínico {clinical!r} en:\n{out}"
 
+
+
+@pytest.mark.parametrize("line,leaks,clinical", [
+    ("Domicilio= Los Aromos 1234 Hb= 13.2", ["Aromos", "1234"], "Hb= 13.2"),
+    ("Nombre= Paula Soto pH = 7.35", ["Paula", "Soto"], "pH = 7.35"),
+    ("RUT= 13.775.513-0 K= 4.1", ["13.775.513-0"], "K= 4.1"),
+    ("Teléfono= +56 9 7123 4567 Na=139", ["7123 4567"], "Na=139"),
+    ("Dirección: Los Leones 1234 PaCO2=40", ["Leones"], "PaCO2=40"),
+])
+def test_an_equation_after_a_sensitive_field_is_kept(line, leaks, clinical):
+    out = anonymize_document(load_text(line), {"output_format": "text", "region": "CL"})["text"]
+    for leak in leaks:
+        assert leak not in out, out
+    assert clinical in out, out

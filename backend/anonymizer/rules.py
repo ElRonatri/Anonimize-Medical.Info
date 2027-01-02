@@ -254,6 +254,9 @@ _ALL_LABELS = (PATIENT_LABELS + PROFESSIONAL_LABELS + PERSON_LABELS + RECORD_LAB
 NEXT_LABEL_RE = re.compile(
     rf"(?<![\w])(?:{_alternation(_ALL_LABELS)})(?![\w]){_NUMBER_MARK}\s*[:：=]", re.IGNORECASE)
 VALUE_STOP_RE = re.compile(r"\s{3,}|\t|\||;|\s+-\s+")
+# Una ecuación de laboratorio tras el valor («Hb= 13.2», «pH = 7.35», «K=4.1»): es otro campo, no
+# parte del dato («Domicilio= Los Aromos 1234 Hb= 13.2»).
+EQUATION_RE = re.compile(r"(?<![\w])[A-Za-z][A-Za-z0-9]{0,11}[ \t]*=[ \t]*[-+<>]?\d")
 
 # --------------------------------------------------------------------------- patrones
 
