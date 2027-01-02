@@ -1,0 +1,1380 @@
+{
+  "dev": {
+    "ner": {
+      "categories": {
+        "CALLE": {
+          "full": 260,
+          "miss": 123,
+          "partial": 51
+        },
+        "CENTRO_SALUD": {
+          "miss": 2
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 241
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "full": 1,
+          "miss": 516,
+          "partial": 4
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "full": 1,
+          "miss": 90,
+          "partial": 1
+        },
+        "FECHAS": {
+          "full": 640,
+          "miss": 82,
+          "partial": 2
+        },
+        "HOSPITAL": {
+          "miss": 128,
+          "partial": 12
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 1,
+          "miss": 193
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 32
+        },
+        "ID_EMPLEO_PERSONAL_SANITARIO": {
+          "miss": 1
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 272,
+          "miss": 20
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "miss": 226
+        },
+        "INSTITUCION": {
+          "full": 6,
+          "miss": 63,
+          "partial": 3
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 487,
+          "miss": 4,
+          "partial": 6
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 495,
+          "miss": 3,
+          "partial": 5
+        },
+        "NUMERO_FAX": {
+          "full": 6
+        },
+        "NUMERO_TELEFONO": {
+          "full": 24,
+          "miss": 1
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 6
+        },
+        "PAIS": {
+          "miss": 347
+        },
+        "PROFESION": {
+          "miss": 4
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 7,
+          "miss": 448
+        },
+        "TERRITORIO": {
+          "full": 18,
+          "miss": 968,
+          "partial": 1
+        }
+      },
+      "characters": {
+        "f1": 0.7099523087729676,
+        "f2": 0.6124385281191996,
+        "precision": 0.966408333752705,
+        "recall": 0.5610629035556725
+      },
+      "coverage": {
+        "full": 2491,
+        "miss": 3225,
+        "partial": 85
+      },
+      "documents": 250,
+      "engine": "ner",
+      "exact": {
+        "f1": 0.5793838862559242,
+        "f2": 0.4730487946445846,
+        "precision": 0.9264873057976506,
+        "recall": 0.421479055335287
+      },
+      "incomplete": 250,
+      "seconds": 30.092512236999994,
+      "split": "dev"
+    },
+    "presidio": {
+      "categories": {
+        "CALLE": {
+          "full": 7,
+          "miss": 254,
+          "partial": 173
+        },
+        "CENTRO_SALUD": {
+          "partial": 2
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 239,
+          "miss": 1,
+          "partial": 1
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "full": 18,
+          "miss": 484,
+          "partial": 19
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "full": 4,
+          "miss": 86,
+          "partial": 2
+        },
+        "FECHAS": {
+          "full": 505,
+          "miss": 211,
+          "partial": 8
+        },
+        "HOSPITAL": {
+          "full": 100,
+          "miss": 30,
+          "partial": 10
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 19,
+          "miss": 172,
+          "partial": 3
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 5,
+          "miss": 27
+        },
+        "ID_EMPLEO_PERSONAL_SANITARIO": {
+          "partial": 1
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 15,
+          "miss": 276,
+          "partial": 1
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "full": 31,
+          "miss": 195
+        },
+        "INSTITUCION": {
+          "full": 51,
+          "miss": 12,
+          "partial": 9
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 365,
+          "miss": 111,
+          "partial": 21
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 329,
+          "miss": 167,
+          "partial": 7
+        },
+        "NUMERO_FAX": {
+          "full": 3,
+          "miss": 3
+        },
+        "NUMERO_TELEFONO": {
+          "full": 3,
+          "miss": 22
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 5,
+          "partial": 1
+        },
+        "PAIS": {
+          "full": 186,
+          "miss": 161
+        },
+        "PROFESION": {
+          "miss": 4
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 83,
+          "miss": 372
+        },
+        "TERRITORIO": {
+          "full": 516,
+          "miss": 468,
+          "partial": 3
+        }
+      },
+      "characters": {
+        "f1": 0.5141680931430107,
+        "f2": 0.5241019103871534,
+        "precision": 0.4984229292375206,
+        "recall": 0.5309404855815584
+      },
+      "coverage": {
+        "full": 2479,
+        "miss": 3061,
+        "partial": 261
+      },
+      "documents": 250,
+      "engine": "presidio",
+      "exact": {
+        "f1": 0.3140612725844462,
+        "f2": 0.33169614708127304,
+        "precision": 0.2884976187039977,
+        "recall": 0.3445957593518359
+      },
+      "incomplete": 250,
+      "seconds": 17.37352968999994,
+      "split": "dev"
+    },
+    "python": {
+      "categories": {
+        "CALLE": {
+          "full": 258,
+          "miss": 141,
+          "partial": 35
+        },
+        "CENTRO_SALUD": {
+          "miss": 2
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 241
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "full": 1,
+          "miss": 516,
+          "partial": 4
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "miss": 90,
+          "partial": 2
+        },
+        "FECHAS": {
+          "full": 640,
+          "miss": 82,
+          "partial": 2
+        },
+        "HOSPITAL": {
+          "miss": 132,
+          "partial": 8
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 1,
+          "miss": 193
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 32
+        },
+        "ID_EMPLEO_PERSONAL_SANITARIO": {
+          "miss": 1
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 272,
+          "miss": 20
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "miss": 226
+        },
+        "INSTITUCION": {
+          "full": 1,
+          "miss": 68,
+          "partial": 3
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 486,
+          "miss": 5,
+          "partial": 6
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 495,
+          "miss": 3,
+          "partial": 5
+        },
+        "NUMERO_FAX": {
+          "full": 6
+        },
+        "NUMERO_TELEFONO": {
+          "full": 24,
+          "miss": 1
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 6
+        },
+        "PAIS": {
+          "miss": 347
+        },
+        "PROFESION": {
+          "miss": 4
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 7,
+          "miss": 448
+        },
+        "TERRITORIO": {
+          "full": 3,
+          "miss": 984
+        }
+      },
+      "characters": {
+        "f1": 0.7059328919229368,
+        "f2": 0.604846323969492,
+        "precision": 0.978486550858208,
+        "recall": 0.5521372016244486
+      },
+      "coverage": {
+        "full": 2467,
+        "miss": 3269,
+        "partial": 65
+      },
+      "documents": 250,
+      "engine": "python",
+      "exact": {
+        "f1": 0.5817964071856288,
+        "f2": 0.47159554226692035,
+        "precision": 0.9529227147901138,
+        "recall": 0.41872091018789864
+      },
+      "incomplete": 250,
+      "seconds": 2.435868835000008,
+      "split": "dev"
+    },
+    "rust": {
+      "categories": {
+        "CALLE": {
+          "full": 258,
+          "miss": 141,
+          "partial": 35
+        },
+        "CENTRO_SALUD": {
+          "miss": 2
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 241
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "full": 1,
+          "miss": 516,
+          "partial": 4
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "miss": 90,
+          "partial": 2
+        },
+        "FECHAS": {
+          "full": 640,
+          "miss": 82,
+          "partial": 2
+        },
+        "HOSPITAL": {
+          "miss": 132,
+          "partial": 8
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 1,
+          "miss": 193
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 32
+        },
+        "ID_EMPLEO_PERSONAL_SANITARIO": {
+          "miss": 1
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 272,
+          "miss": 20
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "miss": 226
+        },
+        "INSTITUCION": {
+          "full": 1,
+          "miss": 68,
+          "partial": 3
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 486,
+          "miss": 5,
+          "partial": 6
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 495,
+          "miss": 3,
+          "partial": 5
+        },
+        "NUMERO_FAX": {
+          "full": 6
+        },
+        "NUMERO_TELEFONO": {
+          "full": 24,
+          "miss": 1
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 6
+        },
+        "PAIS": {
+          "miss": 347
+        },
+        "PROFESION": {
+          "miss": 4
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 7,
+          "miss": 448
+        },
+        "TERRITORIO": {
+          "full": 3,
+          "miss": 984
+        }
+      },
+      "characters": {
+        "f1": 0.7059328919229368,
+        "f2": 0.604846323969492,
+        "precision": 0.978486550858208,
+        "recall": 0.5521372016244486
+      },
+      "coverage": {
+        "full": 2467,
+        "miss": 3269,
+        "partial": 65
+      },
+      "documents": 250,
+      "engine": "rust",
+      "exact": {
+        "f1": 0.5817964071856288,
+        "f2": 0.47159554226692035,
+        "precision": 0.9529227147901138,
+        "recall": 0.41872091018789864
+      },
+      "incomplete": 250,
+      "seconds": 10.391429825999978,
+      "split": "dev"
+    }
+  },
+  "test": {
+    "ner": {
+      "categories": {
+        "CALLE": {
+          "full": 250,
+          "miss": 104,
+          "partial": 59
+        },
+        "CENTRO_SALUD": {
+          "miss": 5,
+          "partial": 1
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 248,
+          "miss": 1
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "miss": 514,
+          "partial": 4
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "full": 2,
+          "miss": 79
+        },
+        "FECHAS": {
+          "full": 570,
+          "miss": 41
+        },
+        "HOSPITAL": {
+          "full": 1,
+          "miss": 112,
+          "partial": 17
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 1,
+          "miss": 197
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 39
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 269,
+          "miss": 14
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "miss": 234
+        },
+        "INSTITUCION": {
+          "full": 3,
+          "miss": 60,
+          "partial": 4
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 492,
+          "miss": 2,
+          "partial": 7
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 499,
+          "miss": 1,
+          "partial": 2
+        },
+        "NUMERO_FAX": {
+          "full": 7
+        },
+        "NUMERO_TELEFONO": {
+          "full": 20,
+          "miss": 6
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 7
+        },
+        "PAIS": {
+          "full": 2,
+          "miss": 361
+        },
+        "PROFESION": {
+          "miss": 9
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 7,
+          "miss": 454
+        },
+        "TERRITORIO": {
+          "full": 13,
+          "miss": 943
+        }
+      },
+      "characters": {
+        "f1": 0.7149132461168904,
+        "f2": 0.6180461329715061,
+        "precision": 0.9676926265609617,
+        "recall": 0.5668432155160639
+      },
+      "coverage": {
+        "full": 2423,
+        "miss": 3144,
+        "partial": 94
+      },
+      "documents": 250,
+      "engine": "ner",
+      "exact": {
+        "f1": 0.5765393039669019,
+        "f2": 0.4700210309114718,
+        "precision": 0.926476339460305,
+        "recall": 0.418477300830242
+      },
+      "incomplete": 250,
+      "seconds": 21.736166467999965,
+      "split": "test"
+    },
+    "presidio": {
+      "categories": {
+        "CALLE": {
+          "full": 10,
+          "miss": 253,
+          "partial": 150
+        },
+        "CENTRO_SALUD": {
+          "full": 4,
+          "miss": 1,
+          "partial": 1
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 247,
+          "miss": 2
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "full": 14,
+          "miss": 487,
+          "partial": 17
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "full": 4,
+          "miss": 77
+        },
+        "FECHAS": {
+          "full": 506,
+          "miss": 103,
+          "partial": 2
+        },
+        "HOSPITAL": {
+          "full": 89,
+          "miss": 23,
+          "partial": 18
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 12,
+          "miss": 179,
+          "partial": 7
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 5,
+          "miss": 34
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 13,
+          "miss": 270
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "full": 30,
+          "miss": 203,
+          "partial": 1
+        },
+        "INSTITUCION": {
+          "full": 48,
+          "miss": 11,
+          "partial": 8
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 357,
+          "miss": 111,
+          "partial": 33
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 315,
+          "miss": 183,
+          "partial": 4
+        },
+        "NUMERO_FAX": {
+          "full": 2,
+          "miss": 5
+        },
+        "NUMERO_TELEFONO": {
+          "full": 2,
+          "miss": 24
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 7
+        },
+        "PAIS": {
+          "full": 203,
+          "miss": 160
+        },
+        "PROFESION": {
+          "miss": 9
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 75,
+          "miss": 386
+        },
+        "TERRITORIO": {
+          "full": 497,
+          "miss": 454,
+          "partial": 5
+        }
+      },
+      "characters": {
+        "f1": 0.5164330397227643,
+        "f2": 0.5233607469663516,
+        "precision": 0.5052856271599919,
+        "recall": 0.528083407949251
+      },
+      "coverage": {
+        "full": 2433,
+        "miss": 2982,
+        "partial": 246
+      },
+      "documents": 250,
+      "engine": "presidio",
+      "exact": {
+        "f1": 0.31833239072473135,
+        "f2": 0.3354904632152589,
+        "precision": 0.2933293627159023,
+        "recall": 0.3479950538774068
+      },
+      "incomplete": 250,
+      "seconds": 17.92418214700001,
+      "split": "test"
+    },
+    "python": {
+      "categories": {
+        "CALLE": {
+          "full": 250,
+          "miss": 119,
+          "partial": 44
+        },
+        "CENTRO_SALUD": {
+          "miss": 5,
+          "partial": 1
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 248,
+          "miss": 1
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "miss": 514,
+          "partial": 4
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "full": 2,
+          "miss": 79
+        },
+        "FECHAS": {
+          "full": 570,
+          "miss": 41
+        },
+        "HOSPITAL": {
+          "miss": 113,
+          "partial": 17
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 1,
+          "miss": 197
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 39
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 269,
+          "miss": 14
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "miss": 234
+        },
+        "INSTITUCION": {
+          "miss": 67
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 491,
+          "miss": 4,
+          "partial": 6
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 499,
+          "miss": 1,
+          "partial": 2
+        },
+        "NUMERO_FAX": {
+          "full": 7
+        },
+        "NUMERO_TELEFONO": {
+          "full": 20,
+          "miss": 6
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 7
+        },
+        "PAIS": {
+          "full": 1,
+          "miss": 362
+        },
+        "PROFESION": {
+          "miss": 9
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 7,
+          "miss": 454
+        },
+        "TERRITORIO": {
+          "full": 7,
+          "miss": 949
+        }
+      },
+      "characters": {
+        "f1": 0.7109251978012423,
+        "f2": 0.6108229966267364,
+        "precision": 0.9780701754385965,
+        "recall": 0.5584052934302581
+      },
+      "coverage": {
+        "full": 2411,
+        "miss": 3176,
+        "partial": 74
+      },
+      "documents": 250,
+      "engine": "python",
+      "exact": {
+        "f1": 0.5804315841098577,
+        "f2": 0.47078244958033333,
+        "precision": 0.9486973947895792,
+        "recall": 0.41812400635930047
+      },
+      "incomplete": 250,
+      "seconds": 2.099156278999999,
+      "split": "test"
+    },
+    "rust": {
+      "categories": {
+        "CALLE": {
+          "full": 250,
+          "miss": 119,
+          "partial": 44
+        },
+        "CENTRO_SALUD": {
+          "miss": 5,
+          "partial": 1
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 248,
+          "miss": 1
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "miss": 514,
+          "partial": 4
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "full": 2,
+          "miss": 79
+        },
+        "FECHAS": {
+          "full": 570,
+          "miss": 41
+        },
+        "HOSPITAL": {
+          "miss": 113,
+          "partial": 17
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 1,
+          "miss": 197
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 39
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 269,
+          "miss": 14
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "miss": 234
+        },
+        "INSTITUCION": {
+          "miss": 67
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 491,
+          "miss": 4,
+          "partial": 6
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 499,
+          "miss": 1,
+          "partial": 2
+        },
+        "NUMERO_FAX": {
+          "full": 7
+        },
+        "NUMERO_TELEFONO": {
+          "full": 20,
+          "miss": 6
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 7
+        },
+        "PAIS": {
+          "full": 1,
+          "miss": 362
+        },
+        "PROFESION": {
+          "miss": 9
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 7,
+          "miss": 454
+        },
+        "TERRITORIO": {
+          "full": 7,
+          "miss": 949
+        }
+      },
+      "characters": {
+        "f1": 0.7109251978012423,
+        "f2": 0.6108229966267364,
+        "precision": 0.9780701754385965,
+        "recall": 0.5584052934302581
+      },
+      "coverage": {
+        "full": 2411,
+        "miss": 3176,
+        "partial": 74
+      },
+      "documents": 250,
+      "engine": "rust",
+      "exact": {
+        "f1": 0.5804315841098577,
+        "f2": 0.47078244958033333,
+        "precision": 0.9486973947895792,
+        "recall": 0.41812400635930047
+      },
+      "incomplete": 250,
+      "seconds": 12.498266713000021,
+      "split": "test"
+    }
+  },
+  "train": {
+    "ner": {
+      "categories": {
+        "CALLE": {
+          "full": 515,
+          "miss": 237,
+          "partial": 110
+        },
+        "CENTRO_SALUD": {
+          "miss": 3,
+          "partial": 3
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 467,
+          "partial": 2
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "full": 2,
+          "miss": 1027,
+          "partial": 6
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "full": 2,
+          "miss": 239,
+          "partial": 2
+        },
+        "FECHAS": {
+          "full": 1116,
+          "miss": 114,
+          "partial": 1
+        },
+        "HOSPITAL": {
+          "full": 3,
+          "miss": 221,
+          "partial": 31
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 1,
+          "miss": 390
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 77
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 530,
+          "miss": 36,
+          "partial": 1
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "miss": 471
+        },
+        "INSTITUCION": {
+          "full": 12,
+          "miss": 77,
+          "partial": 9
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 982,
+          "miss": 9,
+          "partial": 9
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 1001,
+          "miss": 1,
+          "partial": 7
+        },
+        "NUMERO_FAX": {
+          "full": 15
+        },
+        "NUMERO_TELEFONO": {
+          "full": 46,
+          "miss": 11,
+          "partial": 1
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 8,
+          "partial": 1
+        },
+        "PAIS": {
+          "full": 8,
+          "miss": 705
+        },
+        "PROFESION": {
+          "miss": 24
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 19,
+          "miss": 906
+        },
+        "TERRITORIO": {
+          "full": 47,
+          "miss": 1825,
+          "partial": 3
+        }
+      },
+      "characters": {
+        "f1": 0.7186341703874337,
+        "f2": 0.6221368720814766,
+        "precision": 0.9691762870913717,
+        "recall": 0.5710196672165352
+      },
+      "coverage": {
+        "full": 4843,
+        "miss": 6304,
+        "partial": 186
+      },
+      "documents": 500,
+      "engine": "ner",
+      "exact": {
+        "f1": 0.574623237724842,
+        "f2": 0.4685363194926172,
+        "precision": 0.9228967401912942,
+        "recall": 0.417188740845319
+      },
+      "incomplete": 500,
+      "seconds": 51.21537595899997,
+      "split": "train"
+    },
+    "presidio": {
+      "categories": {
+        "CALLE": {
+          "full": 19,
+          "miss": 514,
+          "partial": 329
+        },
+        "CENTRO_SALUD": {
+          "full": 3,
+          "miss": 2,
+          "partial": 1
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 467,
+          "partial": 2
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "full": 31,
+          "miss": 975,
+          "partial": 29
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "full": 9,
+          "miss": 227,
+          "partial": 7
+        },
+        "FECHAS": {
+          "full": 999,
+          "miss": 223,
+          "partial": 9
+        },
+        "HOSPITAL": {
+          "full": 161,
+          "miss": 51,
+          "partial": 43
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 22,
+          "miss": 355,
+          "partial": 14
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 3,
+          "miss": 74
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 25,
+          "miss": 540,
+          "partial": 2
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "full": 62,
+          "miss": 407,
+          "partial": 2
+        },
+        "INSTITUCION": {
+          "full": 77,
+          "miss": 13,
+          "partial": 8
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 738,
+          "miss": 205,
+          "partial": 57
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 677,
+          "miss": 318,
+          "partial": 14
+        },
+        "NUMERO_FAX": {
+          "miss": 15
+        },
+        "NUMERO_TELEFONO": {
+          "full": 1,
+          "miss": 57
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 5,
+          "partial": 4
+        },
+        "PAIS": {
+          "full": 392,
+          "miss": 320,
+          "partial": 1
+        },
+        "PROFESION": {
+          "full": 1,
+          "miss": 22,
+          "partial": 1
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 157,
+          "miss": 768
+        },
+        "TERRITORIO": {
+          "full": 955,
+          "miss": 914,
+          "partial": 6
+        }
+      },
+      "characters": {
+        "f1": 0.513541968546976,
+        "f2": 0.5216702391209079,
+        "precision": 0.5005434860338391,
+        "recall": 0.5272335585534691
+      },
+      "coverage": {
+        "full": 4799,
+        "miss": 6005,
+        "partial": 529
+      },
+      "documents": 500,
+      "engine": "presidio",
+      "exact": {
+        "f1": 0.30867131177252405,
+        "f2": 0.32569524716121573,
+        "precision": 0.2839359810314167,
+        "recall": 0.33812759198799963
+      },
+      "incomplete": 500,
+      "seconds": 32.37211995500002,
+      "split": "train"
+    },
+    "python": {
+      "categories": {
+        "CALLE": {
+          "full": 515,
+          "miss": 275,
+          "partial": 72
+        },
+        "CENTRO_SALUD": {
+          "miss": 4,
+          "partial": 2
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 467,
+          "partial": 2
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "full": 2,
+          "miss": 1027,
+          "partial": 6
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "full": 1,
+          "miss": 240,
+          "partial": 2
+        },
+        "FECHAS": {
+          "full": 1116,
+          "miss": 114,
+          "partial": 1
+        },
+        "HOSPITAL": {
+          "full": 2,
+          "miss": 229,
+          "partial": 24
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 1,
+          "miss": 390
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 77
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 530,
+          "miss": 36,
+          "partial": 1
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "miss": 471
+        },
+        "INSTITUCION": {
+          "full": 1,
+          "miss": 89,
+          "partial": 8
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 980,
+          "miss": 12,
+          "partial": 8
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 1001,
+          "miss": 1,
+          "partial": 7
+        },
+        "NUMERO_FAX": {
+          "full": 15
+        },
+        "NUMERO_TELEFONO": {
+          "full": 46,
+          "miss": 11,
+          "partial": 1
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 9
+        },
+        "PAIS": {
+          "miss": 713
+        },
+        "PROFESION": {
+          "miss": 24
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 19,
+          "miss": 906
+        },
+        "TERRITORIO": {
+          "full": 12,
+          "miss": 1862,
+          "partial": 1
+        }
+      },
+      "characters": {
+        "f1": 0.7136031316562086,
+        "f2": 0.6129260345228265,
+        "precision": 0.9826007688954065,
+        "recall": 0.5602332045285066
+      },
+      "coverage": {
+        "full": 4785,
+        "miss": 6413,
+        "partial": 135
+      },
+      "documents": 500,
+      "engine": "python",
+      "exact": {
+        "f1": 0.578051029818629,
+        "f2": 0.4676309088015279,
+        "precision": 0.9531630170316302,
+        "recall": 0.4148063178328774
+      },
+      "incomplete": 500,
+      "seconds": 4.469116960000008,
+      "split": "train"
+    },
+    "rust": {
+      "categories": {
+        "CALLE": {
+          "full": 515,
+          "miss": 275,
+          "partial": 72
+        },
+        "CENTRO_SALUD": {
+          "miss": 4,
+          "partial": 2
+        },
+        "CORREO_ELECTRONICO": {
+          "full": 467,
+          "partial": 2
+        },
+        "EDAD_SUJETO_ASISTENCIA": {
+          "full": 2,
+          "miss": 1027,
+          "partial": 6
+        },
+        "FAMILIARES_SUJETO_ASISTENCIA": {
+          "full": 1,
+          "miss": 240,
+          "partial": 2
+        },
+        "FECHAS": {
+          "full": 1116,
+          "miss": 114,
+          "partial": 1
+        },
+        "HOSPITAL": {
+          "full": 2,
+          "miss": 229,
+          "partial": 24
+        },
+        "ID_ASEGURAMIENTO": {
+          "full": 1,
+          "miss": 390
+        },
+        "ID_CONTACTO_ASISTENCIAL": {
+          "full": 77
+        },
+        "ID_SUJETO_ASISTENCIA": {
+          "full": 530,
+          "miss": 36,
+          "partial": 1
+        },
+        "ID_TITULACION_PERSONAL_SANITARIO": {
+          "miss": 471
+        },
+        "INSTITUCION": {
+          "full": 1,
+          "miss": 89,
+          "partial": 8
+        },
+        "NOMBRE_PERSONAL_SANITARIO": {
+          "full": 980,
+          "miss": 12,
+          "partial": 8
+        },
+        "NOMBRE_SUJETO_ASISTENCIA": {
+          "full": 1001,
+          "miss": 1,
+          "partial": 7
+        },
+        "NUMERO_FAX": {
+          "full": 15
+        },
+        "NUMERO_TELEFONO": {
+          "full": 46,
+          "miss": 11,
+          "partial": 1
+        },
+        "OTROS_SUJETO_ASISTENCIA": {
+          "miss": 9
+        },
+        "PAIS": {
+          "miss": 713
+        },
+        "PROFESION": {
+          "miss": 24
+        },
+        "SEXO_SUJETO_ASISTENCIA": {
+          "full": 19,
+          "miss": 906
+        },
+        "TERRITORIO": {
+          "full": 12,
+          "miss": 1862,
+          "partial": 1
+        }
+      },
+      "characters": {
+        "f1": 0.7136031316562086,
+        "f2": 0.6129260345228265,
+        "precision": 0.9826007688954065,
+        "recall": 0.5602332045285066
+      },
+      "coverage": {
+        "full": 4785,
+        "miss": 6413,
+        "partial": 135
+      },
+      "documents": 500,
+      "engine": "rust",
+      "exact": {
+        "f1": 0.578051029818629,
+        "f2": 0.4676309088015279,
+        "precision": 0.9531630170316302,
+        "recall": 0.4148063178328774
+      },
+      "incomplete": 500,
+      "seconds": 19.88002752899996,
+      "split": "train"
+    }
+  }
+}
