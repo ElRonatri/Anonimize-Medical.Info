@@ -708,6 +708,19 @@ def _marker_residue(c: _Collector, text: str) -> None:
             c.add("NAME", "marker_residue", CRITICAL, m.start("name"), m.end("name"))
 
 
+# «derivo a [PERSONA_1], Yerko, contactar …»: tras un marcador de persona, coma y una o dos palabras con
+# mayúscula que cierran la frase: el nombre de pila de «Apellido Apellido, Nombre» que quedó fuera.
+_MARKER_GIVEN_RE = re.compile(
+    rf"(?m)\[(?:PACIENTE|PERSONA|PATIENT|PERSON)_\d+\][ \t]*,[ \t]*"
+    rf"(?P<name>[{_UP}][{_LO}'’\-]+(?:[ \t]+[{_UP}][{_LO}'’\-]+)?)[ \t]*(?=[,.;:)]|$)")
+
+
+def _marker_given(c: _Collector, text: str) -> None:
+    for m in _MARKER_GIVEN_RE.finditer(text):
+        if all(_plain(w) not in _COMMON and _plain(w) not in _CLINICAL for w in m.group("name").split()):
+            c.add("NAME", "marker_given", REVIEW, m.start("name"), m.end("name"))
+
+
 # Lo que la detección dejó pegado a un marcador (sin espacio): el resto de un dato que se cortó
 # («[ID_1]45.678-5», «12.3[RUN_CL_1]», «[PACIENTE_1]ez», «juan[EMAIL_1]»).
 _GLUED_RE = re.compile(
@@ -951,6 +964,7 @@ def _scan(text: str, source: str | None, where: str, whitelist: list[str] | None
         _context_ocr(c, text)
         _honorifics(c, text)
         _marker_residue(c, text)
+        _marker_given(c, text)
         _placeholder_residue(c, text)
         _bed_lines(c, text)
         if source:
