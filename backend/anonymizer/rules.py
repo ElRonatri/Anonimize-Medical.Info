@@ -387,6 +387,11 @@ PERSON_CONTEXT_RE = re.compile(
     r"|derivad[oa][ \t]+por|a[ \t]+cargo[ \t]+de"
     r")(?![\w])")
 
+# Listado de camas («Cama 1: Diaz Cortes, Sebastian | J18.9»): al comienzo de la línea, el campo que
+# sigue al número de cama es el paciente si tiene forma de nombre (fuzz, turnos). Misma regex en Rust.
+BED_ROSTER_RE = re.compile(
+    r"(?im)^[ \t]*(?:[-*•][ \t]*)?(?:cama|box|camilla)[ \t]*(?:n[°º]?\.?[ \t]*)?\d{1,3}[a-z]?[ \t]*[:.)\-–][ \t]*")
+
 # Palabras que se saltan entre el contexto y el nombre ("se informa a su hija, renata flores").
 PERSON_CONTEXT_LEAD = frozenset("""
 su sus el la los las al a un una mi del de como por con sr sra srta don dona senor senora

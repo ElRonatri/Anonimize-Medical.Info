@@ -461,6 +461,10 @@ fn capitalized(name: &str) -> String {
 // Terminaciones de adjetivos clínicos habituales: tras la coma no son nombre de pila (como Python).
 static CLINICAL_ADJ_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:ic[oa]|ad[oa]|id[oa]|ente|il|os[oa]|iv[oa]|dor[a]?|ant[e])s?$").unwrap());
+// Forma de término clínico (como Python `_CLINICAL_WORD_RE`): «colecistectomía», «postoperado».
+static CLINICAL_WORD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:ectomia|tomia|stomia|plastia|scopia|grafia|itis|osis|emia|algia|patia|operad[oa]s?)$|^post|^pre$").unwrap()
+});
 static COMMA_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^([^\W\d_]{2,})(?:[ \t]+([^\W\d_]{2,}))?[ \t]*(?=$|\n|[|;\t]|[ \t]{2,})").unwrap()
 });
@@ -886,6 +890,37 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
         if !sig.is_empty() && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2) {
             knowledge.add_value("PERSON", &name, None);
             knowledge.add_name("PERSON", &fixed);
+        }
+    }
+    // Listado de camas: el campo tras «Cama N:» es el paciente si tiene forma de nombre (como Python).
+    for m in rules::BED_ROSTER_RE.find_iter(text).map_while(Result::ok) {
+        let line_end = text[m.end()..].find('\n').map_or(text.len(), |i| m.end() + i);
+        let mut field = cut_value(&text[m.end()..line_end]);
+        if let Some(cut) = rules::BED_FIELD_END_RE.find(&field).ok().flatten() {
+            field.truncate(cut.start());
+        }
+        let field = field.trim_end_matches(&[' ', '\t', ',', '.', ';'][..]);
+        let clinical = field.split_whitespace().any(|w| {
+            let key = norm(w.trim_matches(&['.', ',', ';', ':', '(', ')'][..]));
+            CONTEXT_REJECTS.contains(&key) || CLINICAL_WORD_RE.is_match(&key).unwrap_or(false)
+        });
+        if clinical {
+            continue; // «Cama 7: Post operado colecistectomía»
+        }
+        let mut name = context_person_name(field);
+        if name.is_empty() || labeled_names.iter().any(|(a, b)| *a <= m.end() && m.end() < *b) {
+            continue;
+        }
+        let mut raw = name.clone();
+        if let Some((r, given)) = comma_given_names(field, &name) {
+            raw = r;
+            name = format!("{name} {given}");
+        }
+        let fixed = capitalized(&name);
+        let sig = sig_of(&fixed);
+        if !sig.is_empty() && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2) {
+            knowledge.add_value("PATIENT", &raw, None);
+            knowledge.add_name("PATIENT", &fixed);
         }
     }
     if identifiers::resolver_region(&opts.region).is_some() {

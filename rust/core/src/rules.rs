@@ -417,6 +417,14 @@ const ID_WORDS: &str = r"R[Uu][TtNn]|R\.U\.T\.?|R\.U\.N\.?|DNI|CURP|NIE|SSN|C\.I
 
 /// Contexto fuerte de una persona que no es el profesional (`PERSON_CONTEXT_RE` de Python): tras
 /// él, el detector toma el nombre aunque esté en minúscula o no sea conocido.
+/// Listado de camas («Cama 1: Diaz Cortes, Sebastian | J18.9»): como Python `BED_ROSTER_RE`.
+pub static BED_ROSTER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?im)^[ \t]*(?:[-*•][ \t]*)?(?:cama|box|camilla)[ \t]*(?:n[°º]?\.?[ \t]*)?\d{1,3}[a-z]?[ \t]*[:.)\-–][ \t]*")
+});
+/// Fin del campo de un listado de camas: el documento («, RUT …») o una frase nueva («. Dg:»).
+pub static BED_FIELD_END_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"[ \t]*[,.(\-–]?[ \t]*(?:{ID_WORDS})(?![\w])|\.[ \t]+\S")));
+
 pub static PERSON_CONTEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
         r"(?<![\w])(?i:",

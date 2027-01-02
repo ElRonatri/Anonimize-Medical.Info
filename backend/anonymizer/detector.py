@@ -630,6 +630,15 @@ def _capitalized(name: str) -> str:
 _CLINICAL_ADJ_RE = re.compile(r"(?:ic[oa]|ad[oa]|id[oa]|ente|il|os[oa]|iv[oa]|dor[a]?|ant[e])s?$")
 
 
+# Forma de término clínico (procedimiento, inflamación, estado): «colecistectomía», «apendicitis»,
+# «postoperado». En un listado de camas, el campo con una de estas palabras no es un nombre.
+_CLINICAL_WORD_RE = re.compile(
+    r"(?:ectomia|tomia|stomia|plastia|scopia|grafia|itis|osis|emia|algia|patia|operad[oa]s?)$|^post|^pre$")
+
+
+_BED_FIELD_END_RE = re.compile(rf"[ \t]*[,.(\-–]?[ \t]*(?:{rules._ID_WORDS})(?![\w])|\.[ \t]+\S")
+
+
 def _comma_given_names(value: str, loose: str) -> tuple[str, str] | None:
     """«díaz quispe, paula»: apellidos de un nombre rotulado, coma y nombre de pila, en minúscula.
 
@@ -747,6 +756,32 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
         if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
             knowledge.add_value("PERSON", name)
             knowledge.add_name("PERSON", fixed)
+
+    # Listado de camas: el campo tras «Cama N:» es el paciente si tiene forma de nombre (dos palabras o
+    # más sin términos clínicos, como tras un contexto de persona; «Cama 3: paciente estable» no).
+    for m in rules.BED_ROSTER_RE.finditer(text):
+        line_end = text.find("\n", m.end())
+        rest = text[m.end():line_end if line_end >= 0 else len(text)]
+        # el campo: hasta un separador, la etiqueta siguiente («. Dg:») o el documento («, RUT …»)
+        field = _cut_value(rest)
+        if cut := _BED_FIELD_END_RE.search(field):
+            field = field[:cut.start()]
+        field = field.rstrip(" \t,.;")
+        rejects = _context_rejects()
+        if any(norm(w.strip(".,;:()")) in rejects or _CLINICAL_WORD_RE.search(norm(w.strip(".,;:()")))
+               for w in field.split()):
+            continue  # «Cama 7: Post operado colecistectomía»: un término clínico en el campo
+        name = _context_person_name(field)
+        if not name or any(a <= m.end() < b for a, b in labeled_names):
+            continue
+        raw = name
+        if given := _comma_given_names(field, name):
+            raw, name = given[0], f"{name} {given[1]}"
+        fixed = _capitalized(name)
+        sig = {norm(t) for t in parse_name(fixed) if _significant(t)}
+        if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
+            knowledge.add_value("PATIENT", raw)
+            knowledge.add_name("PATIENT", fixed)
 
     if identifiers.resolver_region(opts.region) is not None:
         for hit in identifiers.contextuales(text):

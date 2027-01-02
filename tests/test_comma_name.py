@@ -36,3 +36,27 @@ def test_the_given_name_after_the_comma_is_hidden(text, leaks):
 def test_a_clinical_word_after_the_comma_is_kept(text, kept):
     out = _out(text)
     assert kept in out and "rojas" not in out.lower() and "soto" not in out.lower(), out
+
+
+@pytest.mark.parametrize("text, leaks", [
+    ("Cama 1: Diaz Cortes, Sebastian, RUT 16.841.988 - 0. Dg: Insuficiencia cardíaca.", ["Diaz", "Sebastian"]),
+    ("Cama 2: castillo zuniga, diego, RUT 10.577.154-1. Dg: Asma bronquial.", ["castillo", "diego"]),
+    ("Cama 3: agustina carmen castro pérez, RUT 19.683.493-1. Dg: Fractura de radio distal.", ["agustina", "castro"]),
+    ("Cama 4: Sebastián Prado Delgado | J18.9 | Neumonía", ["Prado", "Sebastián"]),
+    ("- Cama 5: Tapia Quispe, Renata | 54 años", ["Tapia", "Renata"]),
+])
+def test_the_patient_in_a_bed_list_is_hidden(text, leaks):
+    """Listado de camas (turnos del fuzz): el campo tras «Cama N:» es el paciente si tiene forma de nombre."""
+    out = _out(text)
+    for leak in leaks:
+        assert leak not in out, out
+    assert "Dg:" not in text or text.split("Dg:")[1].strip() in out, out
+
+
+@pytest.mark.parametrize("text", [
+    "Cama 3: Paciente estable", "Cama 4: Sin cambios. Control mañana", "Cama 5: Neumonía adquirida en comunidad",
+    "Cama 6: Libre", "Cama 7: Post operado colecistectomía", "Cama 8: apendicitis aguda operada",
+    "Cama 9: Insuficiencia Cardiaca Descompensada", "Cama 10: Hipertensión arterial | control",
+])
+def test_a_clinical_field_in_a_bed_list_is_kept(text):
+    assert _out(text).strip() == text
