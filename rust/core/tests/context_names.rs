@@ -113,6 +113,10 @@ fn an_equation_after_a_sensitive_field_is_kept() {
         ("Dirección: Los Leones 1234 PaCO2=40", &["Leones"][..], "PaCO2=40"),
         ("Domicilio= Los Aromos 1234 T°=37,2", &["Aromos", "1234"][..], "T°=37,2"),
         ("Domicilio= Los Aromos 1234 SatO2=98%", &["Aromos", "1234"][..], "SatO2=98%"),
+        ("Domicilio: Los Aromos 1234 Na+=139", &["Aromos", "1234"][..], "Na+=139"),
+        ("Domicilio: Los Aromos 1234 K+=4,1", &["Aromos", "1234"][..], "K+=4,1"),
+        ("Domicilio: Los Aromos 1234 SpO₂=98%", &["Aromos", "1234"][..], "SpO₂=98%"),
+        ("Domicilio: Los Aromos 1234 Tº=37,2", &["Aromos", "1234"][..], "Tº=37,2"),
     ] {
         let o = out(line);
         for leak in leaks {
@@ -130,9 +134,11 @@ fn an_address_part_with_equals_is_not_a_lab_result() {
         "Domicilio: Los Aromos 1234 Block=2, Providencia",
         "Domicilio: Los Aromos 1234 Piso=5, Providencia",
         "Domicilio: Los Aromos 1234 Depto.=503, Providencia",
+        "Domicilio: Los Aromos 1234 Interior=403, Providencia",
+        "Domicilio: Los Aromos 1234 CP=7500000, Providencia",
     ] {
         let o = out(line);
-        for leak in ["Aromos", "503", "=2", "=5", "Providencia"] {
+        for leak in ["Aromos", "503", "=2", "=5", "403", "7500000", "Providencia"] {
             assert!(!o.contains(leak), "{o:?}");
         }
     }

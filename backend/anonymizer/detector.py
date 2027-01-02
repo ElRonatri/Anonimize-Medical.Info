@@ -425,9 +425,9 @@ def _cut_value(rest: str) -> str:
     nxt = rules.NEXT_LABEL_RE.search(rest)
     if nxt and nxt.start() > 0:
         rest = rest[: nxt.start()]
-    eq = rules.EQUATION_RE.search(rest)
-    if eq and eq.start() > 0:
-        rest = rest[: eq.start()]
+    eq = rules.clinical_equation_start(rest)
+    if eq:
+        rest = rest[:eq]
     return rest.strip()
 
 

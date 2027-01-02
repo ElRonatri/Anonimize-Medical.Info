@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -254,12 +255,32 @@ _ALL_LABELS = (PATIENT_LABELS + PROFESSIONAL_LABELS + PERSON_LABELS + RECORD_LAB
 NEXT_LABEL_RE = re.compile(
     rf"(?<![\w])(?:{_alternation(_ALL_LABELS)})(?![\w]){_NUMBER_MARK}\s*[:：=]", re.IGNORECASE)
 VALUE_STOP_RE = re.compile(r"\s{3,}|\t|\||;|\s+-\s+")
-# Una ecuación de laboratorio tras el valor («Hb= 13.2», «pH = 7.35», «K=4.1»): es otro campo, no
-# parte del dato («Domicilio= Los Aromos 1234 Hb= 13.2»).
-# Nunca una parte del domicilio («Depto=503», «Block=2»); sí un símbolo clínico («T°=37,2»).
-EQUATION_RE = re.compile(
-    r"(?<![\w°])(?!(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio"
-    r"|n|no|nro|num|numero|número)\.?[ \t]*=)[A-Za-z][A-Za-z0-9°]{0,11}[ \t]*=[ \t]*[-+<>]?\d")
+# Un resultado clínico tras el valor («Hb= 13.2», «pH = 7.35», «Na+=139», «SpO₂=98%», «Tº=37,2»): es
+# otro campo, no parte del dato («Domicilio= Los Aromos 1234 Hb= 13.2»). Sólo nombres clínicos
+# conocidos: «Depto=503», «Interior=403» o «CP=7500000» siguen siendo parte del domicilio (revisión de
+# Codex 3421c1b). Misma lista en `rust/core/src/rules.rs`.
+EQUATION_RE = re.compile(r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11})[ \t]*=[ \t]*[-+<>]?\d")
+EQUATION_NAMES = frozenset("""
+hb hgb hto hct hcto gb gr leuc leucocitos plaq plaquetas vcm hcm chcm rdw pcr vhs na k cl ca mg p
+glu glic glicemia glucosa hgt bun urea crea creat creatinina ph pco2 po2 pao2 paco2 hco3 be eb
+lactato lact sat sato2 spo2 sao2 fio2 etco2 fc fr pa pas pad pam t temp tax peso talla imc inr tp
+ttpa tsh t3 t4 t4l ldl hdl tg col ct hba1c alb bt bd got gpt ast alt ggt fa ldh ck cpk trop tnt tni
+eva gcs glasgow diuresis
+""".split())
+
+
+def equation_name(name: str) -> str:
+    """«Tº» -> «t», «SpO₂» -> «spo2», «Na+» -> «na»."""
+    name = "".join(c for c in name if c not in "°º+⁺")
+    return unicodedata.normalize("NFKD", name).lower()
+
+
+def clinical_equation_start(text: str) -> int | None:
+    for m in EQUATION_RE.finditer(text):
+        if equation_name(m.group("name")) in EQUATION_NAMES:
+            return m.start()
+    return None
+
 
 # --------------------------------------------------------------------------- patrones
 

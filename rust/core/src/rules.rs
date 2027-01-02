@@ -262,15 +262,38 @@ pub static NEXT_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"(?i)(?<![\w])(?:{})(?![\w]){NUMBER_MARK}\s*[:：=]", alternation(&all_labels())))
 });
 pub static VALUE_STOP_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\s{3,}|\t|\||;|\s+-\s+"));
-/// Una ecuación de laboratorio tras el valor («Hb= 13.2», «T°=37,2»), nunca una parte del domicilio
-/// («Depto=503»): es otro campo (como `EQUATION_RE` de Python).
-pub static EQUATION_RE: LazyLock<Regex> =
-    LazyLock::new(|| {
-        re(concat!(
-            r"(?<![\w°])(?!(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio",
-            r"|n|no|nro|num|numero|número)\.?[ \t]*=)[A-Za-z][A-Za-z0-9°]{0,11}[ \t]*=[ \t]*[-+<>]?\d"
-        ))
-    });
+/// Un resultado clínico tras el valor («Hb= 13.2», «Na+=139», «SpO₂=98%», «Tº=37,2»): es otro campo.
+/// Sólo nombres clínicos conocidos: «Depto=503» o «CP=7500000» siguen en el domicilio (como Python).
+pub static EQUATION_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11})[ \t]*=[ \t]*[-+<>]?\d")
+});
+pub const EQUATION_NAMES: &[&str] = &[
+    "hb", "hgb", "hto", "hct", "hcto", "gb", "gr", "leuc", "leucocitos", "plaq", "plaquetas", "vcm", "hcm",
+    "chcm", "rdw", "pcr", "vhs", "na", "k", "cl", "ca", "mg", "p", "glu", "glic", "glicemia", "glucosa",
+    "hgt", "bun", "urea", "crea", "creat", "creatinina", "ph", "pco2", "po2", "pao2", "paco2", "hco3",
+    "be", "eb", "lactato", "lact", "sat", "sato2", "spo2", "sao2", "fio2", "etco2", "fc", "fr", "pa",
+    "pas", "pad", "pam", "t", "temp", "tax", "peso", "talla", "imc", "inr", "tp", "ttpa", "tsh", "t3",
+    "t4", "t4l", "ldl", "hdl", "tg", "col", "ct", "hba1c", "alb", "bt", "bd", "got", "gpt", "ast", "alt",
+    "ggt", "fa", "ldh", "ck", "cpk", "trop", "tnt", "tni", "eva", "gcs", "glasgow", "diuresis",
+];
+
+/// «Tº» -> «t», «SpO₂» -> «spo2», «Na+» -> «na» (como Python).
+pub fn equation_name(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    name.chars().filter(|c| !matches!(c, '°' | 'º' | '+' | '⁺')).collect::<String>().nfkd().collect::<String>().to_lowercase()
+}
+
+pub fn clinical_equation_start(text: &str) -> Option<usize> {
+    let mut pos = 0;
+    while let Some(caps) = EQUATION_RE.captures_from_pos(text, pos).ok().flatten() {
+        let m = caps.get(0).expect("match");
+        if EQUATION_NAMES.contains(&equation_name(caps.name("name").expect("name").as_str()).as_str()) {
+            return Some(m.start());
+        }
+        pos = m.start() + text[m.start()..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
 
 // --------------------------------------------------------------------------- patrones
 
