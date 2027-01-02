@@ -262,9 +262,15 @@ pub static NEXT_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"(?i)(?<![\w])(?:{})(?![\w]){NUMBER_MARK}\s*[:：=]", alternation(&all_labels())))
 });
 pub static VALUE_STOP_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\s{3,}|\t|\||;|\s+-\s+"));
-/// Una ecuación de laboratorio tras el valor («Hb= 13.2»): es otro campo (como `EQUATION_RE`).
+/// Una ecuación de laboratorio tras el valor («Hb= 13.2», «T°=37,2»), nunca una parte del domicilio
+/// («Depto=503»): es otro campo (como `EQUATION_RE` de Python).
 pub static EQUATION_RE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?<![\w])[A-Za-z][A-Za-z0-9]{0,11}[ \t]*=[ \t]*[-+<>]?\d"));
+    LazyLock::new(|| {
+        re(concat!(
+            r"(?<![\w°])(?!(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio",
+            r"|n|no|nro|num|numero|número)\.?[ \t]*=)[A-Za-z][A-Za-z0-9°]{0,11}[ \t]*=[ \t]*[-+<>]?\d"
+        ))
+    });
 
 // --------------------------------------------------------------------------- patrones
 

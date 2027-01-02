@@ -256,7 +256,10 @@ NEXT_LABEL_RE = re.compile(
 VALUE_STOP_RE = re.compile(r"\s{3,}|\t|\||;|\s+-\s+")
 # Una ecuación de laboratorio tras el valor («Hb= 13.2», «pH = 7.35», «K=4.1»): es otro campo, no
 # parte del dato («Domicilio= Los Aromos 1234 Hb= 13.2»).
-EQUATION_RE = re.compile(r"(?<![\w])[A-Za-z][A-Za-z0-9]{0,11}[ \t]*=[ \t]*[-+<>]?\d")
+# Nunca una parte del domicilio («Depto=503», «Block=2»); sí un símbolo clínico («T°=37,2»).
+EQUATION_RE = re.compile(
+    r"(?<![\w°])(?!(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio"
+    r"|n|no|nro|num|numero|número)\.?[ \t]*=)[A-Za-z][A-Za-z0-9°]{0,11}[ \t]*=[ \t]*[-+<>]?\d")
 
 # --------------------------------------------------------------------------- patrones
 

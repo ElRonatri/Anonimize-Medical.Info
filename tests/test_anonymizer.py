@@ -236,9 +236,21 @@ def test_equals_separator_for_labels_preserves_clinical_equations():
     ("RUT= 13.775.513-0 K= 4.1", ["13.775.513-0"], "K= 4.1"),
     ("Teléfono= +56 9 7123 4567 Na=139", ["7123 4567"], "Na=139"),
     ("Dirección: Los Leones 1234 PaCO2=40", ["Leones"], "PaCO2=40"),
+    ("Domicilio= Los Aromos 1234 T°=37,2", ["Aromos", "1234"], "T°=37,2"),
+    ("Domicilio= Los Aromos 1234 SatO2=98%", ["Aromos", "1234"], "SatO2=98%"),
 ])
 def test_an_equation_after_a_sensitive_field_is_kept(line, leaks, clinical):
     out = anonymize_document(load_text(line), {"output_format": "text", "region": "CL"})["text"]
     for leak in leaks:
         assert leak not in out, out
     assert clinical in out, out
+
+
+@pytest.mark.parametrize("line", ["Domicilio: Los Aromos 1234 Depto=503, Providencia",
+                                  "Domicilio: Los Aromos 1234 Block=2, Providencia",
+                                  "Domicilio: Los Aromos 1234 Piso=5, Providencia",
+                                  "Domicilio: Los Aromos 1234 Depto.=503, Providencia"])
+def test_an_address_part_with_equals_is_not_a_lab_result(line):
+    out = anonymize_document(load_text(line), {"output_format": "text", "region": "CL"})["text"]
+    for leak in ("Aromos", "503", "=2", "=5", "Providencia"):
+        assert leak not in out, out
