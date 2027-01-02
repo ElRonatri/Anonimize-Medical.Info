@@ -361,6 +361,16 @@ _NON_NAME_NORM = {norm(w) for w in rules.NON_NAME_WORDS}
 _TITLES_NORM = {norm(w) for w in rules.TITLES}
 
 
+# Sustantivos que encabezan un término clínico o una institución, no un nombre («Escala Glasgow se
+# mantiene», «Unidad Coronaria recibe»): sólo para el sujeto con verbo clínico (rules.SUBJECT_PERSON_RE).
+_OCR_LETTER = {"0": "o", "1": "l", "5": "s", "8": "b"}
+_SUBJECT_NOT_NAME = frozenset("""
+escala score test signo signos prueba maniobra clasificacion indice grado estadio tipo sindrome enfermedad
+examen control unidad servicio hospital clinica centro consultorio cesfam programa protocolo equipo turno
+glasgow apgar barthel sala box cama pabellon urgencia policlinico
+""".split())
+
+
 def parse_name(raw: str) -> list[str]:
     """Extrae la secuencia de tokens que forman un nombre propio al inicio de `raw`."""
     tokens = raw.replace(",", " , ").split()
@@ -693,6 +703,34 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
             sig = {norm(t) for t in parse_name(m.group("name")) if _significant(t)}
             if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
                 knowledge.add_name("PERSON", m.group("name"))
+    for m in rules.SUBJECT_PERSON_RE.finditer(text):
+        raw = m.group("name")
+        # «Marta R0jas»: se valida como «Marta Rojas»; un dígito confundido por palabra, como máximo.
+        clean = rules.OCR_DIGIT_RE.sub(lambda d: _OCR_LETTER[d.group(0)], raw)
+        damaged = clean != raw
+        if damaged and any((n := len(rules.OCR_DIGIT_RE.findall(w))) > 1 or (n and (len(w) < 4 or len(w) - n < 3))
+                           for w in raw.split()):
+            continue  # «A1c», «R00jas»: no es una letra confundida en un nombre
+        tokens = [norm(t) for t in parse_name(clean)]
+        if len(tokens) < 2 or any(t in _context_rejects() or t in _NON_NAME_NORM or t in _SUBJECT_NOT_NAME
+                                  for t in tokens) \
+                or any(a <= m.start("name") < b for a, b in labeled_names):
+            continue
+        sig = {norm(t) for t in parse_name(clean) if _significant(t)}
+        if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
+            if damaged:
+                # La forma dañada se oculta tal cual, y también cada palabra dañada sola («R0jas» repetido).
+                # El nombre leído («Marta Rojas») se busca en todo el documento; «1» puede ser «l» o «i».
+                knowledge.add_value("PERSON", raw)
+                for w in raw.split():
+                    if rules.OCR_DIGIT_RE.search(w):
+                        knowledge.add_value("PERSON", w)
+                knowledge.add_name("PERSON", clean)
+                if "1" in raw:
+                    knowledge.add_name("PERSON", rules.OCR_DIGIT_RE.sub(
+                        lambda d: "i" if d.group(0) == "1" else _OCR_LETTER[d.group(0)], raw))
+            else:
+                knowledge.add_name("PERSON", raw)
 
     # Persona tras un contexto fuerte (familiar, acompañante, contacto de emergencia...), con o
     # sin mayúsculas y aunque el nombre no sea conocido ("su madre renata flores"): el texto tal

@@ -520,6 +520,14 @@ pub fn significant_token(token: &str) -> bool {
 }
 
 /// Secuencia de palabras que forman un nombre propio al inicio de `raw`.
+/// Sustantivos que encabezan un término clínico o una institución (como Python `_SUBJECT_NOT_NAME`).
+const SUBJECT_NOT_NAME: &[&str] = &[
+    "escala", "score", "test", "signo", "signos", "prueba", "maniobra", "clasificacion", "indice", "grado", "estadio",
+    "tipo", "sindrome", "enfermedad", "examen", "control", "unidad", "servicio", "hospital", "clinica", "centro",
+    "consultorio", "cesfam", "programa", "protocolo", "equipo", "turno", "glasgow", "apgar", "barthel", "sala", "box",
+    "cama", "pabellon", "urgencia", "policlinico",
+];
+
 pub fn parse_name(raw: &str) -> Vec<String> {
     let replaced = raw.replace(',', " , ");
     let mut tokens: Vec<&str> = replaced.split_whitespace().collect();
@@ -822,6 +830,63 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
                 && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2)
             {
                 knowledge.add_name("PERSON", name);
+            }
+        }
+    }
+    for caps in rules::SUBJECT_PERSON_RE.captures_iter(text).map_while(Result::ok) {
+        let found = caps.name("name").unwrap();
+        let raw = found.as_str();
+        // «Marta R0jas»: se valida como «Marta Rojas»; un dígito confundido por palabra, como máximo.
+        let clean = rules::OCR_DIGIT_RE
+            .replace_all(raw, |c: &fancy_regex::Captures| match &c[0] {
+                "0" => "o",
+                "1" => "l",
+                "5" => "s",
+                _ => "b",
+            })
+            .into_owned();
+        let damaged = clean != raw;
+        let digits_in = |w: &str| rules::OCR_DIGIT_RE.find_iter(w).map_while(Result::ok).count();
+        if damaged
+            && raw.split_whitespace().any(|w| {
+                let (n, len) = (digits_in(w), w.chars().count());
+                n > 1 || (n > 0 && (len < 4 || len - n < 3))
+            })
+        {
+            continue; // «A1c», «R00jas»: no es una letra confundida en un nombre
+        }
+        let tokens: Vec<String> = parse_name(&clean).iter().map(|t| norm(t)).collect();
+        if tokens.len() < 2
+            || tokens.iter().any(|t| {
+                CONTEXT_REJECTS.contains(t) || NON_NAME_NORM.contains(t) || SUBJECT_NOT_NAME.contains(&t.as_str())
+            })
+            || labeled_names.iter().any(|(a, b)| *a <= found.start() && found.start() < *b)
+        {
+            continue;
+        }
+        let sig = sig_of(&clean);
+        if !sig.is_empty() && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2) {
+            if damaged {
+                // La forma dañada se oculta tal cual, y también cada palabra dañada sola («R0jas» repetido).
+                // El nombre leído («Marta Rojas») se busca en todo el documento; «1» puede ser «l» o «i».
+                knowledge.add_value("PERSON", raw, None);
+                for w in raw.split_whitespace().filter(|w| digits_in(w) > 0) {
+                    knowledge.add_value("PERSON", w, None);
+                }
+                knowledge.add_name("PERSON", &clean);
+                if raw.contains('1') {
+                    let alt = rules::OCR_DIGIT_RE
+                        .replace_all(raw, |c: &fancy_regex::Captures| match &c[0] {
+                            "0" => "o",
+                            "1" => "i",
+                            "5" => "s",
+                            _ => "b",
+                        })
+                        .into_owned();
+                    knowledge.add_name("PERSON", &alt);
+                }
+            } else {
+                knowledge.add_name("PERSON", raw);
             }
         }
     }

@@ -448,6 +448,28 @@ pub static PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ]
 });
 
+/// Sujeto de la oración con un verbo clínico (como Python): el detector descarta la coincidencia si alguna
+/// palabra es clínica.
+/// Dígito que el OCR confunde con letra dentro de un nombre (como Python `OCR_DIGIT_RE`).
+pub static OCR_DIGIT_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<=[{}])[0158](?![0-9])", letter())));
+
+fn ocr_name_seq_2() -> String {
+    let l = letter();
+    let p = format!(r"[{UPPER}](?:[{l}'’\-]|(?<=[{l}])[0158](?![0-9]))+");
+    format!(r"{p}(?:[ \t]+(?:{PARTICLE}[ \t]+)?(?:{p}|[{UPPER}]\.)){{1,4}}")
+}
+
+pub static SUBJECT_PERSON_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(
+        concat!(
+            r"(?m)(?:^|(?<=[.!?:;])[ \t]+)(?P<name>{})[ \t]+(?:no[ \t]+)?",
+            r"(?:presenta|refiere|niega|acude|consulta|ingresa|evoluciona|cursa|relata|tolera|mantiene|requiere|recibe",
+            r"|permanece|se[ \t]+encuentra|se[ \t]+mantiene)(?![\w])"
+        ),
+        ocr_name_seq_2()
+    ))
+});
+
 pub static CONTEXT_PERSON_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let seq2 = name_seq_2();
     vec![
@@ -473,6 +495,8 @@ mod tests {
         LazyLock::force(&PROFESSION_LINE_RE);
         LazyLock::force(&PERSON_PATTERNS);
         LazyLock::force(&CONTEXT_PERSON_PATTERNS);
+        LazyLock::force(&SUBJECT_PERSON_RE);
+        LazyLock::force(&OCR_DIGIT_RE);
         LazyLock::force(&PERSON_CONTEXT_RE);
         LazyLock::force(&EMAIL_RE);
         LazyLock::force(&URL_RE);
