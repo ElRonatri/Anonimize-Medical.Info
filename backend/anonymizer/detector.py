@@ -434,6 +434,9 @@ def _cut_value(rest: str) -> str:
     stop = rules.VALUE_STOP_RE.search(rest)
     if stop:
         rest = rest[: stop.start()]
+    result = rules.VALUE_RESULT_RE.search(rest)
+    if result and result.start() > 0:
+        rest = rest[: result.start()]
     nxt = rules.NEXT_LABEL_RE.search(rest)
     if nxt and nxt.start() > 0:
         rest = rest[: nxt.start()]

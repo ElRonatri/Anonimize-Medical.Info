@@ -40,3 +40,11 @@ def test_plain_values_keep_the_same_pattern():
         assert "(?:" not in pattern
         assert re.fullmatch(pattern, value.lower()), value
     assert "(?:º|" in fuzzy_text_pattern("Nº 5")
+
+
+@pytest.mark.parametrize("result", ["SpO₂=98%", "SpO2=98%", "Na+=139", "T°=37,2"])
+def test_a_result_after_the_address_keeps_both_properties(result):
+    """Revisión de Codex aa02ac8 (#33 detector.py:98): la saturación se perdía; main dejaba la calle."""
+    out = anonymize_document(load_text(f"Domicilio: Los Aromos 2345 {result}\nPA 120/80", "x.txt"),
+                             {"region": "CL", "output_format": "text"})["text"]
+    assert result in out and "Aromos" not in out and "2345" not in out, out

@@ -39,3 +39,12 @@ fn plain_values_keep_the_same_pattern() {
     }
     assert!(fuzzy_text_pattern("Nº 5", r"\s+").contains("(?:º|"));
 }
+
+#[test]
+fn a_result_after_the_address_keeps_both_properties() {
+    // Revisión de Codex aa02ac8 (#33): la saturación se perdía dentro del domicilio.
+    for result in ["SpO₂=98%", "SpO2=98%", "Na+=139", "T°=37,2"] {
+        let o = out(&format!("Domicilio: Los Aromos 2345 {result}\nPA 120/80"));
+        assert!(o.contains(result) && !o.contains("Aromos") && !o.contains("2345"), "{o}");
+    }
+}

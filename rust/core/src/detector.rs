@@ -589,6 +589,11 @@ fn cut_value(rest: &str) -> String {
     if let Some(m) = rules::VALUE_STOP_RE.find(rest).ok().flatten() {
         rest = &rest[..m.start()];
     }
+    if let Some(m) = rules::VALUE_RESULT_RE.find(rest).ok().flatten() {
+        if m.start() > 0 {
+            rest = &rest[..m.start()];
+        }
+    }
     if let Some(m) = rules::NEXT_LABEL_RE.find(rest).ok().flatten() {
         if m.start() > 0 {
             rest = &rest[..m.start()];
