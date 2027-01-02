@@ -63,7 +63,10 @@ que desactive la verificación.
 - **JSON**: el texto y todas las demás cadenas, claves incluidas (metadatos).
 - **DOCX**: cuerpo, encabezados, pies, notas, comentarios y propiedades (`docProps`, `customXml`).
   Cualquier parte desconocida bloquea: imágenes, objetos incrustados, macros. En Rust, un zip
-  comprimido también bloquea, porque la app no comprime.
+  comprimido también bloquea, porque la app no comprime. Cada párrafo se lee como una línea, sin
+  los espacios que dejan las etiquetas XML: así un teléfono o una dirección partidos en dos
+  párrafos se detienen igual que en TXT. Antes, en 10 000 documentos sintéticos, 35 DOCX pasaban o
+  quedaban en revisión con el mismo texto que en TXT se bloqueaba (27 con fuga). Ahora son 0.
 - **PDF** (pdfium):
   - Se revisan el texto de cada página, incluida una capa invisible, y los metadatos Info.
   - Bloquean: adjuntos, JavaScript, formularios y anotaciones.

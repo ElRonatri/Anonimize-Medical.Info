@@ -127,7 +127,28 @@ fn xml_text(xml: &str) -> String {
     let cells = XML_CELL.replace_all(xml, " | ");
     let rows = XML_ROW.replace_all(&cells, "\n");
     let broken = XML_BREAK.replace_all(&rows, "\n");
-    unescape(&XML_TAG.replace_all(&broken, " "))
+    let text = unescape(&XML_TAG.replace_all(&broken, " "));
+    // Cada etiqueta deja un espacio: sin colapsarlos, «Fono:» y su valor quedan separados por
+    // huecos que no existen en el documento y las reglas de varias líneas dejan de aplicarse.
+    text.split('\n').map(collapse_blanks).collect::<Vec<_>>().join("\n")
+}
+
+/// Como `re.sub(r"[ \t]+", " ", line).strip()` de Python.
+fn collapse_blanks(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut gap = false;
+    for ch in line.chars() {
+        if ch == ' ' || ch == '\t' {
+            gap = true;
+        } else {
+            if gap {
+                out.push(' ');
+            }
+            gap = false;
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
 }
 
 fn json_strings(v: &Value, out: &mut Vec<String>) {

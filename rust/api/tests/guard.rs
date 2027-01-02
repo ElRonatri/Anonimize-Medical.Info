@@ -905,3 +905,29 @@ fn an_address_continuation_blocks_or_is_reviewed_but_clinical_lines_pass() {
         assert_eq!(verdict(&scan(text, None, "text", &[])), expected, "{text}");
     }
 }
+
+#[test]
+fn a_leak_split_across_lines_is_stopped_in_every_format() {
+    // fuzz-03840, -04720 y -06260: el DOCX releído debe dar el mismo veredicto que el TXT (como Python)
+    use anonimizer_core::export::export_bytes;
+    use anonimizer_core::file_guard::text_parts;
+    use anonimizer_core::guard::{scan, verdict};
+    let check = |fmt: &str, text: &str| {
+        let (sections, _) = text_parts(fmt, &export_bytes(fmt, text, &json!({}))).unwrap();
+        let findings: Vec<_> = sections.iter().flat_map(|(w, t)| scan(t, None, w, &[])).collect();
+        verdict(&findings)
+    };
+    for text in [
+        "- **Dirección:** [DIRECCION_1]\n- **Fono:** (2)\n\n2108 9629\n\n- **Correo:** [EMAIL_1]\n",
+        "- **Direccion:** Av.\n\n## [DIRECCION_1]\n\n- **Telefono:** 9\n\n9749 2684\n\n- **Correo:** [EMAIL_1]\n",
+        "- **DOMICILIO:** AV.\n\n## BRASIL 1234\n\n- **Diagnóstico:** HTA\n",
+    ] {
+        assert_eq!(check("txt", text), "block", "{text}");
+        for fmt in ["md", "json", "docx"] {
+            assert_eq!(check(fmt, text), "block", "{fmt}: {text}");
+        }
+    }
+    let (sections, _) = text_parts("docx", &export_bytes("docx", "- **Fono:** (2)\n\n2108 9629\n", &json!({}))).unwrap();
+    let body: String = sections.iter().filter(|(w, _)| w == "text").map(|(_, t)| t.as_str()).collect();
+    assert!(body.contains("Fono: (2)\n2108 9629"), "{body:?}");
+}
