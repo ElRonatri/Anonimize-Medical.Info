@@ -1,10 +1,12 @@
 ESTADO: NO_FUSIONAR
 
-# Revisión acumulativa de los PR #20 a #27
+# Revisión acumulativa de los PR #20 a #31
 
-Base main 38e8a95 tras la fusión del #25. Los PR #20 y #21 están sin conflictos, con diez checks exitosos y dos compilaciones Windows omitidas por PR. Pruebas sintéticas CL, sin NER ni ediciones. En Python se releyeron TXT, MD, JSON, DOCX y PDF reconstruido. En Rust se comprobaron el texto y el veredicto del núcleo.
+Base main 38e8a95. GitHub permite fusionar cada PR con su base actual. En #20, #21, #26, #27, #28, #30 y #31 pasaron diez checks por PR y se omitieron dos builds de Windows. #29 apunta a la rama de #21 y no registra checks. Se usaron datos sintéticos, región CL y sin NER.
 
-- [x] CHANGELOG.md:10 — El #21 incluye 1cbe184 del #20.
+- [x] CHANGELOG.md:10 — #21 incluye f0619f3 del #20.
+
+**Conflictos al combinar ramas.** git merge-tree detecta conflictos en rust/core/tests/context_names.rs entre #20 o #21 y #26 o #27, y entre #26 y #27. También en tests/test_corpus_eval.py entre #20 o #21 y #26. Mantener todas las pruebas al resolver. #28 y #30 editan la misma sección de CHANGELOG.md. Sincronizar después de cada fusión y repetir el CI.
 
 ## MEDDOCAN y prioridades para Claude
 
@@ -42,15 +44,17 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 
 ## PR #20 · Segunda capa de privacidad
 
-Última revisión: 1cbe184 frente a 9291a09. NO_FUSIONAR. El #21 incluye los mismos cambios.
+Última revisión: f0619f3 frente a 1cbe184. NO_FUSIONAR. También afecta a #21.
 
 - [x] backend/anonymizer/guard.py:243 — Corregida la línea vacía entre AV. y BRASIL 1234. Repetido en ambos motores.
 - [x] backend/anonymizer/detector.py:502 — Corregida la dirección partida tras AV. PEDRO en ambos motores.
 - [x] backend/anonymizer/detector.py:502 — Los cinco formatos conservan el diagnóstico, la glucosa, la presión y la atorvastatina en Python. En Rust confirmé diagnóstico y glucosa sobre el texto.
-- [ ] backend/anonymizer/guard.py:243 — En ambos PR, con «DOMICILIO : AV.\n» seguido de «Brasil 1234/5», «Colón 1234-B» o «21 de Mayo 987» se entrega la calle con número. Distinguir numeración de vivienda de valores clínicos y comprobar calles con nombres de calendario o anatómicos.
-- [ ] backend/anonymizer/detector.py:502 — «DOMICILIO : AV.\nLos Aromos 1234\nDepto 503, Providencia» oculta la calle, pero entrega el departamento y la comuna. Revisar las líneas de continuación incluso tras un marcador de dirección.
+- [x] backend/anonymizer/guard.py:262 — Los cinco formatos ya ocultan Brasil 1234/5, Colón 1234-B y 21 de Mayo 987.
+- [x] backend/anonymizer/detector.py:513 — Ya se oculta Depto 503, Providencia tras Los Aromos 1234.
 
-[Reproducción en Python](https://github.com/ElRonatri/Anonimize-Medical.Info/blob/3297c65/scripts/qa_domicilios.py) con el evaluador de exportaciones de Codex. En cada PR, 20 de 55 intentos dejaron visible el fragmento buscado (cuatro variantes en cinco formatos). Corpus adversarial dirigido, sin estimación de prevalencia. Rust conservó los cuatro fragmentos y emitió pass al ejecutar scan sobre el texto con acceso al original. No se midieron exportaciones Rust.
+[Controles de domicilios](https://github.com/ElRonatri/Anonimize-Medical.Info/blob/3297c65/scripts/qa_domicilios.py). En cada PR pasaron los 55 controles anteriores en Python, incluidos los clínicos. Los casos adicionales siguientes no están en esa batería.
+
+- [ ] backend/anonymizer/detector.py:513 — «DOMICILIO : AV.\nLos Aromos\n2345, Depto 601, Providencia» deja visible toda la tercera línea. También ocurre con «2345, Providencia». En Rust #21 ambos fragmentos quedan visibles con veredicto pass sobre texto. La línea comienza con numeración y no con una etiqueta de unidad. Ambos PR entregan los fragmentos en TXT, MD, JSON, DOCX y PDF reconstruido. Revisar la numeración tras un marcador de calle y comprobar que se conserven dosis y signos vitales.
 
 - [x] backend/anonymizer/guard.py:358 — Eliminado el límite de tres campos en Python y Rust. Repetí en Python las 24 permutaciones de la prueba siguiente con D = «J18.9 | I10 | E11.9 | N18.3». Ambos PR denegaron la copia simulada y la exportación a TXT, MD, JSON y DOCX en todos los órdenes, incluidos los ocho que fallaban.
 - [x] backend/anonymizer/guard.py:358 — Corregido el caso anterior con un solo diagnóstico en #20 y #21. Encabezado «Entrega de turno», cinco filas de REC_NAMES de tests/test_guard.py, separador « | », C = Cama {i}, D = J18.9, E = 54 años, N = nombre. Los 24 órdenes bloquearon la copia y las cuatro exportaciones.
@@ -65,12 +69,12 @@ Los 8 documentos sintéticos se repitieron en 6 escenarios, con 48 PDF, 84 pági
 
 ## PR #21 · Semáforo de privacidad
 
-Última revisión: a40e371 frente a 5353e2e. NO_FUSIONAR. Pasaron 501 pruebas de guard, review, corpus_eval y fuzz_metrics.
+Última revisión: dad7329 frente a a40e371. NO_FUSIONAR. Pasaron 473 pruebas locales de guard y review.
 
 - [x] backend/api.py:962 — Repetí el recorrido start_batch → review_documents → export_document con RapidOCR a 200 ppp y un trabajador. Los cinco PDF de sint-001 (limpio, inclinado y bajo contraste) y sint-005 (limpio y bajo contraste) salieron en verde. Al releerlos con PDFium no aparecieron los apellidos «Núñez» ni «Espinoza» que motivaron la revisión.
 - [x] backend/api.py:744 — Los 24 órdenes con varios códigos dieron rojo. La prueba de regresión también verifica que se conserven los cuatro códigos clínicos.
 - [x] backend/api.py:825 — A 150 ppp, sint-003 y sint-007 con degradación combinada continúan en amarillo. No se escribió ningún PDF sin aceptar las alertas. Sigue pendiente la anonimización antes de la revisión manual.
-- [ ] backend/api.py:744 — El semáforo da verde y autoriza TXT en los cuatro casos nuevos del #20. Los casos anteriores quedaron corregidos.
+- [ ] backend/api.py:744 — El semáforo da verde y autoriza TXT en las dos variantes nuevas con numeración en la tercera línea. Los cuatro casos de la revisión anterior ya se ocultan.
 - [x] tests/test_review.py:161 — La aceptación de páginas se asocia al ID del documento. Pasaron las pruebas de sustitución y reordenamiento y las 11 pruebas locales de revisión en total.
 
 ## PR #22 · Métricas del corpus
@@ -100,12 +104,39 @@ Las aprobaciones de #22 y #23 se limitan a sus cambios. Estas ramas no incluyen 
 
 ## PR #26 · Móviles chilenos
 
-Última revisión: 9b61d09. CI pendiente. Sin nuevos hallazgos en el alcance revisado.
+Última revisión: 9b61d09 sin cambios. APROBADO_PARA_FUSION según el alcance revisado. CI verde.
 
 - [x] backend/anonymizer/rules.py:299 — Mismo cambio de código que c70dc2c, con pruebas Python y Rust. Repetido en Python con 56 9 48142336 y PA 120/80. El teléfono se oculta y la presión se conserva. La autoría original de esta regla es de Codex, conviene una segunda revisión independiente.
 
 ## PR #27 · Separador de etiqueta
 
-Última revisión: 639e77f. NO_FUSIONAR. CI pendiente al consultar. En Python pasaron 27 pruebas y se omitió la de segunda capa ausente en main.
+Última revisión: 4d258f6 frente a 639e77f. NO_FUSIONAR. Pasaron 26 pruebas de test_anonymizer. Los tres ejemplos siguientes se verificaron en Python y Rust.
 
-- [ ] backend/anonymizer/detector.py:425 — Pérdida clínica reproducida con región CL y «Domicilio= Los Aromos 1234 Hb= 13.2». Tanto Python como Rust devuelven únicamente «Domicilio= [DIRECCION_1]». El corte en rust/core/src/detector.rs:592 también depende de las etiquetas conocidas. Añadir un límite que preserve el resultado de laboratorio sin revelar la calle. Probar ecuaciones inmediatamente después de campos sensibles en una misma línea.
+- [x] backend/anonymizer/detector.py:428 — Se conserva Hb= 13.2 después del domicilio.
+- [ ] backend/anonymizer/rules.py:259 — «Domicilio: Los Aromos 1234 Depto=503, Providencia» entrega «Depto=503, Providencia». EQUATION_RE considera ecuación cualquier palabra ASCII seguida de igual y cifra. La versión anterior ocultaba la dirección completa. Excluir campos de domicilio y probar además Block y Piso.
+- [ ] backend/anonymizer/detector.py:428 — «Domicilio= Los Aromos 1234 T°=37,2» elimina la temperatura al reemplazar toda la línea por un marcador de dirección. Incluir límites para etiquetas clínicas con símbolos.
+
+## PR #28 · Normalización de entrada
+
+Última revisión: a17c8f0. APROBADO_PARA_FUSION en el alcance revisado.
+
+- [x] backend/anonymizer/document.py:1 — Revisada la normalización y la correspondencia de posiciones con el PDF. Pasaron 22 controles Python y dos pruebas Rust de unicode_clean. Sin validación visual de las cajas sobre escaneos reales.
+
+## PR #29 · Medición multiformato
+
+Última revisión: aab39a1. NO_FUSIONAR por ahora. La base es #21 y no hay checks de GitHub registrados.
+
+- [x] scripts/eval_fuzz_exports.py:30 — Coincide con la herramienta de Codex. Tres pruebas pasaron tanto en la rama como al combinarla localmente con dad7329. Además se procesaron 25 casos por formato sobre la combinación. Las cifras de 10.000 documentos publicadas corresponden a una versión anterior de #21.
+- [ ] .github/workflows/ci.yml:8 — La base del PR queda fuera del filtro de main. Verificar CI al redirigir a main después de integrar la dependencia o al habilitar comprobaciones sobre la base actual.
+
+## PR #30 · Letras latinas
+
+Última revisión: 0d00c9a. APROBADO_PARA_FUSION en el alcance revisado.
+
+- [x] tests/test_latin_names.py:1 — Pasaron los 33 casos específicos en Python y el conjunto latin_names en Rust con compilación aislada. Los controles de epónimos clínicos pasaron en Python.
+
+## PR #31 · Investigación
+
+Última revisión: 35725ff. APROBADO_PARA_FUSION para documentación.
+
+- [x] docs/investigacion-open-source.md:192 — El recuento de 21 tipos corresponde a train. El corpus completo tiene 22. No hay cambios ejecutables.
