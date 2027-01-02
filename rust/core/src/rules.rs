@@ -36,7 +36,7 @@ pub const NON_NAME_WORDS: &[&str] = &[
     "firma", "timbre", "edad:", "peso", "talla", "estado", "civil", "soltero", "soltera", "casado",
     "casada", "viudo", "viuda", "divorciado", "divorciada", "ocupación", "nacionalidad", "chilena",
     "chileno", "examen", "exámenes", "resultado", "resultados", "informe", "epicrisis", "ingreso",
-    "egreso", "alta", "unidad", "hospital", "clínico", "desconocido", "ninguno", "ninguna",
+    "egreso", "alta", "unidad", "hospital", "clínico", "desconocido", "ninguno", "ninguna", "sin",
     "anónimo", "anonimo", "n/a", "na", "s/i", "si", "sí",
     // descriptores clínicos que pueden ir con mayúscula tras «Paciente» ("Paciente Diabético Tipo 2")
     "diabético", "diabética", "hipertenso", "hipertensa", "tipo", "crónico", "crónica", "portador",
@@ -201,7 +201,8 @@ pub const LABEL_RULES: &[LabelRule] = &[
 pub const NUMBER_MARK: &str = r"(?:\s*(?:n[°º]|no\.|nro\.?|núm\.?|num\.?|#))?";
 
 pub fn sep_required() -> String {
-    format!(r"{NUMBER_MARK}\s*(?:[:：](?:\s*\|)?|\|)\s*")
+    // « - » también separa si la etiqueta abre la línea (como Python; ver `extract_labeled`)
+    format!(r"{NUMBER_MARK}\s*(?:[:：](?:\s*\|)?|\||(?<=[ \t])[-–](?=[ \t]))\s*")
 }
 
 pub fn sep_optional() -> String {

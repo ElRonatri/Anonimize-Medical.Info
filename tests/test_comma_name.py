@@ -60,3 +60,23 @@ def test_the_patient_in_a_bed_list_is_hidden(text, leaks):
 ])
 def test_a_clinical_field_in_a_bed_list_is_kept(text):
     assert _out(text).strip() == text
+
+
+@pytest.mark.parametrize("text, leaks", [
+    ("Paciente - González Quispe, Camila\nEdad: 3 años", ["González", "Camila"]),
+    ("paciente - valentina vasquez castro", ["valentina", "castro"]),
+    ("Dirección – Av. Grecia 2418\nPA 120/80", ["Grecia", "2418"]),
+])
+def test_a_dash_after_a_label_that_opens_the_line_separates(text, leaks):
+    out = _out(text)
+    for leak in leaks:
+        assert leak not in out, out
+
+
+@pytest.mark.parametrize("text", [
+    "Paciente - ingresa por dolor abdominal", "Paciente - 54 años", "Nombre: Sin datos",
+    "Paciente - Sin antecedentes", "Nombre - Sin datos\nSin antecedentes mórbidos",
+    "Control post operatorio - sin complicaciones",
+])
+def test_a_dash_or_an_empty_value_keeps_the_text(text):
+    assert _out(text).strip() == text

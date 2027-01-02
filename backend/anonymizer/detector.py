@@ -462,6 +462,13 @@ def _signature_names(text: str) -> list[str]:
     return names
 
 
+def _dash_mid_line(text: str, m: re.Match[str]) -> bool:
+    """La etiqueta termina en « - » y no abre la línea: no es un campo («epicrisis paciente - …»)."""
+    if not m.group(0).rstrip().endswith(("-", "–")):
+        return False
+    return bool(text[text.rfind("\n", 0, m.start()) + 1:m.start()].strip(" \t*#>-•"))
+
+
 def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tuple[int, int]]:
     """Una sola pasada (regex combinada y precompilada) sobre el texto completo en minúsculas.
 
@@ -479,6 +486,8 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
     for m in regex.finditer(lowered):
         group = m.lastgroup or "r0"  # siempre hay un grupo con nombre (r0, r1, ...)
         rule = active[int(group[1:])]
+        if rule.colon_required and _dash_mid_line(text, m):
+            continue
         if rule.kind == "name" and rule.category != "PROFESSIONAL" and \
                 any(a <= m.start() < b for a, b in signatures):
             # "Nombre: Pedro Salinas" + "Médico Cirujano" en la línea siguiente: es quien firma.

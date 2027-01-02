@@ -693,6 +693,16 @@ const SIGNATURE_RULE: LabelRule = LabelRule { category: "PROFESSIONAL", kind: "n
 /// Una pasada por el texto en minúsculas; si la etiqueta queda sola al final de la línea, el
 /// valor se toma de la siguiente. `sink` recibe (regla, valor).
 /// Devuelve los tramos (bytes) donde va el valor de una etiqueta de nombre.
+/// La etiqueta termina en « - » y no abre la línea: no es un campo (como Python `_dash_mid_line`).
+fn dash_mid_line(text: &str, start: usize, matched: &str) -> bool {
+    let t = matched.trim_end();
+    if !(t.ends_with('-') || t.ends_with('–')) {
+        return false;
+    }
+    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    !text[line_start..start].trim_matches(|c| matches!(c, ' ' | '\t' | '*' | '#' | '>' | '-' | '•')).is_empty()
+}
+
 fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, &str)) -> Vec<(usize, usize)> {
     let mut name_spans = vec![];
     let length = text.len();
@@ -703,6 +713,9 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
         let m = caps.get(0).unwrap();
         let index = (0..active.len()).find(|i| caps.name(&format!("r{i}")).is_some()).unwrap_or(0);
         let mut rule = &active[index];
+        if rule.colon_required && dash_mid_line(text, m.start(), m.as_str()) {
+            continue;
+        }
         if rule.kind == "name" && rule.category != "PROFESSIONAL"
             && signatures.iter().any(|(a, b)| *a <= m.start() && m.start() < *b)
         {

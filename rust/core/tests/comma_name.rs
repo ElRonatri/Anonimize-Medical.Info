@@ -73,3 +73,30 @@ fn a_clinical_field_in_a_bed_list_is_kept() {
         assert_eq!(out(text).trim(), text);
     }
 }
+
+#[test]
+fn a_dash_after_a_label_that_opens_the_line_separates() {
+    for (text, leaks) in [
+        ("Paciente - González Quispe, Camila\nEdad: 3 años", &["González", "Camila"][..]),
+        ("paciente - valentina vasquez castro", &["valentina", "castro"][..]),
+        ("Dirección – Av. Grecia 2418\nPA 120/80", &["Grecia", "2418"][..]),
+    ] {
+        let o = out(text);
+        for leak in leaks {
+            assert!(!o.contains(leak), "{text} -> {o}");
+        }
+    }
+    for text in [
+        "Paciente - ingresa por dolor abdominal",
+        "Paciente - 54 años",
+        "Nombre: Sin datos",
+        "Paciente - Sin antecedentes",
+        "Nombre - Sin datos\nSin antecedentes mórbidos",
+        "Control post operatorio - sin complicaciones",
+    ] {
+        // la salida puede dar formato Markdown a «Etiqueta: valor»: se comprueba que no haya marcador
+        let o = out(text);
+        let kept = text.rsplit(&[':', '-'][..]).next().unwrap().trim();
+        assert!(!o.contains('[') && o.contains(kept), "{text} -> {o}");
+    }
+}
