@@ -80,3 +80,15 @@ def test_the_damaged_subject_also_hides_the_intact_words_elsewhere():
 ])
 def test_clinical_text_with_digits_is_not_taken_as_a_damaged_name(text):
     assert _out(text) == text
+
+
+@pytest.mark.parametrize("text, hidden", [
+    ("Marta R0jas no presenta alergias.\nMarta Rojas.", ["Rojas", "Marta"]),
+    ("Marta R0jas no presenta alergias.\nFirma: R0jas.", ["R0jas"]),
+    ("Pedro Gonza1ez Díaz refiere cefalea.\nControl de Pedro González.", ["González", "Gonza1ez"]),
+    ("Ana Mar1a Soto acude a control.\nLlamar a María Soto.", ["Mar1a", "Soto"]),
+])
+def test_the_name_read_through_ocr_is_hidden_wherever_it_repeats(text, hidden):
+    """Revisión de Codex aa02ac8 (#37 detector.py:721): el apellido repetido quedaba visible."""
+    out = _out(text)
+    assert not any(h in out for h in hidden), out

@@ -719,11 +719,16 @@ def build_knowledge(text: str, opts: Options, lang: str | None = None) -> Knowle
         sig = {norm(t) for t in parse_name(clean) if _significant(t)}
         if sig and not any(sig <= p or len(sig & p) >= 2 for p in pro_tokens if p):
             if damaged:
-                # La forma dañada se oculta tal cual; las palabras intactas, como nombre en todo el documento.
+                # La forma dañada se oculta tal cual, y también cada palabra dañada sola («R0jas» repetido).
+                # El nombre leído («Marta Rojas») se busca en todo el documento; «1» puede ser «l» o «i».
                 knowledge.add_value("PERSON", raw)
-                intact = " ".join(w for w in raw.split() if not rules.OCR_DIGIT_RE.search(w))
-                if intact:
-                    knowledge.add_name("PERSON", intact)
+                for w in raw.split():
+                    if rules.OCR_DIGIT_RE.search(w):
+                        knowledge.add_value("PERSON", w)
+                knowledge.add_name("PERSON", clean)
+                if "1" in raw:
+                    knowledge.add_name("PERSON", rules.OCR_DIGIT_RE.sub(
+                        lambda d: "i" if d.group(0) == "1" else _OCR_LETTER[d.group(0)], raw))
             else:
                 knowledge.add_name("PERSON", raw)
 

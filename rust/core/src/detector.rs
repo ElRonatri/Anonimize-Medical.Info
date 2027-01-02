@@ -867,11 +867,23 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
         let sig = sig_of(&clean);
         if !sig.is_empty() && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2) {
             if damaged {
-                // La forma dañada se oculta tal cual; las palabras intactas, como nombre en todo el documento.
+                // La forma dañada se oculta tal cual, y también cada palabra dañada sola («R0jas» repetido).
+                // El nombre leído («Marta Rojas») se busca en todo el documento; «1» puede ser «l» o «i».
                 knowledge.add_value("PERSON", raw, None);
-                let intact: Vec<&str> = raw.split_whitespace().filter(|w| digits_in(w) == 0).collect();
-                if !intact.is_empty() {
-                    knowledge.add_name("PERSON", &intact.join(" "));
+                for w in raw.split_whitespace().filter(|w| digits_in(w) > 0) {
+                    knowledge.add_value("PERSON", w, None);
+                }
+                knowledge.add_name("PERSON", &clean);
+                if raw.contains('1') {
+                    let alt = rules::OCR_DIGIT_RE
+                        .replace_all(raw, |c: &fancy_regex::Captures| match &c[0] {
+                            "0" => "o",
+                            "1" => "i",
+                            "5" => "s",
+                            _ => "b",
+                        })
+                        .into_owned();
+                    knowledge.add_name("PERSON", &alt);
                 }
             } else {
                 knowledge.add_name("PERSON", raw);

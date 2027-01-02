@@ -60,3 +60,16 @@ fn a_subject_name_damaged_by_ocr_is_hidden_but_clinical_digits_are_not_names() {
         assert!(o.contains(text), "{o}");
     }
 }
+
+#[test]
+fn the_name_read_through_ocr_is_hidden_wherever_it_repeats() {
+    for (p1, p2, hidden) in [
+        ("Marta R0jas no presenta alergias.", "Marta Rojas.", &["Rojas", "Marta"][..]),
+        ("Marta R0jas no presenta alergias.", "Firma: R0jas.", &["R0jas"][..]),
+        ("Pedro Gonza1ez Díaz refiere cefalea.", "Control de Pedro González.", &["González", "Gonza1ez"][..]),
+        ("Ana Mar1a Soto acude a control.", "Llamar a María Soto.", &["Mar1a", "Soto"][..]),
+    ] {
+        let o = two_pages(p1, p2);
+        assert!(!hidden.iter().any(|h| o.contains(h)), "{o}");
+    }
+}
