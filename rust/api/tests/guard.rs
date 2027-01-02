@@ -971,3 +971,21 @@ fn invisible_characters_and_glued_residue_do_not_hide_a_leak() {
         assert_eq!(verdict(&scan(&noisy, None, "text", &[])), "pass", "{noisy:?}");
     }
 }
+
+#[test]
+fn names_with_other_latin_letters_are_stopped() {
+    // como test_names_with_other_latin_letters_are_stopped de Python
+    use anonimizer_core::guard::{scan, verdict};
+    for text in [
+        "Se adjuntan antecedentes de João Conceição, RUT [RUN_CL_1].",
+        "Derivo a Marián Žáková por dolor torácico.",
+        "Cama 3: Łukasz Wiśniewski, RUT [RUN_CL_1]. Dg: Neumonía.",
+        "- **Paciente:** Nguyễn Văn An",
+        "El Sr. Wiśniewski evoluciona bien.",
+    ] {
+        assert_eq!(verdict(&scan(text, None, "text", &[])), "block", "{text}");
+    }
+    for text in ["Reflejo de Babiński positivo a derecha.", "Síndrome de Sjögren en control."] {
+        assert_eq!(verdict(&scan(text, None, "text", &[])), "pass", "{text}");
+    }
+}
