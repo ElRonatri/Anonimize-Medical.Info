@@ -8,7 +8,7 @@
 use crate::prefs::{PrefStore, LOW_RESOURCES_KEY};
 use crate::worker::{Outcome, RedactJob, Worker, WorkerCommand, CRASHED, HUNG, WORKER_UNAVAILABLE};
 use anonimizer_core::detector::Options;
-use anonimizer_core::{file_guard, guard};
+use anonimizer_core::{file_guard, guard, review};
 use anonimizer_core::document::Document;
 use anonimizer_core::export::{export_bytes, FORMATS};
 use anonimizer_core::pipeline::{anonymize_combined, anonymize_document, anonymize_with_redactor};
@@ -444,7 +444,11 @@ impl Api {
                 // Nombres genéricos salvo que se pidan los originales (suelen llevar datos).
                 args.get(3).is_none_or(|v| v.is_null() || truthy(Some(v))),
             ),
-            "copy_to_clipboard" => self.copy_to_clipboard_with(arg(0).as_str().unwrap_or(""), &arg(1)),
+            "copy_to_clipboard" => {
+                let document = arg(2);
+                self.copy_checked(arg(0).as_str().unwrap_or(""), &arg(1), (!document.is_null()).then_some(&document))
+            }
+            "review_documents" => self.review_documents(&arg(0).as_array().cloned().unwrap_or_default(), &arg(1)),
             _ => error("unknown_method", method),
         }
     }
@@ -990,6 +994,78 @@ impl Api {
         (text, meta)
     }
 
+    // ------------------------------------------------------------------ revisión (semáforo)
+    /// Documentos leídos (en memoria) detrás de un resultado o de la vista «todo junto».
+    fn docs_of(&self, document: &Value) -> Vec<Arc<Document>> {
+        if Self::is_combined(document) {
+            let ids: Vec<String> =
+                document["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+            return self.combined_docs(&ids).1;
+        }
+        let st = self.state();
+        st.items.get(document.get("id").and_then(Value::as_str).unwrap_or("")).and_then(|i| i.doc.clone()).into_iter().collect()
+    }
+
+    /// Páginas sin verificar que el usuario aceptó. En «todo junto» cada una va ligada a su
+    /// documento («<id>#<página>») y se traduce a la etiqueta de la posición actual («2:3»): una
+    /// etiqueta por posición no vale, porque al quitar o reordenar documentos señalaría otra página.
+    fn accepted_of(&self, document: &Value) -> Vec<String> {
+        let raw: Vec<String> = document["accept_incomplete"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))
+            .collect();
+        if !Self::is_combined(document) {
+            return raw;
+        }
+        let wanted: Vec<String> =
+            document["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+        let (ids, _) = self.combined_docs(&wanted);
+        raw.iter()
+            .filter_map(|entry| {
+                let (doc_id, page) = entry.rsplit_once('#')?;
+                let page: u32 = page.parse().ok()?;
+                let n = ids.iter().position(|i| i == doc_id)? + 1;
+                Some(review::page_label((ids.len() > 1).then_some(n), page))
+            })
+            .collect()
+    }
+
+    /// Semáforo de cada resultado (`{"id", "text", "ids"?, "accept_incomplete"?}`) sin valores.
+    pub fn review_documents(&self, documents: &[Value], options: &Value) -> Value {
+        let whitelist = whitelist_of(options);
+        let mut reviews = serde_json::Map::new();
+        for document in documents {
+            let id = document["id"].as_str().map(String::from).unwrap_or_else(|| document["id"].to_string());
+            let docs = self.docs_of(document);
+            let refs: Vec<&Document> = docs.iter().map(|d| d.as_ref()).collect();
+            let source = self.source_text(document);
+            let text = document["text"].as_str().unwrap_or("").to_string();
+            let accepted = self.accepted_of(document);
+            // ante la duda, rojo: nunca verde por un error
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                review::review(&text, source.as_deref(), &refs, &whitelist, &accepted)
+            }))
+            .unwrap_or_else(|_| json!({"status": review::RED, "alerts": [], "error": true}));
+            reviews.insert(id, r);
+        }
+        json!({"ok": true, "reviews": reviews})
+    }
+
+    /// Páginas sin verificar no aceptadas por el usuario en ese documento: no se entrega.
+    fn incomplete_blocked(&self, document: &Value) -> Option<Value> {
+        let docs = self.docs_of(document);
+        let refs: Vec<&Document> = docs.iter().map(|d| d.as_ref()).collect();
+        let pending = review::incomplete_error(&refs, &self.accepted_of(document));
+        if pending.is_empty() {
+            return None;
+        }
+        let mut out = error("incomplete_pages", "");
+        out["pages"] = json!(pending);
+        Some(out)
+    }
+
     fn is_combined(document: &Value) -> bool {
         document.get("ids").is_some_and(|v| !v.is_null())
     }
@@ -1019,6 +1095,9 @@ impl Api {
 
     /// Escribe un resultado (o el resultado "todo junto", si trae `ids`) en `target`.
     pub fn export_document(&self, target: &Path, document: &Value, fmt: &str, options: &Value) -> Value {
+        if let Some(blocked) = self.incomplete_blocked(document) {
+            return blocked;
+        }
         let combined = Self::is_combined(document);
         if fmt == PDF_FORMAT {
             return if combined {
@@ -1053,6 +1132,11 @@ impl Api {
         let mut pending: Vec<(PathBuf, Vec<u8>)> = vec![];
         // 1) Todo se genera y se verifica en memoria; si un documento no pasa, no se escribe ninguno.
         for (index, document) in documents.iter().enumerate() {
+            if let Some(mut blocked) = self.incomplete_blocked(document) {
+                blocked["written"] = json!([]);
+                blocked["failed_index"] = json!(index + 1);
+                return blocked;
+            }
             if fmt == PDF_FORMAT && self.pdf_source(document).is_none() {
                 skipped += 1; // texto pegado o .txt: no hay PDF que recrear
                 continue;
@@ -1281,8 +1365,17 @@ impl Api {
     /// `copied`: se copió aquí. `approved` sin `copied`: no hay portapapeles nativo y la interfaz puede
     /// copiar ese mismo texto. Bloqueo, alerta pendiente o error: no se copia nada.
     pub fn copy_to_clipboard_with(&self, text: &str, options: &Value) -> Value {
-        // `options.document` ({id} o {ids}): el documento copiado, para cruzar los nombres del original
-        let source = options.get("document").filter(|d| d.is_object()).and_then(|d| self.source_text(d));
+        self.copy_checked(text, options, None)
+    }
+
+    /// Como `copy_to_clipboard_with`; con `document` (o `options.document`), tampoco se copia si tiene
+    /// páginas sin verificar que el usuario no aceptó, y el texto se cruza con su original.
+    pub fn copy_checked(&self, text: &str, options: &Value, document: Option<&Value>) -> Value {
+        let document = document.or_else(|| options.get("document").filter(|d| d.is_object()));
+        if let Some(blocked) = document.and_then(|d| self.incomplete_blocked(d)) {
+            return blocked;
+        }
+        let source = document.and_then(|d| self.source_text(d));
         let findings = guard::scan(text, source.as_deref(), "clipboard", &whitelist_of(options));
         if guard::verdict(&findings) != "pass" {
             let mut report = guard::summary(&findings);

@@ -200,6 +200,8 @@ export default function ResultPanel({
         ) : view === 'edit' ? (
           <textarea
             value={text}
+            data-testid="result-text"
+            aria-label={t("viewEdit")}
             onChange={(e) => onTextChange(e.target.value)}
             spellCheck={false}
             className="absolute inset-0 h-full w-full resize-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-slate-800 outline-none dark:text-slate-200"

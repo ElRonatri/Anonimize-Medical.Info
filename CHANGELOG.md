@@ -16,6 +16,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   salida y en el portapapeles, aunque la salida haya unido las filas.
   También en minúsculas. Las excepciones alfanuméricas («REF137755130», correos) se comparan
   completas y ya no autorizan un RUT con los mismos dígitos.
+- Semáforo de revisión de privacidad por documento y por página (verde, amarillo, rojo, gris).
+  Muestra cada alerta con su fragmento y permite ocultarla o conservar ese valor concreto. Se
+  vuelve a verificar tras cada cambio. Amarillo, rojo y gris bloquean copiar y exportar; el
+  backend también detiene las páginas sin verificar (`incomplete_pages`). El lote no se exporta si
+  algún documento no está en verde. Verde no es una garantía. Ver `docs/semaforo-revision.md`.
 - Verificador: todos los campos de un registro de cama (también varios códigos CIE-10) y el resto
   de un nombre entre un marcador de persona y un identificador (`marker_residue`). La detección
   separa «·», «•» y «|» pegados por el OCR a un apellido («Núñez·RUT»).

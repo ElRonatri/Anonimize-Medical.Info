@@ -33,6 +33,7 @@ from anonymizer import (
     ner,
     ocr,
     parallel,
+    review,
 )
 from anonymizer.detector import compile_terms
 from anonymizer.document import Document
@@ -715,6 +716,53 @@ class Api:
         result.update(ok=True, id=COMBINED_ID, ids=ids, file_name=COMBINED_NAME)
         return {"ok": True, "result": result}
 
+    # ------------------------------------------------------------------ revisión (semáforo)
+    def _docs_of(self, document: JSONDict) -> list[Document]:
+        """Documentos leídos (en memoria) detrás de un resultado o de la vista «todo junto»."""
+        if document.get("ids") is not None:
+            return self._combined_docs(document["ids"])[1]
+        with self._lock:
+            item = self._items.get(document.get("id") or "")
+        return [item.doc] if item is not None and item.doc is not None else []
+
+    def _accepted_of(self, document: JSONDict) -> list[str]:
+        """Páginas sin verificar que el usuario aceptó. En «todo junto» cada una va ligada a su
+        documento («<id>#<página>») y se traduce a la etiqueta de la posición actual («2:3»): una
+        etiqueta por posición no vale, porque al quitar o reordenar documentos señalaría otra página."""
+        raw = [str(p) for p in document.get("accept_incomplete") or []]
+        if document.get("ids") is None:
+            return raw
+        ids, _ = self._combined_docs(document["ids"])
+        position = {doc_id: n for n, doc_id in enumerate(ids, start=1)}
+        out = []
+        for entry in raw:
+            doc_id, sep, page = entry.rpartition("#")
+            if sep and doc_id in position and page.isdigit():
+                out.append(review.page_label(position[doc_id] if len(ids) > 1 else None, int(page)))
+        return out
+
+    def review_documents(self, documents: list[JSONDict], options: JSONDict | None = None) -> JSONDict:
+        """Semáforo de cada resultado (`{"id", "text", "ids"?, "accept_incomplete"?}`) sin valores."""
+        whitelist = (options or {}).get("whitelist")
+        reviews: JSONDict = {}
+        for document in documents or []:
+            try:
+                reviews[str(document.get("id"))] = review.review(
+                    document.get("text") or "", source=self._source_text(document), docs=self._docs_of(document),
+                    whitelist=whitelist, accepted_incomplete=self._accepted_of(document))
+            except Exception as exc:  # ante la duda, rojo: nunca verde por un error
+                log_exception(log, "Error en la revisión de privacidad", exc)
+                reviews[str(document.get("id"))] = {"status": review.RED, "alerts": [], "error": True}
+        return {"ok": True, "reviews": reviews}
+
+    def _incomplete_blocked(self, document: JSONDict) -> JSONDict | None:
+        """Páginas sin verificar no aceptadas por el usuario en ese documento: no se entrega."""
+        pending = review.incomplete_error(self._docs_of(document), self._accepted_of(document))
+        if not pending:
+            return None
+        log.warning("Salida detenida: %s páginas sin verificar", len(pending))
+        return {**_error("incomplete_pages"), "pages": pending}
+
     # ------------------------------------------------------------------ exportación
     def _source_text(self, document: JSONDict) -> str | None:
         """Texto original (sólo en memoria) para que la verificación cruce los nombres del original."""
@@ -777,6 +825,8 @@ class Api:
     def export_document(self, target: Path, document: JSONDict, fmt: str,
                         options: JSONDict | None = None) -> JSONDict:
         """Escribe un resultado (o el resultado "todo junto", si trae `ids`) en `target`."""
+        if (blocked := self._incomplete_blocked(document)) is not None:
+            return blocked
         combined = document.get("ids") is not None
         if fmt == PDF_FORMAT:
             if combined:
@@ -812,6 +862,8 @@ class Api:
         pending: list[tuple[Path, bytes]] = []
         # 1) Todo se genera y se verifica en memoria; si un documento no pasa, no se escribe ninguno.
         for index, document in enumerate(documents or [], start=1):
+            if (blocked := self._incomplete_blocked(document)) is not None:
+                return {**blocked, "written": [], "failed_index": index}
             if fmt == PDF_FORMAT and self._pdf_source(document) is None:
                 skipped += 1  # texto pegado o .txt: no hay PDF que recrear
                 continue
@@ -1013,13 +1065,18 @@ class Api:
                options: JSONDict | None = None, source: str | None = None) -> JSONDict:
         return Api._commit(target, *Api._serialize(target, fmt, content, meta, options, source))
 
-    def copy_to_clipboard(self, text: str, options: JSONDict | None = None) -> JSONDict:
+    def copy_to_clipboard(self, text: str, options: JSONDict | None = None,
+                          document: JSONDict | None = None) -> JSONDict:
         """El portapapeles también es una salida: la misma verificación, y sólo si pasa se copia.
 
         `copied`: el backend lo copió. `approved` sin `copied`: no hay portapapeles nativo y la interfaz
-        puede copiar ese mismo texto. Bloqueo, alerta pendiente o error: no se copia nada.
-        `options["document"]` ({id} o {ids}): el documento copiado, para cruzar los nombres del original."""
-        document = (options or {}).get("document")
+        puede copiar ese mismo texto. Bloqueo, alerta pendiente, páginas sin verificar (si se indica el
+        `document`) o error: no se copia nada. Con `document` (o `options["document"]`), el texto se
+        cruza además con los nombres del original de ese documento."""
+        if document is None and isinstance((options or {}).get("document"), dict):
+            document = (options or {})["document"]
+        if document is not None and (blocked := self._incomplete_blocked(document)) is not None:
+            return blocked
         source = self._source_text(document) if isinstance(document, dict) else None
         findings = guard.scan(text or "", source, whitelist=(options or {}).get("whitelist"))
         if guard.verdict(findings) != "pass":

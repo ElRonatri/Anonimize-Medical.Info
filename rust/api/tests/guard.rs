@@ -289,6 +289,58 @@ fn page_images_are_a_notice_not_an_identity_alert() {
 }
 
 #[test]
+fn gray_document_is_not_exported_or_copied_until_its_pages_are_accepted() {
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let dir = temp_dir("gray");
+    let copied = Arc::new(Mutex::new(vec![]));
+    let api = api_in(&dir, Some(Clip(copied.clone())));
+    // PDF sin capa de texto (como un escaneo) leído sin OCR: la página no se pudo verificar.
+    let pdf = anonimizer_pdf::writer::synthetic_text_pdf(&[]);
+    let files = vec![json!({"name": "scan.pdf", "data": anonimizer_api::api::b64encode(&pdf)})];
+    let job = api.start_batch(files, json!({"ocr_mode": "off"}))["job_id"].as_str().unwrap().to_string();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let state = loop {
+        let s = api.get_job(&job, vec![]);
+        if s["done"] == json!(true) || std::time::Instant::now() > deadline {
+            break s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let id = state["items"][0]["id"].clone();
+    let text = state["results"][id.as_str().unwrap()]["text"].clone();
+    let doc = json!({"id": id, "name": "x", "text": text, "edited": false, "meta": {}});
+    let r = api.review_documents(std::slice::from_ref(&doc), &json!({}));
+    let r = &r["reviews"][id.as_str().unwrap()];
+    assert_eq!((r["status"].clone(), r["pending_incomplete"].clone()), (json!("gray"), json!(["1"])), "{r}");
+
+    let target = dir.join("salida.txt");
+    std::fs::write(&target, "anterior").unwrap();
+    let res = api.export_document(&target, &doc, "txt", &json!({}));
+    assert_eq!((res["error"].clone(), res["pages"].clone()), (json!("incomplete_pages"), json!(["1"])));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "anterior");
+    let out = dir.join("lote");
+    std::fs::create_dir_all(&out).unwrap();
+    let res = api.export_to_folder(&out, std::slice::from_ref(&doc), "txt", &json!({}), false);
+    assert_eq!(res["error"], json!("incomplete_pages"));
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    let res = api.call("copy_to_clipboard", &[text.clone(), json!({}), doc.clone()]);
+    assert_eq!(res["error"], json!("incomplete_pages"));
+    assert!(copied.lock().unwrap().is_empty());
+
+    // control: aceptar esa página en ese documento permite entregarlo
+    let mut accepted = doc.clone();
+    accepted["accept_incomplete"] = json!(["1"]);
+    let r = api.review_documents(std::slice::from_ref(&accepted), &json!({}));
+    assert_eq!(r["reviews"][id.as_str().unwrap()]["status"], json!("green"));
+    assert_eq!(api.export_document(&target, &accepted, "txt", &json!({}))["ok"], json!(true));
+    assert_eq!(api.call("copy_to_clipboard", &[text, json!({}), accepted])["ok"], json!(true));
+    assert_eq!(copied.lock().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_partial_exception_writes_and_copies_nothing() {
     // Revisión de Codex 9d94502: «775» no autoriza el RUT 13.775.513-0 (ni «org» un correo).
     let dir = temp_dir("partial");
@@ -370,6 +422,59 @@ Cama 5: rosa camila gutiérrez figueroa, RUT [RUN_CL_5]. Dg: Insuficiencia card�
     let target = dir.join("turno.txt");
     assert_eq!(api.export_document(&target, &doc, "txt", &json!({}))["error"], json!("privacy_check_failed"));
     assert!(!target.exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn combined_acceptance_is_bound_to_the_document_not_the_position() {
+    // Revisión de Codex 33f557c: aceptar 2:1 de A+B, quitar B y añadir C no acepta la página de C.
+    if !pdfium_ok() {
+        return eprintln!("pdfium no disponible: prueba omitida");
+    }
+    let dir = temp_dir("combined-accept");
+    let api = api_in(&dir, None);
+    let a = api.process_text("Diagnóstico: neumonía.", json!({}))["result"]["id"].as_str().unwrap().to_string();
+    let pdf = anonimizer_pdf::writer::synthetic_text_pdf(&[]);
+    let file = |n: &str| json!({"name": n, "data": anonimizer_api::api::b64encode(&pdf)});
+    let job = api.start_batch(vec![file("b.pdf"), file("c.pdf")], json!({"ocr_mode": "off"}))["job_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let state = loop {
+        let s = api.get_job(&job, vec![]);
+        if s["done"] == json!(true) || std::time::Instant::now() > deadline {
+            break s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let b = state["items"][0]["id"].as_str().unwrap().to_string();
+    let c = state["items"][1]["id"].as_str().unwrap().to_string();
+    let combined = |ids: &[&str], accept: Value| {
+        let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+        let res = api.combine_items(ids.clone(), json!({}));
+        let text = if res["result"].is_object() { res["result"]["text"].clone() } else { res["text"].clone() };
+        json!({"id": "combined", "ids": ids, "name": "", "text": text, "edited": false, "meta": {},
+               "accept_incomplete": accept})
+    };
+    let status = |doc: &Value| {
+        let r = api.review_documents(std::slice::from_ref(doc), &json!({}));
+        (r["reviews"]["combined"]["status"].clone(), r["reviews"]["combined"]["pending_incomplete"].clone())
+    };
+    assert_eq!(status(&combined(&[&a, &b], json!([]))), (json!("gray"), json!(["2:1"])));
+    let ab = combined(&[&a, &b], json!([format!("{b}#1")]));
+    assert_eq!(status(&ab).0, json!("green"));
+    assert_eq!(api.export_document(&dir.join("ab.txt"), &ab, "txt", &json!({}))["ok"], json!(true));
+    for accept in [json!([format!("{b}#1")]), json!(["2:1"])] {
+        let ac = combined(&[&a, &c], accept.clone());
+        assert_eq!(status(&ac), (json!("gray"), json!(["2:1"])), "{accept}");
+        let target = dir.join("ac.txt");
+        assert_eq!(api.export_document(&target, &ac, "txt", &json!({}))["error"], json!("incomplete_pages"));
+        assert!(!target.exists());
+    }
+    // controles: la página de C aceptada en C sí, también tras reordenar
+    assert_eq!(status(&combined(&[&a, &c], json!([format!("{c}#1")]))).0, json!("green"));
+    assert_eq!(status(&combined(&[&c, &a], json!([format!("{c}#1")]))).0, json!("green"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -592,6 +697,75 @@ Cama 2: libre.\nHab. 204: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Neumonía adquirida 
 | 1 | [PACIENTE_2] | [RUN_CL_2] | Fractura de cadera |\nPaciente 3: Insuficiencia cardíaca descompensada, en tratamiento.\n\
 Cubículo 4 — libre\nCama 5: 54 años, [PACIENTE_3]. Dg: Asma bronquial.\nCama 6: F 61 años | [PACIENTE_4] | Fractura de cadera\nCama 7: 54 años [PACIENTE_5]. Dg: Asma.\nCama 8: M 54a [PACIENTE_6] | Fractura de cadera\n[PACIENTE_7] | Cama 9 | Neumonía grave\nDolor abdominal. Cama 10: [PACIENTE_8].\nCama 11: 54 años libre\nControl - Cama 12 - Asma\nValidado por | Camila Soto\nControl de signos vitales — cada 4 horas\nDolor abdominal — Colecistitis aguda\nFiebre persistente — Neumonía grave\n";
     assert!(!anonimizer_core::guard::scan(clean, None, "text", &[]).iter().any(|f| f.rule.starts_with("record")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_shift_handover_with_residual_names_is_never_green() {
+    // Revisión de Codex b725596: con nombres en la salida el semáforo nunca queda verde.
+    let names = ["cristóbal tapia kamau", "renata contreras rodríguez", "agustina carmen castro pérez",
+                 "francisco ñancupil rodríguez", "rosa camila gutiérrez figueroa"];
+    let leaked = |t: &str| {
+        let low = t.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+        names.iter().any(|n| low.contains(n) || low.contains(&n.replace('m', "rn")))
+    };
+    let dir = temp_dir("shift-green");
+    let api = api_in(&dir, None);
+    let status = |source: &str| {
+        let result = api.process_text(source, json!({"region": "CL"}))["result"].clone();
+        let doc = json!({"id": result["id"], "name": "x", "text": result["text"], "edited": false, "meta": result});
+        let r = api.review_documents(std::slice::from_ref(&doc), &json!({}));
+        (r["reviews"][result["id"].as_str().unwrap()]["status"].clone(), result["text"].as_str().unwrap().to_string())
+    };
+    for (variant, source) in rec_variants() {
+        let (st, text) = status(&source);
+        if leaked(&text) {
+            assert!(st == json!("red") || st == json!("yellow"), "{variant}: {st}");
+        }
+    }
+    // revisión de Codex 4f6731d: con varios códigos CIE-10, rojo en los 24 órdenes y los códigos quedan
+    let cells = |i: usize, n: &str, k: char| match k {
+        'C' => format!("Cama {i}"),
+        'N' => n.to_string(),
+        'D' => "J18.9 | I10 | E11.9 | N18.3".to_string(),
+        _ => "54 años".to_string(),
+    };
+    let rows = ["Cristóbal Tapia Kamau", "Renata Contreras Rodríguez", "Agustina Carmen Castro Pérez"];
+    let mut orders: Vec<Vec<char>> = vec![];
+    for a in "CNDE".chars() {
+        for b in "CNDE".chars().filter(|&b| b != a) {
+            for c in "CNDE".chars().filter(|&c| c != a && c != b) {
+                let d = "CNDE".chars().find(|&d| d != a && d != b && d != c).unwrap();
+                orders.push(vec![a, b, c, d]);
+            }
+        }
+    }
+    for order in &orders {
+        let mut source = String::from("Entrega de turno\n");
+        for (i, n) in rows.iter().enumerate() {
+            let line: Vec<String> = order.iter().map(|&k| cells(i + 1, n, k)).collect();
+            source.push_str(&format!("{}\n", line.join(" | ")));
+        }
+        let (st, text) = status(&source);
+        let o: String = order.iter().collect();
+        assert!(["J18.9", "I10", "E11.9", "N18.3"].iter().all(|c| text.contains(c)), "{o}");
+        if leaked(&text) {
+            assert_eq!(st, json!("red"), "{o}");
+        }
+    }
+    // resto de un apellido junto al marcador (OCR a 200 ppp)
+    let result = api.process_text("Paciente: Isabel Soto\nDiagnóstico: Neumonía", json!({"region": "CL"}))["result"].clone();
+    for (text, expected) in [("[PACIENTE_1] Núñez· RUT [RUN_CL_1]\nDiagnóstico: Neumonía", "red"),
+                             ("[PACIENTE_1] · RUT [RUN_CL_1]\nDiagnóstico: Neumonía", "green")] {
+        let doc = json!({"id": result["id"], "name": "x", "text": text, "edited": true, "meta": result});
+        let r = api.review_documents(std::slice::from_ref(&doc), &json!({}));
+        assert_eq!(r["reviews"][result["id"].as_str().unwrap()]["status"], json!(expected), "{text}");
+    }
+    // control: sin nombres puede quedar verde
+    let (st, _) = status("entrega de turno · Sala 3\nCama 1: [PACIENTE_1], RUT [RUN_CL_1]. Dg: Colecistitis aguda.\n");
+    assert_eq!(st, json!("green"));
+    let (st, _) = status("Entrega de turno\nCama 1 | J18.9 | I10 | E11.9 | N18.3 | 54 años | [PACIENTE_1]\n");
+    assert_eq!(st, json!("green"));
     let _ = std::fs::remove_dir_all(dir);
 }
 

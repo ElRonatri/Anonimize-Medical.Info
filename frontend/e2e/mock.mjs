@@ -27,6 +27,10 @@ export function mockBackend(fixture, { prefs = null, tauri = false } = {}) {
         text: ids.map((_, i) => '# Documento ' + (i + 1) + ' de ' + ids.length + '\\n\\n' + D.process.result.text).join('\\n') } }),
       // Copia: lo que responda el backend (window.__copyResult permite simular bloqueos).
       copy_to_clipboard: async () => window.__copyResult || ({ ok: true, approved: true, copied: true }),
+      // Semáforo: verde salvo que la prueba fije window.__review (función documento -> revisión).
+      review_documents: async (docs) => ({ ok: true, reviews: Object.fromEntries(docs.map((d) => [d.id,
+        window.__review ? window.__review(d) : { status: 'green', alerts: [], pages: { 1: 'green' },
+          page_counts: { green: 1, yellow: 0, red: 0, gray: 0 }, total_pages: 1, pending_incomplete: [] }])) }),
       export_file: async () => ({ ok: true }),
       export_batch: async () => ({ ok: true, count: 1, folder: 'C:/tmp' }),
     };
@@ -63,4 +67,6 @@ export async function anonymizeSample(page) {
   await page.fill('[data-testid=paste-text]', 'Paciente: María José González Pérez')
   await page.click('[data-testid=anonymize-text]')
   await page.waitForSelector('[data-testid=copy-result]')
+  // Copiar y exportar esperan a que termine la verificación de privacidad.
+  await page.waitForSelector('[data-testid=review-panel]:not([data-status=checking])')
 }

@@ -100,7 +100,7 @@ static PLACEHOLDER_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"\[[A-ZÁÉÍÓÚ�
 static PLACEHOLDER_FULL_RE: LazyLock<Regex> =
     LazyLock::new(|| rx(r"^(?:\[[A-ZÁÉÍÓÚÑ_]+(?:_\d+)?\]|█+)$"));
 static PAGE_RE: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?im)^(?:-{3}\s*)?(?:P[áa]gina|Page)\s+(\d+)\b"));
+    LazyLock::new(|| rx(r"(?im)^(?:-{3}\s*)?[*=\s]*(?:P[áa]gina|Page)\s+(\d+)\b"));
 
 static PERSON_CONTEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
     rx(concat!(
