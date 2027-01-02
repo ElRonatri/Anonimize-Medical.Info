@@ -296,6 +296,10 @@ def test_split_addresses_are_red_and_clinical_lines_stay_green(tmp_path):
     ("AV.\nLos Aromos 1234\nDepto 503, Providencia", "Depto 503"),
     ("AV.\nLos Aromos\n2345, Depto 601, Providencia", "2345"),
     ("AV.\nLos Aromos\n2345, Providencia", "2345"),
+    ("AV.\nLos Aromos\n2345 Providencia", "2345"),
+    ("AV.\nLos Aromos\nN° 2345, Providencia", "2345"),
+    ("AV.\nLos Aromos\n2345 - Providencia", "2345"),
+    ("AV.\nLos Aromos\n2345, Providencia Hb=13.2", "Providencia"),
 ])
 def test_the_four_new_split_addresses_are_hidden_and_red_if_left(fragment, leak, tmp_path):
     """Revisión de Codex 1cbe184 y f0619f3: verde y TXT autorizado con la calle, el departamento o la
@@ -315,3 +319,15 @@ def test_the_four_new_split_addresses_are_hidden_and_red_if_left(fragment, leak,
     assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "red"
     assert not api.export_document(tmp_path / "a.txt", doc, "txt", {}).get("ok")
     assert not (tmp_path / "a.txt").exists()
+
+
+def test_a_result_after_the_house_number_is_kept_and_green():
+    """Revisión de Codex d36c9be: «2345, Providencia Hb=13.2» ocultaba también la hemoglobina."""
+    from api import Api
+
+    api = Api()
+    res = api.process_text("DOMICILIO : AV.\nLos Aromos\n2345, Providencia Hb=13.2", {"region": "CL"})
+    text = res["result"]["text"]
+    assert "Hb=13.2" in text and "Providencia" not in text, text
+    doc = {"id": res["item"]["id"], "name": "x", "text": text, "edited": False, "meta": res["result"]}
+    assert api.review_documents([doc], {})["reviews"][doc["id"]]["status"] == "green"
