@@ -423,17 +423,14 @@ def _cut_value(rest: str, address: bool = False) -> str:
     stop = rules.VALUE_STOP_RE.search(rest)
     if stop:
         rest = rest[: stop.start()]
-    result = rules.VALUE_RESULT_RE.search(rest)
-    if result and result.start() > 0:
-        rest = rest[: result.start()]
+    result = rules.clinical_result_start(rest)
+    if result:  # un resultado clínico tras el valor es otro campo
+        rest = rest[:result]
     nxt = rules.NEXT_LABEL_RE.search(rest)
     # en un domicilio, «Código postal=7500000» o «Unidad=905» siguen siendo parte del valor: sólo «:»
     # abre otro campo (revisión de Codex 8bb6657)
     if nxt and nxt.start() > 0 and not (address and nxt.group(0).endswith("=")):
         rest = rest[: nxt.start()]
-    eq = rules.clinical_equation_start(rest)
-    if eq:
-        rest = rest[:eq]
     return rest.strip()
 
 

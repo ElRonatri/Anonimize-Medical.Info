@@ -630,20 +630,15 @@ fn cut_value(rest: &str, address: bool) -> String {
     if let Some(m) = rules::VALUE_STOP_RE.find(rest).ok().flatten() {
         rest = &rest[..m.start()];
     }
-    if let Some(m) = rules::VALUE_RESULT_RE.find(rest).ok().flatten() {
-        if m.start() > 0 {
-            rest = &rest[..m.start()];
+    if let Some(start) = rules::clinical_result_start(rest) {
+        if start > 0 {
+            rest = &rest[..start]; // un resultado clínico tras el valor es otro campo
         }
     }
     if let Some(m) = rules::NEXT_LABEL_RE.find(rest).ok().flatten() {
         // en un domicilio, «Código postal=7500000» o «Unidad=905» siguen en el valor (como Python)
         if m.start() > 0 && !(address && m.as_str().ends_with('=')) {
             rest = &rest[..m.start()];
-        }
-    }
-    if let Some(start) = rules::clinical_equation_start(rest) {
-        if start > 0 {
-            rest = &rest[..start];
         }
     }
     rest.trim().to_string()

@@ -258,36 +258,34 @@ _ALL_LABELS = (PATIENT_LABELS + PROFESSIONAL_LABELS + PERSON_LABELS + RECORD_LAB
 NEXT_LABEL_RE = re.compile(
     rf"(?<![\w])(?:{_alternation(_ALL_LABELS)})(?![\w]){_NUMBER_MARK}\s*[:：=]", re.IGNORECASE)
 VALUE_STOP_RE = re.compile(r"\s{3,}|\t|\||;|\s+-\s+")
-# Resultado clínico pegado a un valor rotulado («Domicilio: Los Aromos 2345 Na+=139»): el valor termina antes.
-# Analito con carga o subíndice («Na+», «Cl-», «HCO3-», «SpO₂») o de una lista corta, seguido de «=» o «:» y número.
-_RESULT_SYMBOL = (r"(?:na|k|cl|ca|mg|p|hb|hto|hct|pcr|ph|po2|pco2|hco3|spo2|sato2|sat|fc|fr|t|pa|glu|bun|cr|inr)"
-                  r"(?![\w])")
-VALUE_RESULT_RE = re.compile(
-    r"(?<![\w])(?:[A-Za-z]{1,4}[0-9₀-₉]{0,2}(?:[+\-−⁺⁻]{1,2}|[0-9₀-₉](?<=[₀-₉]))|"
-    rf"{_RESULT_SYMBOL}|T[°º])[ \t]*[=:][ \t]*[+\-−]?\d", re.IGNORECASE)
-# Un resultado clínico tras el valor («Hb= 13.2», «pH = 7.35», «Na+=139», «SpO₂=98%», «Tº=37,2»): es
-# otro campo, no parte del dato («Domicilio= Los Aromos 1234 Hb= 13.2»). Sólo nombres clínicos
-# conocidos: «Depto=503», «Interior=403» o «CP=7500000» siguen siendo parte del domicilio (revisión de
-# Codex 3421c1b). Misma lista en `rust/core/src/rules.rs`.
-EQUATION_RE = re.compile(r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11}[\-−⁻]?)[ \t]*=[ \t]*[-+<>]?\d")
-EQUATION_NAMES = frozenset("""
+# Un resultado clínico tras el valor de un campo («Domicilio: Los Aromos 2345 Na+=139», «Hb= 13.2»,
+# «pH = 7.35», «SpO₂=98%», «Tº=37,2», «Cl-=103»): es otro campo, no parte del dato. UNA sola regla
+# (revisión de Codex 2bd1f9e, rules.py:254): nombre de analito, «=» o «:» y un número. Se acepta si el
+# nombre está en la lista clínica o si lleva carga o subíndice («Na+», «HCO3⁻», «SpO₂»). «Depto=503»,
+# «Interior=403» o «CP=7500000» siguen siendo parte del domicilio. Misma regla en `rust/core/src/rules.rs`.
+RESULT_RE = re.compile(
+    r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11}[\-−⁻]?)[ \t]*[=:][ \t]*[-+<>−]?\d")
+_CHARGED_RE = re.compile(r"[A-Za-z]{1,4}[0-9₀-₉]{0,2}(?:[+\-−⁺⁻]{1,2}|[₀-₉])")
+RESULT_NAMES = frozenset("""
 hb hgb hto hct hcto gb gr leuc leucocitos plaq plaquetas vcm hcm chcm rdw pcr vhs na k cl ca mg p
-glu glic glicemia glucosa hgt bun urea crea creat creatinina ph pco2 po2 pao2 paco2 hco3 be eb
+glu glic glicemia glucosa hgt bun urea cr crea creat creatinina ph pco2 po2 pao2 paco2 hco3 be eb
 lactato lact sat sato2 spo2 sao2 fio2 etco2 fc fr pa pas pad pam t temp tax peso talla imc inr tp
 ttpa tsh t3 t4 t4l ldl hdl tg col ct hba1c alb bt bd got gpt ast alt ggt fa ldh ck cpk trop tnt tni
 eva gcs glasgow diuresis
 """.split())
 
 
-def equation_name(name: str) -> str:
+def result_name(name: str) -> str:
     """«Tº» -> «t», «SpO₂» -> «spo2», «Na+» -> «na», «Cl-» / «HCO3⁻» -> «cl» / «hco3»."""
     name = "".join(c for c in name if c not in "°º+⁺-−⁻")
     return unicodedata.normalize("NFKD", name).lower()
 
 
-def clinical_equation_start(text: str) -> int | None:
-    for m in EQUATION_RE.finditer(text):
-        if equation_name(m.group("name")) in EQUATION_NAMES:
+def clinical_result_start(text: str) -> int | None:
+    """Comienzo del primer resultado clínico en `text`, o None."""
+    for m in RESULT_RE.finditer(text):
+        name = m.group("name")
+        if result_name(name) in RESULT_NAMES or _CHARGED_RE.fullmatch(name):
             return m.start()
     return None
 

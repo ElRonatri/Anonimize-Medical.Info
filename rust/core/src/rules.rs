@@ -263,23 +263,17 @@ pub static NEXT_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"(?i)(?<![\w])(?:{})(?![\w]){NUMBER_MARK}\s*[:：=]", alternation(&all_labels())))
 });
 pub static VALUE_STOP_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\s{3,}|\t|\||;|\s+-\s+"));
-/// Resultado clínico pegado a un valor rotulado («… 2345 Na+=139»): el valor termina antes (como Python).
-pub static VALUE_RESULT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    re(concat!(
-        r"(?i)(?<![\w])(?:[A-Za-z]{1,4}[0-9₀-₉]{0,2}(?:[+\-−⁺⁻]{1,2}|[0-9₀-₉](?<=[₀-₉]))|",
-        r"(?:na|k|cl|ca|mg|p|hb|hto|hct|pcr|ph|po2|pco2|hco3|spo2|sato2|sat|fc|fr|t|pa|glu|bun|cr|inr)(?![\w])",
-        r"|T[°º])[ \t]*[=:][ \t]*[+\-−]?\d"
-    ))
+/// Un resultado clínico tras el valor de un campo («… 2345 Na+=139», «Hb= 13.2», «SpO₂=98%», «Cl-=103»):
+/// otro campo. UNA sola regla (revisión de Codex 2bd1f9e): nombre, «=» o «:» y número; el nombre está en
+/// la lista clínica o lleva carga o subíndice. «Depto=503» o «CP=7500000» siguen en el domicilio (como Python).
+pub static RESULT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11}[\-−⁻]?)[ \t]*[=:][ \t]*[-+<>−]?\d")
 });
-/// Un resultado clínico tras el valor («Hb= 13.2», «Na+=139», «SpO₂=98%», «Tº=37,2»): es otro campo.
-/// Sólo nombres clínicos conocidos: «Depto=503» o «CP=7500000» siguen en el domicilio (como Python).
-pub static EQUATION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11}[\-−⁻]?)[ \t]*=[ \t]*[-+<>]?\d")
-});
-pub const EQUATION_NAMES: &[&str] = &[
+static CHARGED_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z]{1,4}[0-9₀-₉]{0,2}(?:[+\-−⁺⁻]{1,2}|[₀-₉])$"));
+pub const RESULT_NAMES: &[&str] = &[
     "hb", "hgb", "hto", "hct", "hcto", "gb", "gr", "leuc", "leucocitos", "plaq", "plaquetas", "vcm", "hcm",
     "chcm", "rdw", "pcr", "vhs", "na", "k", "cl", "ca", "mg", "p", "glu", "glic", "glicemia", "glucosa",
-    "hgt", "bun", "urea", "crea", "creat", "creatinina", "ph", "pco2", "po2", "pao2", "paco2", "hco3",
+    "hgt", "bun", "urea", "cr", "crea", "creat", "creatinina", "ph", "pco2", "po2", "pao2", "paco2", "hco3",
     "be", "eb", "lactato", "lact", "sat", "sato2", "spo2", "sao2", "fio2", "etco2", "fc", "fr", "pa",
     "pas", "pad", "pam", "t", "temp", "tax", "peso", "talla", "imc", "inr", "tp", "ttpa", "tsh", "t3",
     "t4", "t4l", "ldl", "hdl", "tg", "col", "ct", "hba1c", "alb", "bt", "bd", "got", "gpt", "ast", "alt",
@@ -287,7 +281,7 @@ pub const EQUATION_NAMES: &[&str] = &[
 ];
 
 /// «Tº» -> «t», «SpO₂» -> «spo2», «Na+» -> «na» (como Python).
-pub fn equation_name(name: &str) -> String {
+pub fn result_name(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     name.chars()
         .filter(|c| !matches!(c, '°' | 'º' | '+' | '⁺' | '-' | '−' | '⁻'))
@@ -297,11 +291,13 @@ pub fn equation_name(name: &str) -> String {
         .to_lowercase()
 }
 
-pub fn clinical_equation_start(text: &str) -> Option<usize> {
+/// Comienzo del primer resultado clínico en `text` (como Python `clinical_result_start`).
+pub fn clinical_result_start(text: &str) -> Option<usize> {
     let mut pos = 0;
-    while let Some(caps) = EQUATION_RE.captures_from_pos(text, pos).ok().flatten() {
+    while let Some(caps) = RESULT_RE.captures_from_pos(text, pos).ok().flatten() {
         let m = caps.get(0).expect("match");
-        if EQUATION_NAMES.contains(&equation_name(caps.name("name").expect("name").as_str()).as_str()) {
+        let name = caps.name("name").expect("name").as_str();
+        if RESULT_NAMES.contains(&result_name(name).as_str()) || CHARGED_RE.is_match(name).unwrap_or(false) {
             return Some(m.start());
         }
         pos = m.start() + text[m.start()..].chars().next().map_or(1, char::len_utf8);
@@ -532,7 +528,7 @@ mod tests {
         LazyLock::force(&PERSON_PATTERNS);
         LazyLock::force(&CONTEXT_PERSON_PATTERNS);
         LazyLock::force(&PERSON_CONTEXT_RE);
-        LazyLock::force(&VALUE_RESULT_RE);
+        LazyLock::force(&RESULT_RE);
         LazyLock::force(&EMAIL_RE);
         LazyLock::force(&URL_RE);
         LazyLock::force(&IP_RE);
