@@ -9,7 +9,6 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Agregado
 
-- Direcciones y valores con «Nº», «2ª» o «₂» se ocultan: antes el patrón de búsqueda usaba la forma normalizada («no 1234») y la dirección completa quedaba a la vista.
 - NER local (prueba de concepto): `scripts/eval_ner_fuzz.py` compara reglas con reglas + NER
   sobre el corpus con variaciones. Resultados en `docs/ner-local.md`. La pasada NER descarta
   frases clínicas («Bloqueo de Rama Derecha», «Maniobra de Valsalva») sin tocar el léxico de
@@ -47,6 +46,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   exactas). Medición reproducible con `scripts/bench_ocr_rust.py`; ver `docs/rendimiento-rust.md`.
 
 ### Seguridad
+- Direcciones y valores con «Nº», «2ª» o «₂» se ocultan: antes el patrón de búsqueda usaba la forma normalizada («no 1234») y la dirección completa quedaba a la vista.
 - Detección (Python y Rust, mismo comportamiento): nombres sin etiqueta tras «paciente», una
   derivación («derivo a ...») o un parentesco («su hija ...»), y nombres justo antes de un RUT/DNI
   (listados con varios pacientes); teléfonos fijos con código de área entre paréntesis
