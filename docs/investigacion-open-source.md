@@ -189,7 +189,7 @@ metadatos verificados en DOCX, JSON y PDF, e imágenes siempre tapadas o rasteri
 
 ## 6. SPACCC_MEDDOCAN (CC BY 4.0)
 
-**Qué es.** Corpus de 1 000 casos clínicos sintéticos en español, anotados con 21 tipos en
+**Qué es.** Corpus de 1 000 casos clínicos sintéticos en español, anotados con 22 tipos (21 en train) en
 formato brat (`corpus/train/brat/*.ann`) y guías de anotación en PDF.
 
 **Tipos más frecuentes (train):** TERRITORIO 1 875, FECHAS 1 231, EDAD_SUJETO_ASISTENCIA 1 035,
