@@ -150,22 +150,35 @@ def test_runs_concurrently_in_queue_order_with_eta(api, scanned):
 def test_cancel_stops_running_documents_midway(api, scanned, workers):
     files = [{"path": str(scanned)} for _ in range(4)]
     job = api.start_batch(files, {"max_workers": workers, "ocr_mode": "force", "ocr_engine": "tesseract"})
-    cancelled_at = {}
+    seen, cancelled_at = {}, {}
 
     def observe(state):
         running = [i for i in state["items"] if i["status"] == "processing" and i["stage"] == "ocr"]
-        if running and not cancelled_at:
-            cancelled_at["t"] = time.monotonic()
+        for item in running:
+            seen.setdefault((item["id"], item["page"]), time.monotonic())
+        # Se cancela al empezar la segunda página de OCR de un documento: la primera da el tiempo que tarda
+        # una página con la carga de este momento (revisión de Codex aa02ac8: con compilaciones en paralelo,
+        # 16,8 s; solo, 2,7 s). Así se separa la carga de la máquina de la latencia de la cancelación.
+        second = [i for i in running if i["page"] >= 2 and (i["id"], i["page"] - 1) in seen]
+        if second and not cancelled_at:
+            item = second[0]
+            cancelled_at.update(t=time.monotonic(), id=item["id"], page=item["page"],
+                                page_time=seen[(item["id"], item["page"])] - seen[(item["id"], item["page"] - 1)])
             assert api.cancel_job(job["job_id"])["ok"]
 
     state, results = run_job(api, job["job_id"], observe)
+    assert cancelled_at, "ningún documento llegó a la segunda página de OCR"
     elapsed = time.monotonic() - cancelled_at["t"]
     statuses = [i["status"] for i in state["items"]]
-    assert state["cancelled"] and "processing" not in statuses and "queued" not in statuses
-    assert statuses.count("cancelled") >= 4 - workers  # los que no empezaron nunca se procesan
-    assert len(results) < 4
-    # Un documento en curso se abandona en la siguiente página: mucho antes que terminar el lote.
-    assert elapsed < 8, f"la cancelación tardó {elapsed:.1f} s"
+    assert state["cancelled"] and "processing" not in statuses and "queued" not in statuses, statuses
+    assert statuses.count("cancelled") >= 4 - workers, statuses  # los que no empezaron nunca se procesan
+    assert len(results) < 4, statuses
+    # El documento en curso se abandona en la página siguiente: no empieza otra después de cancelar.
+    pages_after = [page for (item, page) in seen if item == cancelled_at["id"] and page > cancelled_at["page"]]
+    assert len(pages_after) <= 1, f"siguió con las páginas {pages_after} tras cancelar"
+    # Y termina pronto: 8 s como siempre; con la máquina cargada, no más que tres páginas a ese ritmo.
+    limit = max(8.0, 3 * cancelled_at["page_time"])
+    assert elapsed < limit, f"la cancelación tardó {elapsed:.1f} s (página: {cancelled_at['page_time']:.1f} s)"
 
 
 def test_shutdown_is_idempotent(api):
