@@ -504,7 +504,13 @@ def test_a_shift_handover_is_not_delivered_in_any_layout(api, tmp_path, layout, 
     res = api.process_text(source, {"region": "CL"})
     item, result = res["item"], res["result"]
     doc = {"id": item["id"], "name": "x", "text": result["text"], "edited": False, "meta": result}
-    assert guard.verdict(guard.scan(result["text"], source)) == "block"
+    # Control: el original sin censurar se bloquea (el verificador detectaría la fuga).
+    assert guard.verdict(guard.scan(source, source)) == "block"
+    # Si el detector dejó un nombre a la vista, el verificador bloquea. Si los ocultó todos, no hay fuga que
+    # bloquear (con un detector que ya reconoce listados de camas).
+    flat = result["text"].lower().replace(" ", "").replace("\n", "")
+    if any(n.replace(" ", "") in flat for n in SHIFT_NAMES):
+        assert guard.verdict(guard.scan(result["text"], source)) == "block"
     target = tmp_path / f"turno.{fmt}"
     out = api.export_document(target, doc, fmt, {})
     if out.get("ok"):  # sólo se admite si el archivo final no contiene ningún nombre
