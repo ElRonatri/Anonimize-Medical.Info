@@ -19,6 +19,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Verificador: todos los campos de un registro de cama (también varios códigos CIE-10) y el resto
   de un nombre entre un marcador de persona y un identificador (`marker_residue`). La detección
   separa «·», «•» y «|» pegados por el OCR a un apellido («Núñez·RUT»).
+- Verificador: el DOCX se relee sin los huecos que dejaban las etiquetas XML. Un teléfono o una
+  dirección partidos en dos párrafos se detienen igual que en TXT (27 fugas sintéticas menos).
 - Verificador: valores en negrita de Markdown, dirección partida tras «Av.», apellidos cortos y
   fallo cerrado de las reglas en Rust. Menos alertas innecesarias (títulos clínicos, fechas en el
   nombre del archivo). Portapapeles: la interfaz copia si pyperclip no tiene portapapeles.

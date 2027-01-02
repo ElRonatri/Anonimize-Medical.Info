@@ -843,3 +843,26 @@ def test_clinical_data_after_an_incomplete_address_is_kept(api, line):
 def test_an_address_continuation_without_a_number_is_reviewed():
     assert guard.verdict(guard.scan("- **DOMICILIO:** AV.\n\n## PEDRO DE VALDIVIA\n")) == "review"
     assert guard.verdict(guard.scan("- **Domicilio:** [DIRECCION_1]\n\n## INDICACIONES\n")) == "pass"
+
+
+# --------------------------------------------------------------------------- DOCX releído igual que TXT
+
+# Salidas con una fuga que la segunda capa detiene en TXT (casos de fuzz-03840, -04720 y -06260).
+SPLIT_LEAKS = [
+    "- **Dirección:** [DIRECCION_1]\n- **Fono:** (2)\n\n2108 9629\n\n- **Correo:** [EMAIL_1]\n",
+    "- **Direccion:** Av.\n\n## [DIRECCION_1]\n\n- **Telefono:** 9\n\n9749 2684\n\n- **Correo:** [EMAIL_1]\n",
+    "- **DOMICILIO:** AV.\n\n## BRASIL 1234\n\n- **Diagnóstico:** HTA\n",
+]
+
+
+@pytest.mark.parametrize("text", SPLIT_LEAKS)
+def test_a_leak_split_across_lines_is_stopped_in_every_format(text):
+    expected = file_guard.inspect("txt", text.encode()).verdict
+    assert expected == "block"
+    for fmt in ("md", "json", "docx"):
+        assert file_guard.inspect(fmt, export_bytes(fmt, text)).verdict == expected, fmt
+
+
+def test_docx_text_keeps_the_words_of_each_paragraph_without_tag_gaps():
+    parts = file_guard.parts("docx", export_bytes("docx", "- **Fono:** (2)\n\n2108 9629\n"))[0]
+    assert "Fono: (2)\n2108 9629" in "".join(t for w, t in parts if w == "text")

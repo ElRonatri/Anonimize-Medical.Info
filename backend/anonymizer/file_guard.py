@@ -82,7 +82,10 @@ def _xml_text(xml: str) -> str:
     xml = re.sub(r"</w:p>\s*</w:tc>", " | ", xml)
     xml = re.sub(r"</w:tr>", "\n", xml)
     xml = re.sub(r"</w:p>|<w:br/>|<w:tab/>|</w:tc>", "\n", xml)
-    return html.unescape(re.sub(r"<[^>]+>", " ", xml))
+    text = html.unescape(re.sub(r"<[^>]+>", " ", xml))
+    # Cada etiqueta deja un espacio: sin colapsarlos, «Fono:» y su valor quedan separados por
+    # huecos que no existen en el documento y las reglas de varias líneas dejan de aplicarse.
+    return "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n"))
 
 
 def _json_strings(value: Any) -> list[str]:
