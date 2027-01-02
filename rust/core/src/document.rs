@@ -1,19 +1,44 @@
 //! Modelo intermedio de documento (port de `document.py`).
 
-use serde::{Deserialize, Serialize};
+use crate::normalize::clean_text;
+use serde::{Deserialize, Deserializer, Serialize};
 
+/// Todo texto que entra al motor se limpia al crear el bloque (como `Block.__post_init__`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Block {
     pub kind: String, // "line" | "table"
-    #[serde(default)]
+    #[serde(default, deserialize_with = "clean_de")]
     pub text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "clean_rows_de")]
     pub rows: Vec<Vec<String>>,
+}
+
+fn clean(text: String) -> String {
+    match clean_text(&text) {
+        std::borrow::Cow::Borrowed(_) => text,
+        std::borrow::Cow::Owned(c) => c,
+    }
+}
+
+fn clean_de<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    String::deserialize(d).map(clean)
+}
+
+fn clean_rows_de<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<String>>, D::Error> {
+    Vec::<Vec<String>>::deserialize(d).map(clean_rows)
+}
+
+fn clean_rows(rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    rows.into_iter().map(|r| r.into_iter().map(clean).collect()).collect()
 }
 
 impl Block {
     pub fn line(text: impl Into<String>) -> Self {
-        Block { kind: "line".into(), text: text.into(), rows: vec![] }
+        Block { kind: "line".into(), text: clean(text.into()), rows: vec![] }
+    }
+
+    pub fn table(rows: Vec<Vec<String>>) -> Self {
+        Block { kind: "table".into(), text: String::new(), rows: clean_rows(rows) }
     }
 
     pub fn is_table(&self) -> bool {

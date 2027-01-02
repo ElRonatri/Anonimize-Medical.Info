@@ -173,7 +173,7 @@ pub fn page_blocks(layout: &Layout) -> Vec<Block> {
             .filter(|r| r.iter().any(|c| !c.is_empty()))
             .collect();
         if !rows.is_empty() {
-            positioned.push((bbox.1, Block { kind: "table".into(), text: String::new(), rows }));
+            positioned.push((bbox.1, Block::table(rows)));
         }
     }
     positioned.sort_by(|a, b| a.0.total_cmp(&b.0));
