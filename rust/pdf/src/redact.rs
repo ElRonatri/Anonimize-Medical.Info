@@ -11,7 +11,7 @@ use crate::words::{extract_words, group_lines, Word, LINE_TOLERANCE, WIDE_GAP_FA
 use crate::writer::{write_pdf, JpegPage};
 use anonimizer_core::detector::{Options, Redactor};
 use anonimizer_core::document::Document;
-use anonimizer_core::normalize::{compile_terms, norm};
+use anonimizer_core::normalize::{clean_text, clean_with_map, compile_terms, norm};
 use anonimizer_core::pipeline::{anonymize_combined, anonymize_with_redactor};
 use anonimizer_core::rx::find_all;
 use serde_json::{json, Value};
@@ -110,7 +110,21 @@ pub struct MapWord {
     pub top: f64,
 }
 
+/// La palabra como la lee el documento (`Block` limpia igual), con la caja de cada carácter.
+fn clean_word(w: &MapWord) -> Option<MapWord> {
+    let (text, boxes) = match clean_text(&w.text) {
+        std::borrow::Cow::Borrowed(_) => (w.text.clone(), w.boxes.clone()),
+        std::borrow::Cow::Owned(_) => {
+            let (text, index) = clean_with_map(&w.text);
+            let last = w.boxes.len().saturating_sub(1);
+            (text, index.iter().filter_map(|&i| w.boxes.get(i.min(last)).copied()).collect())
+        }
+    };
+    (!text.is_empty() && !boxes.is_empty()).then_some(MapWord { text, boxes, top: w.top })
+}
+
 fn line_join(map: &mut PageMap, words: &[MapWord]) {
+    let words: Vec<MapWord> = words.iter().filter_map(clean_word).collect();
     for (i, w) in words.iter().enumerate() {
         if i > 0 {
             let p = &words[i - 1];
@@ -798,6 +812,20 @@ fn redact_sources(sources: &[Source], result: &Value, redactor: &mut Redactor, s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_map_keeps_one_box_per_visible_character() {
+        // como test_pdf_page_map_keeps_one_box_per_visible_character de Python
+        let b = |x0: f64| BoxF { x0, top: 0.0, x1: x0 + 1.0, bottom: 10.0 };
+        let words = [
+            MapWord { text: "Ju\u{200b}an\u{ad}".into(), boxes: (0..6).map(|i| b(i as f64)).collect(), top: 0.0 },
+            MapWord { text: "\u{200b}".into(), boxes: vec![b(9.0)], top: 0.0 },
+        ];
+        let mut map = PageMap::default();
+        line_join(&mut map, &words);
+        assert_eq!(map.text, "Juan\n");
+        assert_eq!(map.boxes[..4].iter().map(|x| x.unwrap().x0).collect::<Vec<_>>(), vec![0.0, 1.0, 3.0, 4.0]);
+    }
 
     #[test]
     fn rects_join_per_line_with_padding() {

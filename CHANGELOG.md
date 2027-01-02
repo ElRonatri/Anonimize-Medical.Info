@@ -46,6 +46,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   exactas). Medición reproducible con `scripts/bench_ocr_rust.py`; ver `docs/rendimiento-rust.md`.
 
 ### Seguridad
+- Texto de entrada (Python y Rust): se quitan los caracteres invisibles (espacio y unión de ancho
+  cero, guion suave, marcas bidi, BOM), el ancho completo pasa a ASCII y las tildes separadas se
+  componen (NFC). Antes, un espacio de ancho cero dentro de un RUT o de un nombre en prosa dejaba
+  el dato a la vista. En el PDF censurado cada carácter visible conserva su caja. Ver
+  `docs/texto-unicode.md`.
 - Detección (Python y Rust, mismo comportamiento): nombres sin etiqueta tras «paciente», una
   derivación («derivo a ...») o un parentesco («su hija ...»), y nombres justo antes de un RUT/DNI
   (listados con varios pacientes); teléfonos fijos con código de área entre paréntesis

@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import ocr
 from .detector import Redactor, compile_terms, norm
-from .document import Document
+from .document import Document, clean_text, clean_with_map
 from .extract import LINE_TOLERANCE, WIDE_GAP_FACTOR, unrotated_copy
 from .pipeline import anonymize_combined, anonymize_with_redactor
 from .privacy import log_exception
@@ -96,8 +96,19 @@ class Redaction:
 
 # --------------------------------------------------------------------------- texto con posiciones
 
+def _clean_word(word: tuple[str, list[Box], float]) -> tuple[str, list[Box], float]:
+    """La palabra como la lee el documento (`Block` limpia igual), con la caja de cada carácter."""
+    text, boxes, top = word
+    cleaned = clean_text(text)
+    if cleaned is text:
+        return word
+    cleaned, index = clean_with_map(text)
+    return cleaned, [boxes[min(i, len(boxes) - 1)] for i in index], top
+
+
 def _line_join(page_map: PageMap, words: list[tuple[str, list[Box], float]]) -> None:
     """Une las palabras de una línea con la misma regla de huecos que la extracción de texto."""
+    words = [w for w in map(_clean_word, words) if w[0]]
     for i, (text, boxes, _) in enumerate(words):
         if i:
             prev_text, prev_boxes, _ = words[i - 1]

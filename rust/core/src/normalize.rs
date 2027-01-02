@@ -1,8 +1,74 @@
 //! Normalización de texto y regex "difusas" (port de la parte inicial de `detector.py`).
 
 use fancy_regex::Regex;
-use unicode_normalization::char::is_combining_mark;
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::{canonical_combining_class, is_combining_mark};
+use unicode_normalization::{is_nfc, UnicodeNormalization};
+
+/// Caracteres que no se ven pero cortan una palabra o un número para las reglas: guion suave,
+/// espacios y uniones de ancho cero, marcas de dirección (bidi), selectores de variante y BOM.
+/// Igual que `INVISIBLE` en `backend/anonymizer/document.py`.
+pub fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}'
+        | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FE00}'..='\u{FE0F}')
+}
+
+/// Ancho completo -> ASCII; separadores de línea y párrafo Unicode -> espacio (como `FOLD`).
+fn fold(c: char) -> Option<char> {
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0),
+        '\u{3000}' | '\u{2028}' | '\u{2029}' => Some(' '),
+        _ => None,
+    }
+}
+
+fn is_clean(text: &str) -> bool {
+    text.is_ascii() || (!text.chars().any(|c| is_invisible(c) || fold(c).is_some()) && is_nfc(text))
+}
+
+/// Texto como lo ve quien lee y, para cada carácter, su índice (en caracteres) en `text`.
+/// Quita los invisibles, pliega el ancho completo y compone cada letra con sus tildes (NFC).
+/// Como `clean_with_map` de Python.
+pub fn clean_with_map(text: &str) -> (String, Vec<usize>) {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if is_invisible(c) {
+            i += 1;
+            continue;
+        }
+        let mut group = String::new();
+        group.push(fold(c).unwrap_or(c));
+        let mut j = i + 1;
+        while j < chars.len() && (is_invisible(chars[j]) || canonical_combining_class(chars[j]) != 0) {
+            if !is_invisible(chars[j]) {
+                group.push(chars[j]);
+            }
+            j += 1;
+        }
+        let composed: String = if group.chars().count() > 1 { group.nfc().collect() } else { group };
+        for piece in composed.chars() {
+            out.push(piece);
+            index.push(i);
+        }
+        i = j;
+    }
+    (out, index)
+}
+
+/// `clean_with_map` sin el mapa (sin copiar si no hay nada que cambiar).
+pub fn clean_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if is_clean(text) {
+        std::borrow::Cow::Borrowed(text)
+    } else {
+        std::borrow::Cow::Owned(clean_with_map(text).0)
+    }
+}
 
 /// Quita tildes (NFKD sin marcas combinantes), como `strip_accents` de Python.
 pub fn strip_accents(text: &str) -> String {
