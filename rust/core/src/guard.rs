@@ -234,7 +234,7 @@ static ID_AFTER_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 static PATIENT_BEFORE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    rx(r"(?i)(?:\b(?:la|el|al|del)[ \t]+paciente|\bsr\.?|\bsra\.?|\bdon|\bdoña)[ \t]+$")
+    rx(r"(?i)(?:\b(?:la|el|al|del)[ \t]+paciente|\bsr\.?|\bsra\.?|\bdon|\bdoña)(?:[ \t]+|[ \t]*\n[ \t]*)\z")
 });
 
 // Revisión de Claude sobre f4e6f21: un error de una regla (p. ej., límite de retrocesos) no puede
@@ -437,42 +437,98 @@ static CONTINUATION_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static CONT_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"^[^\W\d_][\w .()/]{0,30}:"));
-static CONT_CLINICAL_RE: LazyLock<Regex> = LazyLock::new(|| {
+static CONT_UNIT_RE: LazyLock<Regex> = LazyLock::new(|| {
     rx(concat!(
         r"(?i)\d[ \t]*(?:mg|mcg|ug|g|kg|ml|dl|l|mmhg|mm|cm|ui|u|meq|mmol|lpm|rpm|%|x|hrs?|horas?|d[ií]as?|semanas?",
-        r"|meses|años?)(?![^\W\d_])|\d[ \t]*/[ \t]*\d"
+        r"|meses|años?)(?![^\W\d_])"
+    ))
+});
+static CONT_FRACTION_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"\d[ \t]*/[ \t]*\d"));
+// Señales fuertes de dirección aunque la calle tenga nombre clínico o común (revisión de Codex 1cbe184):
+// «Colón 1234-B», «Brasil 1234/5», «21 de Mayo 987», «Depto 503, Providencia» (como Python).
+static CALENDAR_STREET_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(concat!(
+        r"(?i)^\d{1,2}[ \t]+de[ \t]+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre",
+        r"|octubre|noviembre|diciembre)[ \t]+(?P<n>\d{1,5})(?!\d)"
+    ))
+});
+static HOUSE_SUFFIX_RE: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?<!\d)\d{1,5}[ \t]?-[ \t]?[A-Za-z](?![^\W\d_])|(?<!\d)\d{1,5}[A-Z](?![^\W\d_])"));
+static BIG_FRACTION_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?<!\d)\d{4,5}[ \t]*/[ \t]*\d{1,4}(?!\d)"));
+static UNIT_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(concat!(
+        r"(?i)^(?:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio|condominio)",
+        r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d"
     ))
 });
 const CONT_PARTICLES: &[&str] = &["de", "del", "la", "las", "los", "el", "y"];
 
-/// Resto de una dirección en la línea siguiente: con número, crítico; sólo palabras, a revisar. Nunca
-/// otro campo ni un valor clínico (como Python).
+fn address_signal(v: &str) -> bool {
+    if let Some(cal) = ok(CALENDAR_STREET_RE.captures(v)) {
+        let n: u32 = cal.name("n").map_or(0, |m| m.as_str().parse().unwrap_or(0));
+        if !(1900..=2100).contains(&n) {
+            return true;
+        }
+    }
+    is_match(&HOUSE_SUFFIX_RE, v) || is_match(&BIG_FRACTION_RE, v) || is_match(&UNIT_LINE_RE, v)
+}
+
+/// Resto de una dirección en la línea siguiente (revisión de Codex 9291a09 y 1cbe184): con número,
+/// crítico; sólo palabras, a revisar. Nunca otro campo ni un valor con unidad. Una calle con nombre
+/// clínico o común y número sin más señales («Colón 1234») queda a revisar (como Python).
 fn address_continuation(c: &mut Collector, t: &Text, pos: usize, label: &str) {
     let Some(caps) = ok(CONTINUATION_RE.captures(&t.s[pos..])) else { return };
     let vm = caps.name("value").expect("value");
     let value = vm.as_str().trim_end_matches([' ', '*', '_']);
-    if is_match(&PLACEHOLDER_START_RE, value)
-        || ok(LABEL_RE.find(value)).is_some_and(|m| m.start() == 0)
-        || is_match(&CONT_LABEL_RE, value)
-        || is_match(&CONT_CLINICAL_RE, value)
-    {
+    if ok(LABEL_RE.find(value)).is_some_and(|m| m.start() == 0) || is_match(&CONT_LABEL_RE, value) {
+        return;
+    }
+    if is_match(&PLACEHOLDER_START_RE, value) {
+        address_unit_line(c, t, pos + vm.end(), label); // «[DIRECCION_1]» + «Depto 503» abajo
+        return;
+    }
+    if is_match(&CONT_UNIT_RE, value) {
+        return;
+    }
+    let strong = address_signal(value);
+    if !strong && is_match(&CONT_FRACTION_RE, value) {
         return;
     }
     let stripped = PLACEHOLDER_RE.replace_all(value, "").into_owned();
     let words: Vec<&str> = find_all(&WORD_RE, &stripped).map(|m| m.as_str()).collect();
-    let Some(head) = words.iter().map(|w| plain(w)).find(|w| !CONT_PARTICLES.contains(&w.as_str())) else { return };
-    if COMMON.contains(&head) || CLINICAL.contains(&head) {
-        return;
-    }
-    let severity = if ndigits(&stripped) > 0 {
+    let head = words.iter().map(|w| plain(w)).find(|w| !CONT_PARTICLES.contains(&w.as_str()));
+    let digits = ndigits(&stripped) > 0;
+    let severity = if strong {
         CRITICAL
-    } else if words.len() >= 2 {
-        REVIEW
     } else {
-        return;
+        let Some(head) = head else { return };
+        if COMMON.contains(&head) || CLINICAL.contains(&head) {
+            if !digits {
+                return;
+            }
+            REVIEW
+        } else if digits {
+            CRITICAL
+        } else if words.len() >= 2 {
+            REVIEW
+        } else {
+            return;
+        }
     };
     let start = t.ch(pos + vm.start());
     c.add("ADDRESS", &format!("label:{}", plain(label)), severity, start, start + value.chars().count());
+    address_unit_line(c, t, pos + vm.end(), label);
+}
+
+/// «Depto 503, Providencia» en la línea que sigue a una dirección (como Python).
+fn address_unit_line(c: &mut Collector, t: &Text, pos: usize, label: &str) {
+    let Some(caps) = ok(CONTINUATION_RE.captures(&t.s[pos..])) else { return };
+    let vm = caps.name("value").expect("value");
+    if is_match(&UNIT_LINE_RE, vm.as_str()) {
+        let value = vm.as_str().trim_end_matches([' ', '*', '_']);
+        let start = t.ch(pos + vm.start());
+        c.add("ADDRESS", &format!("label:{}", plain(label)), CRITICAL, start, start + value.chars().count());
+    }
 }
 
 fn context_names(c: &mut Collector, t: &Text) {
