@@ -461,6 +461,13 @@ static UNIT_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
         r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d"
     ))
 });
+// Numeración sola al comienzo de la línea tras una calle sin número («2345, Providencia») (como Python).
+static HOUSE_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(concat!(
+        r"^\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3})?[ \t]*(?:,[ \t]*[^\W\d_]|$",
+        r"|[ \t]+(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local)\b)"
+    ))
+});
 const CONT_PARTICLES: &[&str] = &["de", "del", "la", "las", "los", "el", "y"];
 
 fn address_signal(v: &str) -> bool {
@@ -484,7 +491,9 @@ fn address_continuation(c: &mut Collector, t: &Text, pos: usize, label: &str) {
         return;
     }
     if is_match(&PLACEHOLDER_START_RE, value) {
-        address_unit_line(c, t, pos + vm.end(), label); // «[DIRECCION_1]» + «Depto 503» abajo
+        // «[DIRECCION_1]» + «Depto 503» o «2345, Providencia» abajo
+        let house = ndigits(&PLACEHOLDER_RE.replace_all(value, "")) == 0;
+        address_unit_line(c, t, pos + vm.end(), label, house);
         return;
     }
     if is_match(&CONT_UNIT_RE, value) {
@@ -517,14 +526,15 @@ fn address_continuation(c: &mut Collector, t: &Text, pos: usize, label: &str) {
     };
     let start = t.ch(pos + vm.start());
     c.add("ADDRESS", &format!("label:{}", plain(label)), severity, start, start + value.chars().count());
-    address_unit_line(c, t, pos + vm.end(), label);
+    address_unit_line(c, t, pos + vm.end(), label, !digits);
 }
 
-/// «Depto 503, Providencia» en la línea que sigue a una dirección (como Python).
-fn address_unit_line(c: &mut Collector, t: &Text, pos: usize, label: &str) {
+/// «Depto 503, Providencia» en la línea que sigue a una dirección; tras una calle sin número, también
+/// la numeración sola («2345, Providencia») (revisión de Codex f0619f3, como Python).
+fn address_unit_line(c: &mut Collector, t: &Text, pos: usize, label: &str, house: bool) {
     let Some(caps) = ok(CONTINUATION_RE.captures(&t.s[pos..])) else { return };
     let vm = caps.name("value").expect("value");
-    if is_match(&UNIT_LINE_RE, vm.as_str()) {
+    if is_match(&UNIT_LINE_RE, vm.as_str()) || house && is_match(&HOUSE_LINE_RE, vm.as_str()) {
         let value = vm.as_str().trim_end_matches([' ', '*', '_']);
         let start = t.ch(pos + vm.start());
         c.add("ADDRESS", &format!("label:{}", plain(label)), CRITICAL, start, start + value.chars().count());

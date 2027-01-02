@@ -941,8 +941,13 @@ SPLIT_ADDRESSES = [
     ("AV.\n21 de Mayo 987", "Mayo 987"),
     ("AV.\nLos Aromos 1234\nDepto 503, Providencia", "Depto 503"),
     ("Los Aromos 1234\nDepto 503, Providencia", "Depto 503"),
+    ("AV.\nLos Aromos\n2345, Depto 601, Providencia", "2345"),
+    ("AV.\nLos Aromos\n2345, Providencia", "2345"),
 ]
 SPLIT_CLINICAL = [
+    ("AV.\nLos Aromos\n2 comprimidos cada 8 horas", "2 comprimidos"),
+    ("AV.\nLos Aromos\n38,5 °C axilar", "38,5 °C"),
+    ("AV.\nLos Aromos\n120/80 mmHg", "120/80"),
     ("AV.\nDiagnóstico: Neumonía", "Neumonía"),
     ("AV.\nAtorvastatina 20 mg en la noche", "Atorvastatina 20 mg"),
     ("AV.\nPA 120/80 mmHg", "120/80"),
@@ -959,7 +964,8 @@ def test_a_split_address_is_hidden_by_the_first_layer(fragment, token):
 @pytest.mark.parametrize("fragment,token", SPLIT_ADDRESSES)
 def test_a_split_address_left_visible_is_stopped_by_the_second_layer(fragment, token):
     # control: la segunda capa sola, sobre el texto sin censurar de la línea siguiente
-    text = "- **DOMICILIO:** " + fragment.replace("Los Aromos 1234\n", "[DIRECCION_1]\n", 1)
+    text = "- **DOMICILIO:** " + fragment.replace("Los Aromos 1234\n", "[DIRECCION_1]\n", 1) \
+        .replace("Los Aromos\n", "[DIRECCION_1]\n", 1)
     assert token in text
     assert guard.verdict(guard.scan(text)) == "block", text
 
@@ -980,3 +986,10 @@ def test_a_street_with_a_common_name_and_a_bare_number_is_sent_to_review():
                                   "Sr. Wanjiru Kamau evoluciona bien."])
 def test_an_honorific_before_a_line_break_still_marks_a_person(text):
     assert guard.verdict(guard.scan(text)) == "block"
+
+
+def test_a_bare_house_number_below_the_street_is_never_delivered():
+    # la primera capa no busca números sueltos (se perderían valores clínicos iguales): la segunda bloquea
+    out = anonymize_document(load_text("DOMICILIO : AV.\nLos Aromos\n2345", "x.txt"), {"region": "CL"})["text"]
+    assert "Aromos" not in out
+    assert guard.verdict(guard.scan(out)) == "block", out
