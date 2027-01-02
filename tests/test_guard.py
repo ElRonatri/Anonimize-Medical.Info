@@ -909,3 +909,24 @@ def test_invisible_characters_alone_do_not_raise_alerts():
 ])
 def test_residue_glued_to_a_marker(text, expected):
     assert guard.verdict(guard.scan(text)) == expected
+
+
+# --------------------------------------------------------------------------- letras latinas fuera del español
+
+LATIN_LEAKS = [
+    "Se adjuntan antecedentes de João Conceição, RUT [RUN_CL_1].",
+    "Derivo a Marián Žáková por dolor torácico.",
+    "Cama 3: Łukasz Wiśniewski, RUT [RUN_CL_1]. Dg: Neumonía.",
+    "- **Paciente:** Nguyễn Văn An",
+    "El Sr. Wiśniewski evoluciona bien.",
+]
+
+
+@pytest.mark.parametrize("text", LATIN_LEAKS)
+def test_names_with_other_latin_letters_are_stopped(text):
+    assert guard.verdict(guard.scan(text)) == "block"
+
+
+def test_eponyms_with_other_latin_letters_pass():
+    for text in ("Reflejo de Babiński positivo a derecha.", "Síndrome de Sjögren en control."):
+        assert guard.verdict(guard.scan(text)) == "pass", text
