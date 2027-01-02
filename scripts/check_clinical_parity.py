@@ -22,7 +22,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from anonymizer import clinical  # noqa: E402
 from eval_fuzz import corpus  # noqa: E402
 
-PIECES = ["Na+=139", "K+=4,1", "SpO₂=98%", "T°=37,2", "Tº=37,2", "PA 120/80 mmHg", "Metformina 850 mg",
+PIECES = ["Diagnóstico: Neumonía Paciente= Jorge Rivera", "Dg: DM2 RUT=12.345.678-5",
+          "Na+=139", "K+=4,1", "SpO₂=98%", "T°=37,2", "Tº=37,2", "PA 120/80 mmHg", "Metformina 850 mg",
           "Diabetes mellitus tipo 2", "Síndrome de Sjögren", "Hb 13.2 g/dL", "TSH: 2.3 uUI/mL", "4.500 - 11.000",
           "Rango de referencia", "Rp: Losartán 50 mg cada 12 horas", "Dg: Neumonía", "Diagnóstico: HTA   RUT: 1-9",
           "CIE-10: J18.9", "I10 E11.9", "Colecistectomía", "Signo de Murphy positivo", "Escala de Barthel 85",

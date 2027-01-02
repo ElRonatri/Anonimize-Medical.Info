@@ -149,7 +149,9 @@ def find_clinical(text: str) -> list[ClinicalSpan]:
         rest = text[m.end():end]
         stop = rules.VALUE_STOP_RE.search(rest)
         cut = stop.start() if stop else len(rest)
-        nxt = rules.NEXT_LABEL_RE.search(rest[:cut])
+        # «Diagnóstico: Neumonía Paciente= Jorge Rivera»: otra etiqueta con «=» también termina el diagnóstico
+        # (revisión de Codex aa02ac8); «=» por «:» no cambia las posiciones.
+        nxt = rules.NEXT_LABEL_RE.search(rest[:cut].replace("=", ":"))
         if nxt and nxt.start() > 0:
             cut = nxt.start()
         value_end = m.end() + cut

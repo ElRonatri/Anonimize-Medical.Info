@@ -185,7 +185,10 @@ pub fn find_clinical(text: &str) -> Vec<ClinicalSpan> {
         let end = line_end(text, me);
         let rest = &text[me..end];
         let mut cut = rules::VALUE_STOP_RE.find(rest).ok().flatten().map_or(rest.len(), |m| m.start());
-        if let Some(n) = rules::NEXT_LABEL_RE.find(&rest[..cut]).ok().flatten() {
+        // «Diagnóstico: Neumonía Paciente= Jorge Rivera»: otra etiqueta con «=» también termina el diagnóstico
+        // (revisión de Codex aa02ac8); «=» por «:» no cambia las posiciones.
+        let head = rest[..cut].replace('=', ":");
+        if let Some(n) = rules::NEXT_LABEL_RE.find(&head).ok().flatten() {
             if n.start() > 0 {
                 cut = n.start();
             }

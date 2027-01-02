@@ -63,3 +63,12 @@ def test_a_bare_code_without_context_is_not_icd10():
 def test_lab_name_normalization():
     assert [clinical.lab_name(n) for n in ("Tº", "SpO₂", "Na+", "K⁺", "ALBÚMINA")] == [
         "t", "spo2", "na", "k", "albúmina"]
+
+
+@pytest.mark.parametrize("text, name", [("Diagnóstico: Neumonía Paciente= Jorge Rivera", "Jorge"),
+                                        ("Dg: Diabetes mellitus tipo 2 RUT=12.345.678-5", "12.345"),
+                                        ("Diagnóstico: Neumonía Nombre = Ana Soto", "Ana")])
+def test_a_diagnosis_ends_before_another_label_with_equals(text, name):
+    """Revisión de Codex aa02ac8 (#36 clinical.py:115): la protección clínica no debe cubrir al paciente."""
+    start = text.index(name)
+    assert not any(s.start <= start < s.end for s in clinical.find_clinical(text)), text

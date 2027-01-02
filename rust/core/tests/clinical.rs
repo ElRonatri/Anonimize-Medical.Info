@@ -46,3 +46,15 @@ fn personal_data_is_never_a_clinical_interval() {
         assert!(find_clinical(text).is_empty(), "{text}");
     }
 }
+
+#[test]
+fn a_diagnosis_ends_before_another_label_with_equals() {
+    // Revisión de Codex aa02ac8 (#36): la protección clínica no debe cubrir al paciente.
+    for (text, name) in [
+        ("Diagnóstico: Neumonía Paciente= Jorge Rivera", "Jorge"),
+        ("Dg: Diabetes mellitus tipo 2 RUT=12.345.678-5", "12.345"),
+        ("Diagnóstico: Neumonía Nombre = Ana Soto", "Ana"),
+    ] {
+        assert!(!covered(text, name), "{text}");
+    }
+}
