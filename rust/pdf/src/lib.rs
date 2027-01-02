@@ -2,6 +2,7 @@
 
 pub mod extract;
 pub mod font;
+pub mod inspect;
 pub mod layout;
 pub mod pdfium;
 pub mod rebuild;

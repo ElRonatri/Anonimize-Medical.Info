@@ -27,6 +27,35 @@ export default async function ui({ browser, url, fixture, check, screenshots }) 
       await page.waitForTimeout(150)
       const copied = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'copy_to_clipboard').map((c) => c[1][0]).pop())
       check(Boolean(copied?.includes('[PACIENTE_1]')) && !copied.includes('María'), 'Copiar entrega el texto anonimizado')
+
+      // Revisión de Codex e99d13c: con portapapeles del navegador disponible, la copia pasa igual por la
+      // verificación del backend; si la rechaza (o falla), no se escribe nada en el portapapeles.
+      await page.evaluate(() => {
+        window.__clip = []
+        Object.defineProperty(navigator, 'clipboard', {
+          value: { writeText: async (t) => { window.__clip.push(t) } }, configurable: true,
+        })
+        window.__copyResult = { ok: false, error: 'privacy_review_required' }
+      })
+      const copyCalls = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'copy_to_clipboard').length)
+      await page.click('[data-testid=copy-result]')
+      await page.waitForTimeout(150)
+      check((await page.evaluate(() => window.__clip.length)) === 0, 'copia rechazada por el control: portapapeles intacto')
+      check(
+        (await page.evaluate(() => window.__calls.filter((c) => c[0] === 'copy_to_clipboard').length)) === copyCalls + 1,
+        'la copia siempre consulta al backend',
+      )
+      check((await page.getByText('alertas de privacidad pendientes').count()) >= 1, 'avisa que hay alertas pendientes')
+      // Sin portapapeles nativo (Tauri): el backend aprueba y la interfaz copia ese mismo texto.
+      await page.evaluate(() => { window.__copyResult = { ok: true, approved: true, copied: false } })
+      await page.click('[data-testid=copy-result]')
+      await page.waitForTimeout(150)
+      const written = await page.evaluate(() => window.__clip.pop())
+      check(Boolean(written?.includes('[PACIENTE_1]')) && !written.includes('María'), 'aprobado: la interfaz copia el texto verificado')
+      await page.evaluate(() => {
+        delete window.__copyResult
+        Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+      })
       if (screenshots) await page.screenshot({ path: `${screenshots}/ver-original-claro.png` })
 
       // Menú Exportar con teclado (patrón ARIA de menú).

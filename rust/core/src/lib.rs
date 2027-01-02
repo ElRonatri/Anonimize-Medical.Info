@@ -7,6 +7,8 @@ pub mod detector;
 pub mod document;
 pub mod export;
 pub mod fastmatch;
+pub mod file_guard;
+pub mod guard;
 pub mod identifiers;
 pub mod lang;
 pub mod normalize;

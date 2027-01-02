@@ -168,16 +168,25 @@ def test_every_export_format_hides_the_annotated_values(tmp_path, monkeypatch, f
         files = [{"name": f"{c['id']}.pdf", "data": base64.b64encode(_text_pdf(c["pages"])).decode()} if fmt == "pdf"
                  else {"name": f"{c['id']}.txt", "data": base64.b64encode("\f".join(c["pages"]).encode()).decode()}
                  for c in cases]
-        job = api.start_batch(files, {"region": "CL"})
-        state = api.get_job(job["job_id"])
-        while not state["done"]:
-            time.sleep(0.05)
+        def process(options):
+            job = api.start_batch(files, options)
             state = api.get_job(job["job_id"])
-        docs = [{"id": i["id"], "name": i["name"], "text": state["results"][i["id"]]["text"], "edited": False,
-                 "meta": state["results"][i["id"]]} for i in state["items"]]
+            while not state["done"]:
+                time.sleep(0.05)
+                state = api.get_job(job["job_id"])
+            return [{"id": i["id"], "name": i["name"], "text": state["results"][i["id"]]["text"], "edited": False,
+                     "meta": state["results"][i["id"]]} for i in state["items"]]
+
         out = tmp_path / "salida"
         out.mkdir()
-        res = api.export_to_folder(str(out), docs, fmt, {"region": "CL"})
+        # sint-004: el médico tratante comparte nombre con el paciente y se conserva por defecto. La
+        # segunda capa lo marca como alerta pendiente: no se escribe ningún archivo del lote.
+        res = api.export_to_folder(str(out), process({"region": "CL"}), fmt, {"region": "CL"})
+        assert res["error"] == "privacy_review_required" and res["written"] == [], res
+        assert not list(out.iterdir())
+        # El usuario la resuelve ocultando también a los profesionales.
+        options = {"region": "CL", "anonymize_professionals": True}
+        res = api.export_to_folder(str(out), process(options), fmt, options)
         assert res["ok"] and len(res["written"]) == len(cases), res
         for case, path in zip(cases, res["written"], strict=True):
             data = Path(path).read_bytes()
@@ -269,3 +278,12 @@ def test_the_final_pdf_hides_unknown_names_and_damaged_ruts(line, leaks):
 def test_kinship_followed_by_clinical_text_is_kept(sentence):
     out = anonymize_document(load_text(sentence, "x.txt"), {"region": "CL"})["text"]
     assert out.replace("- **", "").replace(":**", ":").strip() == sentence  # sólo cambia el formato Markdown
+
+
+def test_a_value_split_by_a_markdown_heading_is_still_counted():
+    """Revisión de Codex: «- **DOMICILIO:** AV.» + «## PEDRO DE VALDIVIA 2552» no se contaba como fuga."""
+    from eval_corpus import present
+
+    value = "Av. Pedro de Valdivia 2552, Block 1, Puente Alto"
+    assert present(value, "ADDRESS", "- **DOMICILIO:** AV.\n\n## PEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n")
+    assert not present(value, "ADDRESS", "- **DOMICILIO:** AV.\n\n## [DIRECCION_1]\n")

@@ -217,7 +217,8 @@
     "missing_dependency": "Falta un componente para exportar (python-docx).",
     "no_window": "La ventana de la aplicación no está disponible.",
     "generic": "Ocurrió un error inesperado.",
-    "privacy_check_failed": "Se bloqueó el PDF: el control de privacidad encontró un dato que no se pudo ocultar. No se guardó nada. Usa el PDF reconstruido o revisa el documento."
+    "privacy_check_failed": "Se bloqueó la salida: la verificación de privacidad encontró un dato personal o una parte que no se puede revisar. No se guardó ni copió nada.",
+    "privacy_review_required": "Hay alertas de privacidad pendientes. No se guardó ni copió nada. Oculta cada dato marcado o, si de verdad debe conservarse, agrégalo a la lista de excepciones."
   },
   "showOriginal": "Ver original",
   "showOriginalHint": "Muestra en pantalla los valores originales en lugar de los marcadores, para revisar qué se ocultó. Copiar y exportar usan siempre el texto anonimizado.",

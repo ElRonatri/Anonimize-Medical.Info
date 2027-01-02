@@ -37,9 +37,14 @@ def _strip(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).lower()
 
 
+_MD_LINE_RE = re.compile(r"(?m)^[ \t]*(?:#{1,6}[ \t]+|[-*+>][ \t]+)")
+
+
 def present(value: str, category: str, text: str) -> bool:
     """¿El valor sigue en el texto? Sin tildes ni mayúsculas; los números con cualquier separador."""
-    hay = _strip(text.replace("**", ""))  # el Markdown separa "**Sodio:** 139"
+    # el Markdown separa "**Sodio:** 139" y pone encabezados o viñetas entre las partes de un valor
+    # («- **DOMICILIO:** AV.» + «## PEDRO DE VALDIVIA 2552»): se quitan antes de comparar
+    hay = _strip(_MD_LINE_RE.sub("", text.replace("**", "")))
     if category in DIGIT_CATEGORIES:
         chars = [c for c in _strip(value) if c.isalnum()]
         pattern = r"[\s.\-()/+]*".join(re.escape(c) for c in chars)

@@ -105,7 +105,7 @@ impl Window for TauriWindow {
     }
 
     fn copy_text(&self, _text: &str) -> Result<(), String> {
-        // La interfaz copia con navigator.clipboard; sin complemento de portapapeles nativo.
+        // Sin portapapeles nativo: el backend sólo aprueba (tras verificar) y la interfaz copia.
         Err("no_clipboard".into())
     }
 }

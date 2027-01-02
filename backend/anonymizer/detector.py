@@ -363,7 +363,8 @@ _TITLES_NORM = {norm(w) for w in rules.TITLES}
 
 def parse_name(raw: str) -> list[str]:
     """Extrae la secuencia de tokens que forman un nombre propio al inicio de `raw`."""
-    tokens = raw.replace(",", " , ").split()
+    # «Núñez·RUT», «Núñez•RUT»: el OCR pegó el signo (y la palabra siguiente) al apellido
+    tokens = raw.replace(",", " , ").replace("·", "· ").replace("•", "• ").replace("|", "| ").split()
     out: list[str] = []
     comma_used = False
     # quitar tratamientos iniciales (Dr., Sra., Mr. ...)
@@ -375,7 +376,7 @@ def parse_name(raw: str) -> list[str]:
                 comma_used = True
                 continue
             break
-        bare = tok.rstrip(".:;")
+        bare = tok.rstrip(".:;·•|")
         lower = bare.lower()
         if not bare:
             break
@@ -422,6 +423,9 @@ def _cut_value(rest: str) -> str:
     stop = rules.VALUE_STOP_RE.search(rest)
     if stop:
         rest = rest[: stop.start()]
+    result = rules.VALUE_RESULT_RE.search(rest)
+    if result and result.start() > 0:
+        rest = rest[: result.start()]
     nxt = rules.NEXT_LABEL_RE.search(rest)
     if nxt and nxt.start() > 0:
         rest = rest[: nxt.start()]
@@ -498,7 +502,187 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
             _register_value(knowledge, rule, value)
             if rule.kind == "name":
                 name_spans.append((m.end(), span_end))
+                if span_end == line_end and line_end < length and len(parse_name(value)) <= 2:
+                    # «Nombre: Jara» + «Rojas, Diego»: el nombre sigue en la línea de abajo (revisión de
+                    # Codex aa02ac8, fuzz-00050). Sólo si esa línea entera es un nombre.
+                    next_end = text.find("\n", line_end + 1)
+                    next_end = length if next_end < 0 else next_end
+                    below = text[line_end + 1:next_end]
+                    if _name_continuation(below):
+                        _register_value(knowledge, rule, below.strip().rstrip("."))
+                        name_spans.append((line_end + 1, next_end))
+            if rule.kind == "address" and span_end == line_end:
+                # el resto de la misma línea tras un hueco, «|», «;» o « - »: «Interior=403», «CP 7500000»,
+                # «Depto 12», la comuna (revisión de Codex 8bb6657)
+                for part in _same_line_parts(rest[rest.find(value) + len(value):]):
+                    _register_value(knowledge, rule, part)
+            if rule.kind == "address" and line_end < length:
+                # «Domicilio: Av.» / «Domicilio: Av. Pedro» + salto (y hasta dos líneas en blanco): la
+                # dirección sigue abajo. Sólo si la línea parece una dirección: nunca otro campo
+                # («Diagnóstico: …») ni un valor clínico («Glucosa 92 mg/dL») (revisión de Codex 9291a09).
+                cont, cont_end = _next_line(text, line_end)
+                if not any(ch.isdigit() for ch in value):
+                    kind = _continuation_kind(cont)
+                    if not (kind == "sure" or kind == "maybe" and _street_prefix_only(value)):
+                        continue
+                    _register_value(knowledge, rule, cont)
+                    if not any(ch.isdigit() for ch in cont):
+                        # la calle sin número y la numeración abajo («Los Aromos» + «2345, Providencia»)
+                        nxt, nxt_end = _next_line(text, cont_end)
+                        # la línea tal cual: el corte de valor se detiene en « - » («2345 - Providencia»)
+                        house = _house_part(text[text.rfind("\n", 0, nxt_end) + 1:nxt_end]) if nxt else None
+                        if house:
+                            _register_value(knowledge, rule, house)
+                            cont_end = nxt_end
+                    cont, cont_end = _next_line(text, cont_end)
+                # y el departamento o el block en la línea siguiente («Depto 503, Providencia»)
+                if _UNIT_LINE_RE.match(cont.strip()):
+                    _register_value(knowledge, rule, cont)
     return name_spans
+
+
+def _name_continuation(line: str) -> bool:
+    """Una línea que es entera un nombre de 2 a 4 palabras («Rojas, Diego», «Pérez Soto»)."""
+    line = line.strip().rstrip(".")
+    if not line or ":" in line or line.count(",") > 1 or len(line) > 60:
+        return False
+    tokens = parse_name(line)
+    if not 2 <= len(tokens) <= 4 or " ".join(tokens) != " ".join(line.replace(",", " ").split()):
+        return False
+    return not any(norm(t) in _context_rejects() or norm(t) in _NON_NAME_NORM for t in tokens)
+
+
+def _next_line(text: str, line_end: int) -> tuple[str, int]:
+    """La siguiente línea con texto, saltando hasta dos líneas en blanco, y dónde termina."""
+    pos = line_end
+    for _ in range(3):
+        if pos >= len(text):
+            return "", len(text)
+        nxt = text.find("\n", pos + 1)
+        end = len(text) if nxt < 0 else nxt
+        line = text[pos + 1: end]
+        if line.strip():
+            return _cut_value(line), end
+        pos = end
+    return "", pos
+
+
+_CONT_LABEL_RE = re.compile(r"^[^\W\d_][\w .()/]{0,30}:")
+# Un número con unidad («92 mg/dL», «20 mg», «3 días») o una fracción («120/80»): un valor clínico.
+_CONT_UNIT_RE = re.compile(
+    r"\d[ \t]*(?:mg|mcg|ug|g|kg|ml|dl|l|mmhg|mm|cm|ui|u|meq|mmol|lpm|rpm|%|x|hrs?|horas?|d[ií]as?|semanas?"
+    r"|meses|años?)(?![^\W\d_])", re.IGNORECASE)
+_CONT_FRACTION_RE = re.compile(r"\d[ \t]*/[ \t]*\d")
+# Señales fuertes de dirección, aunque la calle tenga nombre clínico o común (revisión de Codex
+# 1cbe184): «Colón 1234-B», «Brasil 1234/5», «21 de Mayo 987», «Depto 503, Providencia».
+# Igual en `guard.py` (propio del verificador) y en `rust/core/src/detector.rs`.
+_MONTHS = "enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre"
+_CALENDAR_STREET_RE = re.compile(rf"^\d{{1,2}}[ \t]+de[ \t]+(?:{_MONTHS})[ \t]+(?P<n>\d{{1,5}})(?!\d)", re.IGNORECASE)
+_HOUSE_SUFFIX_RE = re.compile(r"(?<!\d)\d{1,5}[ \t]?-[ \t]?[A-Za-z](?![^\W\d_])|(?<!\d)\d{1,5}[A-Z](?![^\W\d_])")
+_BIG_FRACTION_RE = re.compile(r"(?<!\d)\d{4,5}[ \t]*/[ \t]*\d{1,4}(?!\d)")
+_UNIT_LINE_RE = re.compile(
+    r"^(?:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio|condominio)"
+    r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d", re.IGNORECASE)
+# Numeración al comienzo de la línea bajo una calle sin número: «2345», «2345, Providencia»,
+# «2345 Providencia», «N° 2345, Providencia», «2345 - Providencia», «2345-B, Depto 601» (revisión de
+# Codex f0619f3 y d36c9be). Sólo la parte del domicilio: la comuna con mayúscula o una unidad con número;
+# nunca un campo siguiente («Hb=13.2») ni una dosis o un signo vital («2 comprimidos», «38,5 °C»).
+_UNIT_WORDS = "depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|interior|int"
+_HOUSE_PART_RE = re.compile(
+    r"^(?P<num>(?:(?i:n[°º]|nro|n[úu]m|#)\.?[ \t]*)?\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3}(?![^\W\d_]))?)"
+    r"(?P<tail>(?:(?:[ \t]*[,\-–][ \t]*|[ \t]+)(?:(?i:" + _UNIT_WORDS + r")\.?[ \t]*(?:(?i:n[°º])\.?[ \t]*)?"
+    r"\d{1,5}[A-Za-z]?|[A-ZÁÉÍÓÚÑ][^\W\d_]*(?![\w°º⁺₀-₉+]*[ \t]*[=:])))*)")
+
+
+def _house_part(line: str) -> str | None:
+    v = line.strip()
+    m = _HOUSE_PART_RE.match(v)
+    if not m or (not m.group("tail") and v[m.end():].strip()):
+        return None
+    words = [norm(w) for w in re.findall(r"[^\W\d_]+", m.group("tail"))]
+    head = next((w for w in words if w not in _UNIT_WORDS.split("|")), "")
+    if head and (head in _context_rejects() or head in _NON_NAME_NORM):
+        return None
+    return m.group(0).rstrip(" ,-–")
+
+
+_CONT_PARTICLES = frozenset({"de", "del", "la", "las", "los", "el", "y"})
+
+# Resto de la línea de un domicilio cortado por un separador: cada tramo que sea parte de la vivienda
+# (unidad con número o letra, código postal, comuna con mayúscula). Se detiene en el primer tramo que
+# no lo sea (otro campo, un resultado, un signo vital). Igual en `rust/core/src/detector.rs`.
+_TAIL_SEP_RE = re.compile(r"(?:[ \t]*[|;,][ \t]*|[ \t]+[-–][ \t]+|[ \t]+)")
+_TAIL_PART_RE = re.compile(
+    r"(?i:" + _UNIT_WORDS + r"|unidad|parcela|lote|sitio|condominio)\.?(?![^\W\d_])[ \t]*[=:#]?[ \t]*"
+    r"(?:(?i:n[°º])\.?[ \t]*)?(?:[A-Za-z]?\d{1,5}[A-Za-z]?|[A-Z])(?![\w])"
+    r"|(?i:c\.?[ \t]?p\.?|c[oó]digo[ \t]+postal)(?![^\W\d_])[ \t]*[=:#]?[ \t]*\d{3,8}(?![\w])")
+_TAIL_COMMUNE_RE = re.compile(
+    r"[A-ZÁÉÍÓÚÑ][^\W\d_]+(?:[ \t]+(?:de|del|la|las|los|el|y|[A-ZÁÉÍÓÚÑ][^\W\d_]+)){0,3}"
+    r"(?=[ \t]*(?:$|[|;,]|[ \t]-[ \t]|[ \t]{2}|\t))")
+
+_TAIL_NOT_COMMUNE = frozenset({"sin", "con", "no", "por", "en", "para", "se", "muy", "bajo", "sobre"})
+
+
+def _same_line_parts(tail: str) -> list[str]:
+    parts: list[str] = []
+    pos = 0
+    while pos < len(tail):
+        sep = _TAIL_SEP_RE.match(tail, pos)
+        if not sep:
+            break
+        start = sep.end()
+        m = _TAIL_PART_RE.match(tail, start)
+        if not m:
+            c = _TAIL_COMMUNE_RE.match(tail, start)
+            raw = re.findall(r"[^\W\d_]+", c.group(0)) if c else []
+            words = [norm(w) for w in raw if norm(w) not in _CONT_PARTICLES]
+            # ninguna palabra clínica o común («Sin Alergias»); una sigla sola no es comuna («HTA»)
+            if not words or norm(raw[0]) in _TAIL_NOT_COMMUNE \
+                    or any(w in _context_rejects() or w in _NON_NAME_NORM for w in words) \
+                    or len(raw) == 1 and raw[0].isupper():
+                break
+            m = c
+        assert m is not None
+        parts.append(m.group(0))
+        pos = m.end()
+    return parts
+
+
+def _address_signal(v: str) -> bool:
+    """La línea tiene forma de dirección aunque su primera palabra sea clínica o común."""
+    cal = _CALENDAR_STREET_RE.match(v)
+    if cal and not 1900 <= int(cal.group("n")) <= 2100:
+        return True
+    return bool(_HOUSE_SUFFIX_RE.search(v) or _BIG_FRACTION_RE.search(v) or _UNIT_LINE_RE.match(v))
+
+
+def _continuation_kind(line: str) -> str | None:
+    """«sure»: parece el resto de una dirección (palabras y número); «maybe»: sólo palabras."""
+    v = line.strip()
+    if not v or v.startswith("[") or _CONT_LABEL_RE.match(v) or _CONT_UNIT_RE.search(v):
+        return None
+    if _address_signal(v):
+        return "sure"
+    if _CONT_FRACTION_RE.search(v):
+        return None
+    words = [norm(w) for w in re.findall(r"[^\W\d_]+", v)]
+    head = next((w for w in words if w not in _CONT_PARTICLES), "")
+    if not head or head in _context_rejects() or head in _NON_NAME_NORM:
+        return None
+    if any(ch.isdigit() for ch in v):
+        return "sure"
+    return "maybe" if len(words) >= 2 else None
+
+
+# Tipo de vía sin el resto de la dirección («Domicilio: Av.»): la dirección sigue en otra línea.
+STREET_PREFIXES = frozenset(
+    "av avda avenida calle pasaje psje pje camino pob poblacion villa jiron jr calzada diagonal carrera cra "
+    "street st road rd avenue ave".split())
+
+
+def _street_prefix_only(value: str) -> bool:
+    words = [norm(w) for w in re.findall(r"[^\W\d_]+", value)]
+    return 1 <= len(words) <= 2 and all(w in STREET_PREFIXES for w in words) and not any(c.isdigit() for c in value)
 
 
 _SIGNATURE_RULE = rules.LabelRule("PROFESSIONAL", "name", ())

@@ -101,3 +101,41 @@ fn name_lists_match_python() {
         assert_eq!(body.split_whitespace().collect::<Vec<_>>().join(" "), rust, "{name}");
     }
 }
+
+#[test]
+fn a_sign_glued_to_the_surname_by_ocr_does_not_leave_it_visible() {
+    // revisión de Codex 4f6731d (RapidOCR 200 ppp): «Núñez·» quedaba tras [PACIENTE_1] (como Python)
+    for text in [
+        "Laboratorio Clínico · Paciente: Isabel Soto Núñez· RUT 11242838-0",
+        "Laboratorio Clínico · Paciente: Carmen Isabel Soto Espinoza·RUT 19.551.539-5",
+        "Paciente: Isabel Soto Núñez•RUT 11242838-0",
+    ] {
+        let o = out(text);
+        assert!(!o.contains("Núñez") && !o.contains("Espinoza") && !o.contains("Soto"), "{text} -> {o}");
+    }
+}
+
+#[test]
+fn a_split_address_after_av_is_hidden() {
+    // fuzz-01234 (revisión de Codex f4e6f21): «DOMICILIO : AV.» y la dirección en la línea siguiente
+    let o = out("RECETA MÉDICA\nRp: Atorvastatina 20 mg en la noche\nDOMICILIO : AV.\nPEDRO DE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\n");
+    assert!(!o.contains("VALDIVIA") && o.contains("Atorvastatina 20 mg"), "{o}");
+}
+
+#[test]
+fn split_addresses_are_hidden_and_clinical_lines_are_kept() {
+    // revisión de Codex 9291a09 (como Python)
+    let o = out("DOMICILIO : AV.\n\nBRASIL 1234\nDiagnóstico: HTA");
+    assert!(!o.contains("BRASIL 1234") && o.contains("HTA"), "{o}");
+    let o = out("DOMICILIO : AV. PEDRO\nDE VALDIVIA 2552, BLOCK 1, PUENTE ALTO\nDiagnóstico: HTA");
+    assert!(!o.contains("VALDIVIA 2552") && o.contains("HTA"), "{o}");
+    for (line, kept) in [
+        ("Diagnóstico: Neumonía", "Neumonía"),
+        ("Glucosa 92 mg/dL", "Glucosa 92 mg/dL"),
+        ("PA 120/80 mmHg", "PA 120/80 mmHg"),
+        ("Atorvastatina 20 mg en la noche", "Atorvastatina 20 mg en la noche"),
+    ] {
+        let o = out(&format!("DOMICILIO : AV.\n{line}"));
+        assert!(o.contains(kept) && !o.contains("[DIRECCION"), "{line} -> {o}");
+    }
+}
