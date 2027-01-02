@@ -23,3 +23,13 @@ def test_counts():
         "txt": dict(status="written", **leak), "pdf": dict(status="privacy_check_failed")})]
     counts = summarize(rows)["total"]
     assert counts["written"] == counts["green_visible"] == counts["privacy_check_failed"] == 1
+
+
+def test_clinical_controls():
+    from familias import clinical_cases
+
+    cases = list(clinical_cases())
+    assert len(cases) == len({c[1] for c in cases}) == 246
+    for _, text, tokens, clinical in cases:
+        assert check(text, tokens, clinical) == {"visible": list(tokens), "loss": False}
+        assert check(clinical, tokens, clinical) == {"visible": [], "loss": False}

@@ -40,6 +40,32 @@ def addresses():
             yield "ruido", line + "\nT° 37,2", (street, number), "T° 37,2"
 
 
+def clinical_cases():
+    groups = {
+        "iones": ["Na+=139", "K+=4,1", "Ca++=1,18", "Cl-=103", "HCO3-=24", "HCO₃⁻=22",
+                  "Na⁺=142", "K⁺=4,2", "Ca²⁺=1,21", "Cl−=101"],
+        "gases": ["SpO₂=98%", "FiO₂=0,21", "PaO₂=85", "PaCO₂=39", "pH=7,37", "SatO2=97%"],
+        "vitales": ["T°=37,2", "Tº=37,2", "Temp=38,5 °C", "PA=120/80 mmHg", "FC=78 lpm", "FR=16 rpm"],
+        "tratamiento": ["Metformina 850 mg cada 12 h", "Insulina 12 UI SC", "Salbutamol 100 µg",
+                        "Ceftriaxona 1 g IV", "2 comprimidos cada 8 h", "Suero 0,9% 500 ml"],
+        "diagnostico": ["Diagnóstico: Neumonía", "CIE-10: J18.9", "Diabetes mellitus tipo 2",
+                        "E11.9", "Síndrome de Sjögren", "HTA grado II"],
+        "lab": ["Hb=13.2", "Glucosa 92 mg/dL", "Creatinina=0,9 mg/dL", "PCR=5 mg/L",
+                "Lactato 1,4 mmol/L", "Plaquetas 250.000/mm³", "HbA1c=6,5%"],
+    }
+    for group, controls in groups.items():
+        for control in controls:
+            yield group + "-solo", control, (), control
+            for key, prefix, tokens in (
+                ("calle", "Domicilio: Los Aromos 2345 ", ("Aromos", "2345")),
+                ("partido", "Domicilio: Av.\nLos Aromos\n2345, Providencia ", ("Aromos", "2345")),
+                ("vacio", "Domicilio: Av.\n", ()),
+                ("nombre", "Paciente: Paula Quiroga ", ("Paula", "Quiroga")),
+                ("tabla", "Cama 4 | Paula Quiroga | ", ("Paula", "Quiroga")),
+            ):
+                yield group + "-" + key, prefix + control, tokens, control
+
+
 def norm(text):
     value = unicodedata.normalize("NFKC", text).casefold()
     return re.sub(r"[\s*\u00ad\u200b]", "", value)
@@ -131,13 +157,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--clinical", action="store_true")
     parser.add_argument("--rust", type=Path)
     parser.add_argument("--formats", nargs="*", choices=FORMATS, default=["txt"])
     args = parser.parse_args()
     repo = args.repo.resolve()
     sys.path.insert(0, str(repo / "backend"))
     sha = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip()
-    cases = list(addresses())
+    cases = list(clinical_cases() if args.clinical else addresses())
     logging.disable(logging.WARNING)
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["ANONIMIZE_DATA_DIR"] = tmp
