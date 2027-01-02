@@ -22,7 +22,9 @@ from anonymizer import anonymize_document, guard  # noqa: E402
 from eval_corpus import document  # noqa: E402
 from synth_corpus import corpus  # noqa: E402
 
-PIECES = ["João Conceição", "AV.\nColón 1234-B", "Depto 503, Providencia", "21 de Mayo 987",
+PIECES = ["Domicilio: [DIRECCION_1]    Interior=403", "Domicilio: [DIRECCION_1] | Depto 12 | Providencia",
+          "Domicilio: [DIRECCION_1]\tCP 7500000", "    Torre B", "    HTA", "    Sin Alergias", " ; Block 3",
+          "João Conceição", "AV.\nColón 1234-B", "Depto 503, Providencia", "21 de Mayo 987",
           "AV.\nLos Aromos\n2345, Providencia\n", "[DIRECCION_1]\nN° 2345 - Providencia Hb=13.2\n", "38,5 °C axilar\n",
           "Łukasz Wiśniewski", "Derivo a ", "Babiński",
           "\u200b", "\u00ad", "\u2060", "\ufeff", "e\u0301", "１２.３４５", "[ID_1]45.678-5", "juan[EMAIL_1]",

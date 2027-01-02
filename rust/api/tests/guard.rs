@@ -1050,3 +1050,50 @@ fn an_honorific_before_a_line_break_still_marks_a_person() {
         assert_eq!(verdict(&scan(text, None, "text", &[])), "block", "{text:?}");
     }
 }
+
+#[test]
+fn the_rest_of_the_address_line_is_hidden_or_stopped_and_clinical_values_are_kept() {
+    // revisión de Codex 8bb6657 (como los tests SAME_LINE_* de Python)
+    use anonimizer_core::guard::{scan, verdict};
+    let parts = [
+        ("    Interior=403", "403"),
+        ("    Depto 503", "503"),
+        ("\tCP 7500000", "7500000"),
+        ("    Piso 4", "Piso 4"),
+        ("  |  Depto 12", "Depto 12"),
+        (" ; Block 3", "Block 3"),
+        ("    Código postal=7500000", "7500000"),
+        ("    Unidad=905", "905"),
+        ("    Of. 1203", "1203"),
+        (" - Depto 12", "Depto 12"),
+        ("    Torre B", "Torre B"),
+        ("    C.P. 7500000", "7500000"),
+        ("    Depto 12    Providencia", "Providencia"),
+    ];
+    for (tail, token) in parts {
+        let src = format!("Nombre: Ana Pérez\nDomicilio: Los Aromos 2345{tail}\nPA 120/80 mmHg\nDiagnóstico: HTA");
+        let out = anonymized(&src);
+        assert!(!out.contains(token) && out.contains("PA 120/80 mmHg"), "{out}");
+        if token != "Providencia" {
+            let left = format!("Domicilio: [DIRECCION_1]{tail}\nPA 120/80 mmHg");
+            assert_eq!(verdict(&scan(&left, None, "text", &[])), "block", "{left}");
+        }
+    }
+    assert_eq!(verdict(&scan("Domicilio: [DIRECCION_1]    Providencia\nPA 120/80 mmHg", None, "text", &[])), "review");
+    for tail in [
+        "    Hb=13.2",
+        "    PA 120/80 mmHg",
+        "    Glucosa 92 mg/dL",
+        "    Control en 3 días",
+        "    HTA",
+        "    Sin Alergias",
+        "    Na+=139",
+        "    Metformina 850 mg",
+        "    Piso pélvico",
+        "    Int. Quirúrgica",
+    ] {
+        let out = anonymized(&format!("Nombre: Ana Pérez\nDomicilio: Los Aromos 2345{tail}\nDiagnóstico: HTA"));
+        assert!(out.contains(tail.trim()), "{out}");
+        assert_eq!(verdict(&scan(&format!("Domicilio: [DIRECCION_1]{tail}"), None, "text", &[])), "pass", "{tail}");
+    }
+}

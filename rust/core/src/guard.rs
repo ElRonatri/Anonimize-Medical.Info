@@ -372,6 +372,10 @@ fn labeled(c: &mut Collector, t: &Text) {
         }
         if is_match(&PLACEHOLDER_START_RE, value.trim_start()) {
             let address = LABEL_CATS.iter().any(|(re, cat)| *cat == "ADDRESS" && is_match(re, &label));
+            if address {
+                // «[DIRECCION_1]    Interior=403»: el resto de la misma línea (revisión de Codex 8bb6657)
+                address_same_line(c, t, vm.start(), &label);
+            }
             if address && ndigits(&PLACEHOLDER_RE.replace_all(value, "")) == 0 {
                 address_continuation(c, t, vm.end(), &label); // «[DIRECCION_1]» + resto abajo
             }
@@ -532,6 +536,61 @@ fn address_continuation(c: &mut Collector, t: &Text, pos: usize, label: &str) {
     let start = t.ch(pos + vm.start());
     c.add("ADDRESS", &format!("label:{}", plain(label)), severity, start, start + value.chars().count());
     address_unit_line(c, t, pos + vm.end(), label, !digits);
+}
+
+// Partes de la vivienda en la misma línea, tras el domicilio oculto y un separador (como Python): unidad
+// con número o letra y código postal, críticos; palabras con mayúscula (la comuna), a revisar.
+static SAME_LINE_SEP_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"[ \t]*(?:[|;,·][ \t]*|[-–][ \t]+)?"));
+static SAME_LINE_UNIT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(concat!(
+        r"(?i)(?:depto|dpto|departamento|dep|block|blk|bl|torre|casa|piso|of|oficina|local|interior|int|unidad|parcela",
+        r"|lote|sitio|condominio|manzana|mz)\.?(?![^\W\d_])[ \t]*[=:#°º]?[ \t]*(?:n[°º]\.?[ \t]*)?",
+        r"(?:[a-z]?\d{1,6}[a-z]?|[a-z](?![\w]))",
+        r"|(?:c\.?[ \t]?p\.?|c[oó]d(?:igo)?\.?[ \t]+postal|zip)(?![^\W\d_])[ \t]*[=:#]?[ \t]*\d{3,8}(?!\d)"
+    ))
+});
+static SAME_LINE_WORDS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(&format!(r"[{UP}][{UP}{LO}]+(?:[ \t]+(?:de|del|la|las|los|el|y|[{UP}][{UP}{LO}]+)){{0,3}}"))
+});
+static SAME_LINE_END_RE: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"^(?:[ \t]*$|[ \t]*[|;,·]|[ \t]+[-–][ \t]|[ \t]{2}|\t)"));
+
+fn match_at(re: &Regex, s: &str, pos: usize) -> Option<usize> {
+    ok(re.find_from_pos(s, pos)).filter(|m| m.start() == pos).map(|m| m.end())
+}
+
+fn address_same_line(c: &mut Collector, t: &Text, pos: usize, label: &str) {
+    let end = t.s[pos..].find('\n').map_or(t.s.len(), |i| pos + i);
+    let line = &t.s[..end];
+    let lead = line[pos..].len() - line[pos..].trim_start().len();
+    let Some(mut pos) = match_at(&PLACEHOLDER_RE, line, pos + lead) else { return };
+    let rule = format!("label:{}", plain(label));
+    while pos < end {
+        let start = match_at(&SAME_LINE_SEP_RE, line, pos).unwrap_or(pos);
+        if start == pos || start >= end {
+            return;
+        }
+        if let Some(e) = match_at(&SAME_LINE_UNIT_RE, line, start) {
+            c.add("ADDRESS", &rule, CRITICAL, t.ch(start), t.ch(e));
+            pos = e;
+            continue;
+        }
+        let Some(e) = match_at(&SAME_LINE_WORDS_RE, line, start) else { return };
+        let words = &line[start..e];
+        let plains: Vec<String> = find_all(&WORD_RE, words).map(|w| plain(w.as_str())).collect();
+        let acronym = plains.len() == 1
+            && words.chars().count() <= 4
+            && words.chars().any(char::is_uppercase)
+            && !words.chars().any(char::is_lowercase);
+        if !is_match(&SAME_LINE_END_RE, &line[e..])
+            || plains.iter().any(|w| !CONT_PARTICLES.contains(&w.as_str()) && (COMMON.contains(w) || CLINICAL.contains(w)))
+            || acronym
+        {
+            return;
+        }
+        c.add("ADDRESS", &rule, REVIEW, t.ch(start), t.ch(e));
+        pos = e;
+    }
 }
 
 /// «Depto 503, Providencia» en la línea que sigue a una dirección; tras una calle sin número, también
