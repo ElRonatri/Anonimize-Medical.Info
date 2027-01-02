@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 CRITICAL = "critical"
@@ -563,6 +563,35 @@ def _marker_residue(c: _Collector, text: str) -> None:
             c.add("NAME", "marker_residue", CRITICAL, m.start("name"), m.end("name"))
 
 
+# Lo que la detección dejó pegado a un marcador (sin espacio): el resto de un dato que se cortó
+# («[ID_1]45.678-5», «12.3[RUN_CL_1]», «[PACIENTE_1]ez», «juan[EMAIL_1]»).
+_GLUED_RE = re.compile(
+    r"(?P<before>[\w.\-]*)(?P<marker>\[(?P<kind>[A-ZÁÉÍÓÚÑ_]+?)(?:_\d+)?\])(?P<after>[\w.\-]*)")
+
+
+_PERSON_MARKERS = frozenset({"PACIENTE", "PERSONA", "PROFESIONAL", "NOMBRE", "PATIENT", "PERSON", "PROVIDER"})
+
+
+def _placeholder_residue(c: _Collector, text: str) -> None:
+    for m in _GLUED_RE.finditer(text):
+        for side in ("before", "after"):
+            piece = m.group(side).strip(".-_")
+            if not piece:
+                continue
+            digits = _ndigits(piece)
+            letters = sum(ch.isalpha() for ch in piece)
+            kind = m.group("kind")
+            if digits >= 4 or (letters >= 2 and (kind in _PERSON_MARKERS and side == "after"
+                                                 or kind in ("EMAIL", "CORREO"))):
+                severity = CRITICAL
+            elif digits >= 2:
+                severity = REVIEW  # «[TELEFONO_1]-877l»: pocos dígitos, a menudo ruido del OCR
+            else:
+                continue
+            start = m.start(side) + m.group(side).index(piece)
+            c.add("LABELED", "placeholder_residue", severity, start, start + len(piece))
+
+
 def _honorifics(c: _Collector, text: str) -> None:
     for m in _HONORIFIC_RE.finditer(text):
         if any(_plain(w) not in _COMMON for w in m.group("name").split()):
@@ -711,10 +740,59 @@ def _allowed(text: str, start: int, end: int, spans: list[tuple[int, int]]) -> b
     return end > start and any(a <= start and end <= b for a, b in spans)
 
 
+# Lo que ve quien lee (propio del verificador, sin depender del detector): sin invisibles (guion
+# suave, ancho cero, bidi, BOM, selectores de variante), ancho completo en ASCII y tildes
+# compuestas. Igual en `rust/core/src/guard.rs` (`visible`).
+_INVISIBLE = frozenset(
+    "\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u3164\ufeff\uffa0"
+    + "".join(chr(c) for lo, hi in ((0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2064),
+                                     (0x2066, 0x206F), (0xFE00, 0xFE0F)) for c in range(lo, hi + 1)))
+_FOLD = {chr(c): chr(c - 0xFEE0) for c in range(0xFF01, 0xFF5F)} | {"\u3000": " ", "\u2028": " ", "\u2029": " "}
+
+
+def _visible(text: str) -> tuple[str, list[int] | None]:
+    """(texto visible, posición en `text` de cada carácter) o (text, None) si ya lo es."""
+    if text.isascii() or (not any(ch in _INVISIBLE or ch in _FOLD for ch in text)
+                          and unicodedata.is_normalized("NFC", text)):
+        return text, None
+    out: list[str] = []
+    index: list[int] = []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] in _INVISIBLE:
+            i += 1
+            continue
+        group, j = _FOLD.get(text[i], text[i]), i + 1
+        while j < n and (text[j] in _INVISIBLE or unicodedata.combining(text[j])):
+            group += "" if text[j] in _INVISIBLE else text[j]
+            j += 1
+        for piece in unicodedata.normalize("NFC", group) if len(group) > 1 else group:
+            out.append(piece)
+            index.append(i)
+        i = j
+    return "".join(out), index
+
+
 def scan(text: str, source: str | None = None, *, where: str = "text",
          whitelist: list[str] | None = None) -> list[Finding]:
     """Hallazgos en `text` (el resultado). `source`: el original, para cruzar nombres.
-    `whitelist`: términos que el usuario pidió conservar, uno por uno (no es un «aceptar todo»)."""
+    `whitelist`: términos que el usuario pidió conservar, uno por uno (no es un «aceptar todo»).
+
+    Se revisa el texto tal como se ve: un espacio de ancho cero dentro de un nombre no lo esconde.
+    Las posiciones de los hallazgos se refieren a `text`."""
+    try:
+        view, index = _visible(text)
+        found = _scan(view, _visible(source)[0] if source else source, where,
+                      [_visible(w)[0] for w in whitelist] if whitelist else whitelist)
+        if index is None:
+            return found
+        back = index + [len(text)]
+        return [replace(f, start=back[f.start], end=back[f.end]) for f in found]
+    except Exception:  # noqa: BLE001 — ante cualquier error, bloquear (sin detalles del contenido)
+        return [Finding("ERROR", "guard_error", CRITICAL, 0, 0, None, where)]
+
+
+def _scan(text: str, source: str | None, where: str, whitelist: list[str] | None) -> list[Finding]:
     try:
         spans = _exception_spans(text, [w for w in (whitelist or []) if len(w.strip()) >= 3])
         c = _Collector(text)
@@ -724,6 +802,7 @@ def scan(text: str, source: str | None = None, *, where: str = "text",
         _context_ocr(c, text)
         _honorifics(c, text)
         _marker_residue(c, text)
+        _placeholder_residue(c, text)
         _bed_lines(c, text)
         if source:
             # antes de las listas a revisar: un nombre crítico del original no queda tapado por una

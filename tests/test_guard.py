@@ -866,3 +866,46 @@ def test_a_leak_split_across_lines_is_stopped_in_every_format(text):
 def test_docx_text_keeps_the_words_of_each_paragraph_without_tag_gaps():
     parts = file_guard.parts("docx", export_bytes("docx", "- **Fono:** (2)\n\n2108 9629\n"))[0]
     assert "Fono: (2)\n2108 9629" in "".join(t for w, t in parts if w == "text")
+
+
+# --------------------------------------------------------------------------- texto tal como se ve
+
+ZW = "\u200b"
+INVISIBLE_LEAKS = [
+    f"Se adjuntan antecedentes de Ju{ZW}an Pé{ZW}rez Soto, RUT [RUN_CL_1].",
+    f"- **RUT:** [ID_1]{ZW}45.678-5",
+    "- **Correo:** juan\u2060[EMAIL_1]",
+    "- **Paciente:** Mar\u00adía Gonzá\u00adlez",
+    "- **Paciente:** Jose\u0301 Nu\u0301n\u0303ez",
+    "Paciente: Rosa Muñoz, RUT: １２.３４５.６７８-５",
+]
+
+
+@pytest.mark.parametrize("text", INVISIBLE_LEAKS)
+def test_invisible_characters_do_not_hide_a_leak_from_the_second_layer(text):
+    found = guard.scan(text)
+    assert guard.verdict(found) == "block"
+    for f in found:  # las posiciones se refieren al texto recibido
+        assert 0 <= f.start <= f.end <= len(text)
+
+
+def test_invisible_positions_point_to_the_received_text():
+    text = f"Paciente: Ju{ZW}an Pé{ZW}rez Soto"
+    f = next(f for f in guard.scan(text) if f.category == "NAME")
+    assert text[f.start:f.end].replace(ZW, "") == "Juan Pérez Soto"
+
+
+def test_invisible_characters_alone_do_not_raise_alerts():
+    clean = "- **Paciente:** [PACIENTE_1]\n- **Diagnóstico:** Neumonía\nPA 120/80 mmHg"
+    for noisy in (clean.replace(" ", f" {ZW}"), "\ufeff" + clean, clean.replace("Neumonía", "Neumo\u00adnía")):
+        assert guard.verdict(guard.scan(noisy)) == guard.verdict(guard.scan(clean)) == "pass"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("12.3[RUN_CL_1]", "review"), ("12.345[RUN_CL_1]", "block"), ("[PACIENTE_1]ez", "block"),
+    ("[TELEFONO_1]-877l", "review"),
+    ("RUT[RUN_CL_1]", "pass"), ("N°[N_FICHA_1]", "pass"), ("**[PACIENTE_1]**, [FECHA_1].", "pass"),
+    ("[DIRECCION_1]-[DIRECCION_2]", "pass"),
+])
+def test_residue_glued_to_a_marker(text, expected):
+    assert guard.verdict(guard.scan(text)) == expected

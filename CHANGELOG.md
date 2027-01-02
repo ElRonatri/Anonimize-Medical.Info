@@ -24,6 +24,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Verificador: todos los campos de un registro de cama (también varios códigos CIE-10) y el resto
   de un nombre entre un marcador de persona y un identificador (`marker_residue`). La detección
   separa «·», «•» y «|» pegados por el OCR a un apellido («Núñez·RUT»).
+- Verificador: revisa el texto tal como se ve (sin invisibles, ancho completo en ASCII, tildes
+  compuestas) y detecta restos pegados a un marcador (`[ID_1]45.678-5`, `juan[EMAIL_1]`).
 - Verificador: el DOCX se relee sin los huecos que dejaban las etiquetas XML. Un teléfono o una
   dirección partidos en dos párrafos se detienen igual que en TXT (27 fugas sintéticas menos).
 - Verificador: valores en negrita de Markdown, dirección partida tras «Av.», apellidos cortos y

@@ -22,7 +22,9 @@ from anonymizer import anonymize_document, guard  # noqa: E402
 from eval_corpus import document  # noqa: E402
 from synth_corpus import corpus  # noqa: E402
 
-PIECES = ["Paciente: ", "RUT ", "13.775.513-0", "137755130", "+56 9 8765 4321", "(2) 2452 9511", "Sr. ",
+PIECES = ["\u200b", "\u00ad", "\u2060", "\ufeff", "e\u0301", "１２.３４５", "[ID_1]45.678-5", "juan[EMAIL_1]",
+          "[PACIENTE_1]ez", "[TELEFONO_1]-877l", "12.3[RUN_CL_1]",
+          "Paciente: ", "RUT ", "13.775.513-0", "137755130", "+56 9 8765 4321", "(2) 2452 9511", "Sr. ",
           "acompañada por su hija ", "renata flores", "Wanjiru Kamau", "Dr. Luis Flores", "4.500 - 11.000",
           "12/03/1961", "Ficha: 4471023", "i.okonkwo44@correo.cl", "[PACIENTE_1]", "Diabetes Mellitus",
           "Página 2\n", "\n", " · ", "**", "   ", "Ñandú Pérez", "Contacto de emergencia: ", "120/80 mmHg",

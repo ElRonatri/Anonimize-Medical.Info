@@ -931,3 +931,43 @@ fn a_leak_split_across_lines_is_stopped_in_every_format() {
     let body: String = sections.iter().filter(|(w, _)| w == "text").map(|(_, t)| t.as_str()).collect();
     assert!(body.contains("Fono: (2)\n2108 9629"), "{body:?}");
 }
+
+#[test]
+fn invisible_characters_and_glued_residue_do_not_hide_a_leak() {
+    // como test_invisible_characters_* y placeholder_residue de Python
+    use anonimizer_core::guard::{scan, verdict};
+    let zw = "\u{200b}";
+    for text in [
+        format!("Se adjuntan antecedentes de Ju{zw}an Pé{zw}rez Soto, RUT [RUN_CL_1]."),
+        format!("- **RUT:** [ID_1]{zw}45.678-5"),
+        "- **Correo:** juan\u{2060}[EMAIL_1]".to_string(),
+        "- **Paciente:** Mar\u{ad}ía Gonzá\u{ad}lez".to_string(),
+        "- **Paciente:** Jose\u{301} Nu\u{301}n\u{303}ez".to_string(),
+        "Paciente: Rosa Muñoz, RUT: １２.３４５.６７８-５".to_string(),
+        "12.345[RUN_CL_1]".to_string(),
+        "[PACIENTE_1]ez".to_string(),
+    ] {
+        let found = scan(&text, None, "text", &[]);
+        assert_eq!(verdict(&found), "block", "{text:?}");
+        let n = text.chars().count();
+        assert!(found.iter().all(|f| f.start <= f.end && f.end <= n), "{text:?}");
+    }
+    let text = format!("Paciente: Ju{zw}an Pé{zw}rez Soto");
+    let f = scan(&text, None, "text", &[]).into_iter().find(|f| f.category == "NAME").unwrap();
+    let shown: String = text.chars().skip(f.start).take(f.end - f.start).filter(|c| *c != '\u{200b}').collect();
+    assert_eq!(shown, "Juan Pérez Soto");
+    for (text, expected) in [
+        ("[TELEFONO_1]-877l", "review"),
+        ("12.3[RUN_CL_1]", "review"),
+        ("RUT[RUN_CL_1]", "pass"),
+        ("N°[N_FICHA_1]", "pass"),
+        ("**[PACIENTE_1]**, [FECHA_1].", "pass"),
+        ("[DIRECCION_1]-[DIRECCION_2]", "pass"),
+    ] {
+        assert_eq!(verdict(&scan(text, None, "text", &[])), expected, "{text}");
+    }
+    let clean = "- **Paciente:** [PACIENTE_1]\n- **Diagnóstico:** Neumonía\nPA 120/80 mmHg";
+    for noisy in [clean.replace(' ', &format!(" {zw}")), format!("\u{feff}{clean}"), clean.replace("Neumonía", "Neumo\u{ad}nía")] {
+        assert_eq!(verdict(&scan(&noisy, None, "text", &[])), "pass", "{noisy:?}");
+    }
+}
