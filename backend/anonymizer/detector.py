@@ -512,8 +512,10 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
                     if not any(ch.isdigit() for ch in cont):
                         # la calle sin número y la numeración abajo («Los Aromos» + «2345, Providencia»)
                         nxt, nxt_end = _next_line(text, cont_end)
-                        if _HOUSE_LINE_RE.match(nxt.strip()):
-                            _register_value(knowledge, rule, nxt)
+                        # la línea tal cual: el corte de valor se detiene en « - » («2345 - Providencia»)
+                        house = _house_part(text[text.rfind("\n", 0, nxt_end) + 1:nxt_end]) if nxt else None
+                        if house:
+                            _register_value(knowledge, rule, house)
                             cont_end = nxt_end
                     cont, cont_end = _next_line(text, cont_end)
                 # y el departamento o el block en la línea siguiente («Depto 503, Providencia»)
@@ -553,11 +555,29 @@ _BIG_FRACTION_RE = re.compile(r"(?<!\d)\d{4,5}[ \t]*/[ \t]*\d{1,4}(?!\d)")
 _UNIT_LINE_RE = re.compile(
     r"^(?:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio|condominio)"
     r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d", re.IGNORECASE)
-# Numeración sola al comienzo de la línea («2345», «2345, Providencia», «2345-B Depto 601»): nunca una
-# dosis ni un signo vital («2 comprimidos», «38,5 °C», «120/80»).
-_HOUSE_LINE_RE = re.compile(
-    r"^\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3})?[ \t]*(?:,[ \t]*[^\W\d_]|$"
-    r"|[ \t]+(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local)\b)")
+# Numeración al comienzo de la línea bajo una calle sin número: «2345», «2345, Providencia»,
+# «2345 Providencia», «N° 2345, Providencia», «2345 - Providencia», «2345-B, Depto 601» (revisión de
+# Codex f0619f3 y d36c9be). Sólo la parte del domicilio: la comuna con mayúscula o una unidad con número;
+# nunca un campo siguiente («Hb=13.2») ni una dosis o un signo vital («2 comprimidos», «38,5 °C»).
+_UNIT_WORDS = "depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|interior|int"
+_HOUSE_PART_RE = re.compile(
+    r"^(?P<num>(?:(?i:n[°º]|nro|n[úu]m|#)\.?[ \t]*)?\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3}(?![^\W\d_]))?)"
+    r"(?P<tail>(?:(?:[ \t]*[,\-–][ \t]*|[ \t]+)(?:(?i:" + _UNIT_WORDS + r")\.?[ \t]*(?:(?i:n[°º])\.?[ \t]*)?"
+    r"\d{1,5}[A-Za-z]?|[A-ZÁÉÍÓÚÑ][^\W\d_]*(?![\w°º⁺₀-₉+]*[ \t]*[=:])))*)")
+
+
+def _house_part(line: str) -> str | None:
+    v = line.strip()
+    m = _HOUSE_PART_RE.match(v)
+    if not m or (not m.group("tail") and v[m.end():].strip()):
+        return None
+    words = [norm(w) for w in re.findall(r"[^\W\d_]+", m.group("tail"))]
+    head = next((w for w in words if w not in _UNIT_WORDS.split("|")), "")
+    if head and (head in _context_rejects() or head in _NON_NAME_NORM):
+        return None
+    return m.group(0).rstrip(" ,-–")
+
+
 _CONT_PARTICLES = frozenset({"de", "del", "la", "las", "los", "el", "y"})
 
 

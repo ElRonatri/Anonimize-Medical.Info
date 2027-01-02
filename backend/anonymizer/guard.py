@@ -249,10 +249,12 @@ _BIG_FRACTION_RE = re.compile(r"(?<!\d)\d{4,5}[ \t]*/[ \t]*\d{1,4}(?!\d)")
 _UNIT_LINE_RE = re.compile(
     r"^(?:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local|parcela|lote|sitio|condominio)"
     r"\.?[ \t]*(?:n[°º]\.?[ \t]*)?\d", re.IGNORECASE)
-# Numeración sola al comienzo de la línea tras una calle sin número («2345, Providencia»).
-_HOUSE_LINE_RE = re.compile(
-    r"^\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*[A-Za-z0-9]{1,3})?[ \t]*(?:,[ \t]*[^\W\d_]|$"
-    r"|[ \t]+(?i:depto|dpto|departamento|block|blk|torre|casa|piso|of|oficina|local)\b)")
+# Tras una calle sin número, una línea que empieza con numeración es parte del domicilio salvo que sea
+# una medida («38,5 °C», «120/80», «8 horas») o una dosis en minúscula («2 comprimidos»). Criterio propio
+# del verificador, más amplio que el de la primera capa (revisión de Codex d36c9be).
+_HOUSE_START_RE = re.compile(
+    r"^(?:(?:n[°º]|nro|n[úu]m|#)\.?[ \t]*)?\d{1,5}(?!\d)(?![.,]\d)(?P<after>.*)$", re.IGNORECASE)
+_DOSE_WORD_RE = re.compile(r"^[ \t]*[a-záéíóúñü]")
 _CONT_PARTICLES = frozenset({"de", "del", "la", "las", "los", "el", "y"})
 
 
@@ -305,11 +307,19 @@ def _address_continuation(c: _Collector, text: str, pos: int, label: str) -> Non
     _address_unit_line(c, text, m.end("value"), label, house=not digits)
 
 
+def _house_start(value: str) -> bool:
+    m = _HOUSE_START_RE.match(value.strip())
+    if not m:
+        return False
+    after = m.group("after")
+    return not (_CONT_UNIT_RE.search(value) or _CONT_FRACTION_RE.search(value) or _DOSE_WORD_RE.match(after))
+
+
 def _address_unit_line(c: _Collector, text: str, pos: int, label: str, house: bool = False) -> None:
     """«Depto 503, Providencia» en la línea que sigue a una dirección; tras una calle sin número,
     también la numeración sola («2345, Providencia») (revisión de Codex f0619f3)."""
     m = _CONTINUATION_RE.match(text, pos)
-    if m and (_UNIT_LINE_RE.match(m.group("value")) or house and _HOUSE_LINE_RE.match(m.group("value"))):
+    if m and (_UNIT_LINE_RE.match(m.group("value")) or house and _house_start(m.group("value"))):
         value = m.group("value").rstrip(" *_")
         c.add("ADDRESS", f"label:{_plain(label)}", CRITICAL, m.start("value"), m.start("value") + len(value))
 
