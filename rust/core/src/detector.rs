@@ -458,6 +458,46 @@ fn capitalized(name: &str) -> String {
 }
 
 /// Nombre tras un contexto de persona, con o sin mayúsculas; "" si no hay (`_context_person_name`).
+// Terminaciones de adjetivos clínicos habituales: tras la coma no son nombre de pila (como Python).
+static CLINICAL_ADJ_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:ic[oa]|ad[oa]|id[oa]|ente|il|os[oa]|iv[oa]|dor[a]?|ant[e])s?$").unwrap());
+// Forma de término clínico (como Python `_CLINICAL_WORD_RE`): «colecistectomía», «postoperado».
+static CLINICAL_WORD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:ectomia|tomia|stomia|plastia|scopia|grafia|itis|osis|emia|algia|patia|operad[oa]s?)$|^post|^pre$").unwrap()
+});
+static COMMA_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^([^\W\d_]{2,})(?:[ \t]+([^\W\d_]{2,}))?[ \t]*(?=$|\n|[|;\t]|[ \t]{2,})").unwrap()
+});
+
+/// «díaz quispe, paula»: apellidos rotulados en minúscula, coma y nombre de pila (como Python
+/// `_comma_given_names`). Devuelve (texto tal cual, nombre de pila).
+fn comma_given_names(value: &str, loose: &str) -> Option<(String, String)> {
+    let words: Vec<&str> = loose.split_whitespace().collect();
+    if words.len() > 3 {
+        return None;
+    }
+    let escaped: Vec<String> = words.iter().map(|w| fancy_regex::escape(w).into_owned()).collect();
+    let head = Regex::new(&format!(r"{}[ \t]*,[ \t]*", escaped.join(r"[ \t]+"))).ok()?;
+    let m = head.find(value).ok()??;
+    let caps = COMMA_TAIL_RE.captures(&value[m.end()..]).ok()??;
+    let given: Vec<&str> = (1..=2).filter_map(|i| caps.get(i).map(|g| g.as_str())).collect();
+    for w in &given {
+        let key = norm(w);
+        if CONTEXT_REJECTS.contains(&key)
+            || is_context_particle(w)
+            || PERSON_CONTEXT_STOP.contains(key.as_str())
+            || PERSON_CONTEXT_LEAD.contains(key.as_str())
+            || rules::NON_NAME_WORDS.contains(&w.to_lowercase().as_str())
+            || rules::NON_NAME_WORDS.contains(&key.as_str())
+            || CLINICAL_ADJ_RE.is_match(&key).unwrap_or(false)
+        {
+            return None;
+        }
+    }
+    let end = m.end() + caps.get(0)?.end();
+    Some((value[m.start()..end].trim_end().to_string(), given.join(" ")))
+}
+
 fn context_person_name(rest: &str) -> String {
     let words: Vec<&str> = rest.split_whitespace().take(12).collect();
     let mut i = 0;
@@ -653,6 +693,16 @@ const SIGNATURE_RULE: LabelRule = LabelRule { category: "PROFESSIONAL", kind: "n
 /// Una pasada por el texto en minúsculas; si la etiqueta queda sola al final de la línea, el
 /// valor se toma de la siguiente. `sink` recibe (regla, valor).
 /// Devuelve los tramos (bytes) donde va el valor de una etiqueta de nombre.
+/// La etiqueta termina en « - » y no abre la línea: no es un campo (como Python `_dash_mid_line`).
+fn dash_mid_line(text: &str, start: usize, matched: &str) -> bool {
+    let t = matched.trim_end();
+    if !(t.ends_with('-') || t.ends_with('–')) {
+        return false;
+    }
+    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    !text[line_start..start].trim_matches(|c| matches!(c, ' ' | '\t' | '*' | '#' | '>' | '-' | '•')).is_empty()
+}
+
 fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, &str)) -> Vec<(usize, usize)> {
     let mut name_spans = vec![];
     let length = text.len();
@@ -663,6 +713,9 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
         let m = caps.get(0).unwrap();
         let index = (0..active.len()).find(|i| caps.name(&format!("r{i}")).is_some()).unwrap_or(0);
         let mut rule = &active[index];
+        if rule.colon_required && dash_mid_line(text, m.start(), m.as_str()) {
+            continue;
+        }
         if rule.kind == "name" && rule.category != "PROFESSIONAL"
             && signatures.iter().any(|(a, b)| *a <= m.start() && m.start() < *b)
         {
@@ -705,8 +758,13 @@ fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {
                 knowledge.add_name(rule.category, &fixed);
             } else if parse_name(value).len() < 2 && !context_person_name(value).is_empty() {
                 // en minúscula o con un parentesco delante («Contacto: hermano jürgen müller»)
-                let loose = context_person_name(value);
+                let mut loose = context_person_name(value);
                 knowledge.add_value(rule.category, &loose, None);
+                if let Some((raw, given)) = comma_given_names(value, &loose) {
+                    // «paciente: díaz quispe, paula»: el nombre de pila tras la coma (como Python)
+                    knowledge.add_value(rule.category, &raw, None);
+                    loose = format!("{loose} {given}");
+                }
                 knowledge.add_name(rule.category, &capitalized(&loose));
             } else {
                 knowledge.add_name(rule.category, value);
@@ -845,6 +903,37 @@ pub fn build_knowledge(text: &str, opts: &Options) -> Knowledge {
         if !sig.is_empty() && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2) {
             knowledge.add_value("PERSON", &name, None);
             knowledge.add_name("PERSON", &fixed);
+        }
+    }
+    // Listado de camas: el campo tras «Cama N:» es el paciente si tiene forma de nombre (como Python).
+    for m in rules::BED_ROSTER_RE.find_iter(text).map_while(Result::ok) {
+        let line_end = text[m.end()..].find('\n').map_or(text.len(), |i| m.end() + i);
+        let mut field = cut_value(&text[m.end()..line_end]);
+        if let Some(cut) = rules::BED_FIELD_END_RE.find(&field).ok().flatten() {
+            field.truncate(cut.start());
+        }
+        let field = field.trim_end_matches(&[' ', '\t', ',', '.', ';'][..]);
+        let clinical = field.split_whitespace().any(|w| {
+            let key = norm(w.trim_matches(&['.', ',', ';', ':', '(', ')'][..]));
+            CONTEXT_REJECTS.contains(&key) || CLINICAL_WORD_RE.is_match(&key).unwrap_or(false)
+        });
+        if clinical {
+            continue; // «Cama 7: Post operado colecistectomía»
+        }
+        let mut name = context_person_name(field);
+        if name.is_empty() || labeled_names.iter().any(|(a, b)| *a <= m.end() && m.end() < *b) {
+            continue;
+        }
+        let mut raw = name.clone();
+        if let Some((r, given)) = comma_given_names(field, &name) {
+            raw = r;
+            name = format!("{name} {given}");
+        }
+        let fixed = capitalized(&name);
+        let sig = sig_of(&fixed);
+        if !sig.is_empty() && !pro_tokens.iter().any(|p| sig.is_subset(p) || sig.intersection(p).count() >= 2) {
+            knowledge.add_value("PATIENT", &raw, None);
+            knowledge.add_name("PATIENT", &fixed);
         }
     }
     if identifiers::resolver_region(&opts.region).is_some() {

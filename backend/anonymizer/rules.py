@@ -34,7 +34,8 @@ NON_NAME_WORDS = {
     "viuda", "divorciado", "divorciada", "ocupación", "nacionalidad", "chilena",
     "chileno", "examen", "exámenes", "resultado", "resultados", "informe", "epicrisis",
     "ingreso", "egreso", "alta", "unidad", "hospital", "clínico", "desconocido",
-    "ninguno", "ninguna", "anónimo", "anonimo", "n/a", "na", "s/i", "si", "sí",
+    "ninguno", "ninguna", "sin",  # «Nombre: Sin datos» (no es un nombre)
+    "anónimo", "anonimo", "n/a", "na", "s/i", "si", "sí",
     # descriptores clínicos que pueden ir con mayúscula tras «Paciente» ("Paciente Diabético Tipo 2")
     "diabético", "diabética", "hipertenso", "hipertensa", "tipo", "crónico", "crónica", "portador",
     "portadora", "usuario", "usuaria", "postrado", "postrada", "adulto", "adulta", "pediátrico",
@@ -194,7 +195,9 @@ LABEL_RULES: tuple[LabelRule, ...] = (
 )
 
 _NUMBER_MARK = r"(?:\s*(?:n[°º]|no\.|nro\.?|núm\.?|num\.?|#))?"
-_SEP_REQUIRED = _NUMBER_MARK + r"\s*(?:[:：](?:\s*\|)?|\|)\s*"
+# « - » también separa, pero sólo si la etiqueta abre la línea («Paciente - González Quispe, Camila»);
+# `detector._extract_labeled` descarta el guion a media línea («epicrisis paciente - …»).
+_SEP_REQUIRED = _NUMBER_MARK + r"\s*(?:[:：](?:\s*\|)?|\||(?<=[ \t])[-–](?=[ \t]))\s*"
 _SEP_OPTIONAL = _NUMBER_MARK + r"\s*(?:[:：#,](?:\s*\|)?|\||-\s|\s)\s*"  # "," : OCR de ":"
 
 
@@ -386,6 +389,11 @@ PERSON_CONTEXT_RE = re.compile(
     r"|contacto[ \t]+de[ \t]+emergencia|representante(?:[ \t]+legal)?|identificad[oa][ \t]+como"
     r"|derivad[oa][ \t]+por|a[ \t]+cargo[ \t]+de"
     r")(?![\w])")
+
+# Listado de camas («Cama 1: Diaz Cortes, Sebastian | J18.9»): al comienzo de la línea, el campo que
+# sigue al número de cama es el paciente si tiene forma de nombre (fuzz, turnos). Misma regex en Rust.
+BED_ROSTER_RE = re.compile(
+    r"(?im)^[ \t]*(?:[-*•][ \t]*)?(?:cama|box|camilla)[ \t]*(?:n[°º]?\.?[ \t]*)?\d{1,3}[a-z]?[ \t]*[:.)\-–][ \t]*")
 
 # Palabras que se saltan entre el contexto y el nombre ("se informa a su hija, renata flores").
 PERSON_CONTEXT_LEAD = frozenset("""
