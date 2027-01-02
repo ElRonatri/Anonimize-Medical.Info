@@ -54,3 +54,16 @@ def test_the_guard_blocks_the_rest_of_a_street_after_an_address_marker():
     for text in ("[DIRECCION_1] 5U de insulina", "[DIRECCION_1] de Metformina 850 mg",
                  "Domicilio: [DIRECCION_1] de Ñuñoa"):
         assert guard.verdict(guard.scan(text)) != "block", text
+
+
+@pytest.mark.parametrize("text", ["paciente - valentina vasquez castro\nEdad: 54 años",
+                                  "Dirección - Av. Grecia 2418\nPA 120/80", "Teléfono – +56 9 8765 4321"])
+def test_the_guard_reads_a_dash_after_a_label_as_a_separator(text):
+    """Integración #20 + #27: con el domicilio ya oculto, quedaba «paciente - valentina …» en verde."""
+    assert guard.verdict(guard.scan(text)) == "block", text
+
+
+@pytest.mark.parametrize("text", ["Paciente - ingresa por dolor abdominal", "Calle - sin datos",
+                                  "Diagnóstico - Neumonía", "Paciente: [PACIENTE_1]"])
+def test_a_dash_after_a_label_with_no_data_passes(text):
+    assert guard.verdict(guard.scan(text)) == "pass", text

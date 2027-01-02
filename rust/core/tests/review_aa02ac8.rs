@@ -44,3 +44,13 @@ fn the_guard_checks_a_name_below_and_the_rest_of_a_street() {
         assert_ne!(verdict(text), "block", "{text}");
     }
 }
+
+#[test]
+fn the_guard_reads_a_dash_after_a_label_as_a_separator() {
+    for text in ["paciente - valentina vasquez castro\nEdad: 54 años", "Dirección - Av. Grecia 2418\nPA 120/80", "Teléfono – +56 9 8765 4321"] {
+        assert_eq!(verdict(text), "block", "{text}");
+    }
+    for text in ["Paciente - ingresa por dolor abdominal", "Calle - sin datos", "Diagnóstico - Neumonía", "Paciente: [PACIENTE_1]"] {
+        assert_eq!(verdict(text), "pass", "{text}");
+    }
+}
