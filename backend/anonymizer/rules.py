@@ -259,7 +259,7 @@ VALUE_STOP_RE = re.compile(r"\s{3,}|\t|\||;|\s+-\s+")
 # otro campo, no parte del dato («Domicilio= Los Aromos 1234 Hb= 13.2»). Sólo nombres clínicos
 # conocidos: «Depto=503», «Interior=403» o «CP=7500000» siguen siendo parte del domicilio (revisión de
 # Codex 3421c1b). Misma lista en `rust/core/src/rules.rs`.
-EQUATION_RE = re.compile(r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11})[ \t]*=[ \t]*[-+<>]?\d")
+EQUATION_RE = re.compile(r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11}[\-−⁻]?)[ \t]*=[ \t]*[-+<>]?\d")
 EQUATION_NAMES = frozenset("""
 hb hgb hto hct hcto gb gr leuc leucocitos plaq plaquetas vcm hcm chcm rdw pcr vhs na k cl ca mg p
 glu glic glicemia glucosa hgt bun urea crea creat creatinina ph pco2 po2 pao2 paco2 hco3 be eb
@@ -270,8 +270,8 @@ eva gcs glasgow diuresis
 
 
 def equation_name(name: str) -> str:
-    """«Tº» -> «t», «SpO₂» -> «spo2», «Na+» -> «na»."""
-    name = "".join(c for c in name if c not in "°º+⁺")
+    """«Tº» -> «t», «SpO₂» -> «spo2», «Na+» -> «na», «Cl-» / «HCO3⁻» -> «cl» / «hco3»."""
+    name = "".join(c for c in name if c not in "°º+⁺-−⁻")
     return unicodedata.normalize("NFKD", name).lower()
 
 

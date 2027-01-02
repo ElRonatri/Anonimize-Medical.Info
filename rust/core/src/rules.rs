@@ -265,7 +265,7 @@ pub static VALUE_STOP_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\s{3,}|\t|\||;
 /// Un resultado clínico tras el valor («Hb= 13.2», «Na+=139», «SpO₂=98%», «Tº=37,2»): es otro campo.
 /// Sólo nombres clínicos conocidos: «Depto=503» o «CP=7500000» siguen en el domicilio (como Python).
 pub static EQUATION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11})[ \t]*=[ \t]*[-+<>]?\d")
+    re(r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11}[\-−⁻]?)[ \t]*=[ \t]*[-+<>]?\d")
 });
 pub const EQUATION_NAMES: &[&str] = &[
     "hb", "hgb", "hto", "hct", "hcto", "gb", "gr", "leuc", "leucocitos", "plaq", "plaquetas", "vcm", "hcm",
@@ -280,7 +280,12 @@ pub const EQUATION_NAMES: &[&str] = &[
 /// «Tº» -> «t», «SpO₂» -> «spo2», «Na+» -> «na» (como Python).
 pub fn equation_name(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
-    name.chars().filter(|c| !matches!(c, '°' | 'º' | '+' | '⁺')).collect::<String>().nfkd().collect::<String>().to_lowercase()
+    name.chars()
+        .filter(|c| !matches!(c, '°' | 'º' | '+' | '⁺' | '-' | '−' | '⁻'))
+        .collect::<String>()
+        .nfkd()
+        .collect::<String>()
+        .to_lowercase()
 }
 
 pub fn clinical_equation_start(text: &str) -> Option<usize> {

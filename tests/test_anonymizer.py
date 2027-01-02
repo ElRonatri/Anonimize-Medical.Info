@@ -271,3 +271,11 @@ def test_a_postal_code_alone_is_hidden_with_its_label(line):
     out = anonymize_document(load_text(line + "\nPA 120/80 mmHg\nHb=13.2"), {"output_format": "text", "region": "CL"})
     assert line.split()[-1].lstrip(":=") not in out["text"], out["text"]
     assert "PA 120/80 mmHg" in out["text"] and "Hb=13.2" in out["text"]
+
+
+@pytest.mark.parametrize("result", ["Cl-=103", "HCO3-=24", "Cl−=103", "HCO3⁻=24", "Na+=139"])
+def test_a_result_with_a_charge_after_the_address_is_kept(result):
+    """Revisión de Codex aa02ac8 (#27 rules.py:262): el cloruro y el bicarbonato se perdían."""
+    out = anonymize_document(load_text(f"Domicilio: Los Aromos 2345 {result}\nPA 120/80", "x.txt"),
+                             {"region": "CL", "output_format": "text"})["text"]
+    assert result in out and "Aromos" not in out and "2345" not in out, out

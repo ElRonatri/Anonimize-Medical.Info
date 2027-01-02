@@ -155,3 +155,12 @@ fn a_postal_code_alone_is_hidden_with_its_label() {
         assert!(!o.contains(code) && o.contains("PA 120/80 mmHg") && o.contains("Hb=13.2"), "{o:?}");
     }
 }
+
+#[test]
+fn a_result_with_a_charge_after_the_address_is_kept() {
+    // Revisión de Codex aa02ac8 (#27): «Cl-=103» y «HCO3-=24» se perdían dentro del domicilio.
+    for result in ["Cl-=103", "HCO3-=24", "Cl−=103", "HCO3⁻=24", "Na+=139"] {
+        let o = out(&format!("Domicilio: Los Aromos 2345 {result}\nPA 120/80"));
+        assert!(o.contains(result) && !o.contains("Aromos") && !o.contains("2345"), "{o}");
+    }
+}
