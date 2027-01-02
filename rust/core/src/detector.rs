@@ -590,6 +590,11 @@ fn cut_value(rest: &str) -> String {
     if let Some(m) = rules::VALUE_STOP_RE.find(rest).ok().flatten() {
         rest = &rest[..m.start()];
     }
+    if let Some(m) = rules::VALUE_RESULT_RE.find(rest).ok().flatten() {
+        if m.start() > 0 {
+            rest = &rest[..m.start()];
+        }
+    }
     if let Some(m) = rules::NEXT_LABEL_RE.find(rest).ok().flatten() {
         if m.start() > 0 {
             rest = &rest[..m.start()];
@@ -685,6 +690,15 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
             sink(rule, &value);
             if rule.kind == "name" {
                 name_spans.push((m.end(), span_end));
+                if span_end == line_end && line_end < length && parse_name(&value).len() <= 2 {
+                    // «Nombre: Jara» + «Rojas, Diego»: el nombre sigue abajo (revisión de Codex aa02ac8).
+                    let next_end = text[line_end + 1..].find('\n').map_or(length, |i| line_end + 1 + i);
+                    let below = &text[line_end + 1..next_end];
+                    if name_continuation(below) {
+                        sink(rule, below.trim().trim_end_matches('.'));
+                        name_spans.push((line_end + 1, next_end));
+                    }
+                }
             }
             if rule.kind == "address" && span_end == line_end {
                 // el resto de la misma línea tras un hueco, «|», «;» o « - » (revisión de Codex 8bb6657)
@@ -731,6 +745,23 @@ fn extract_labeled(text: &str, opts: &Options, sink: &mut dyn FnMut(&LabelRule, 
 }
 
 /// La siguiente línea con texto, saltando hasta dos líneas en blanco (como Python).
+/// Una línea que es entera un nombre de 2 a 4 palabras (como Python `_name_continuation`).
+fn name_continuation(line: &str) -> bool {
+    let line = line.trim().trim_end_matches('.');
+    if line.is_empty() || line.contains(':') || line.matches(',').count() > 1 || line.chars().count() > 60 {
+        return false;
+    }
+    let tokens = parse_name(line);
+    let plain = line.replace(',', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    if !(2..=4).contains(&tokens.len()) || tokens.join(" ") != plain {
+        return false;
+    }
+    !tokens.iter().any(|t| {
+        let n = norm(t);
+        CONTEXT_REJECTS.contains(&n) || NON_NAME_NORM.contains(&n)
+    })
+}
+
 fn next_line(text: &str, line_end: usize) -> (String, usize) {
     let mut pos = line_end;
     for _ in 0..3 {

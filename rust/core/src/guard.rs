@@ -371,6 +371,9 @@ fn labeled(c: &mut Collector, t: &Text) {
             value = &value[..m.start()];
         }
         if is_match(&PLACEHOLDER_START_RE, value.trim_start()) {
+            if LABEL_CATS.iter().any(|(re, cat)| *cat == "NAME" && is_match(re, &label)) {
+                name_below(c, t, vm.start(), &label); // «Nombre: [X]» + «Rojas, Diego»
+            }
             let address = LABEL_CATS.iter().any(|(re, cat)| *cat == "ADDRESS" && is_match(re, &label));
             if address {
                 // «[DIRECCION_1]    Interior=403»: el resto de la misma línea (revisión de Codex 8bb6657)
@@ -554,6 +557,51 @@ static SAME_LINE_WORDS_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SAME_LINE_END_RE: LazyLock<Regex> =
     LazyLock::new(|| rx(r"^(?:[ \t]*$|[ \t]*[|;,·]|[ \t]+[-–][ \t]|[ \t]{2}|\t)"));
+
+// Una línea que es entera un nombre («Rojas, Diego»), como Python `_NAME_LINE_RE`.
+static NAME_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(&format!(
+        r"^[ \t]*(?P<n>[{UP}][{LO}'’\-]+(?:,?[ \t]+(?:(?:de|del|la|los|las|y)[ \t]+){{0,2}}[{UP}][{LO}'’\-]+){{1,3}})[ \t.]*$"
+    ))
+});
+
+/// «Nombre: [PACIENTE_1]» y el resto del nombre en la línea de abajo (revisión de Codex aa02ac8).
+fn name_below(c: &mut Collector, t: &Text, pos: usize, label: &str) {
+    let Some(end) = t.s[pos..].find('\n').map(|i| pos + i) else { return };
+    let line_end = t.s[end + 1..].find('\n').map_or(t.s.len(), |i| end + 1 + i);
+    let line = &t.s[end + 1..line_end];
+    let Some(caps) = ok(NAME_LINE_RE.captures(line)) else { return };
+    let n = caps.name("n").expect("n");
+    if n.as_str().matches(',').count() > 1 {
+        return;
+    }
+    let words: Vec<String> = find_all(&WORD_RE, n.as_str()).map(|w| plain(w.as_str())).collect();
+    if words.iter().any(|w| !CONT_PARTICLES.contains(&w.as_str()) && (COMMON.contains(w) || CLINICAL.contains(w))) {
+        return;
+    }
+    c.add("NAME", &format!("label:{}", plain(label)), REVIEW, t.ch(end + 1 + n.start()), t.ch(end + 1 + n.end()));
+}
+
+// Tras un marcador de dirección, el resto de la calle con su número: «[DIRECCION_1] de Julio 4532»
+// (revisión de Codex aa02ac8), como Python `_ADDRESS_TAIL_RE`. Nunca una dosis.
+static ADDRESS_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(&format!(
+        concat!(
+            r"\[(?:DIRECCI[OÓ]N|ADDRESS)(?:_\d+)?\][ \t]+(?P<tail>(?:de|del)[ \t]+(?:(?i:enero|febrero|marzo|abril|mayo",
+            r"|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)|[{up}][{up}{lo}]+)",
+            r"(?:[ \t]+[{up}][{up}{lo}]+){{0,2}}[ \t]+\d{{1,5}}(?![\d.,]|[ \t]*(?i:mg|ml|g|u|ui|kg|l|%|mmhg|lpm)(?![{up}{lo}])))"
+        ),
+        up = UP,
+        lo = LO
+    ))
+});
+
+fn address_tail(c: &mut Collector, t: &Text) {
+    for caps in captures_all(&ADDRESS_TAIL_RE, t.s) {
+        let m = caps.name("tail").expect("tail");
+        c.add("ADDRESS", "address_tail", CRITICAL, t.ch(m.start()), t.ch(m.end()));
+    }
+}
 
 fn match_at(re: &Regex, s: &str, pos: usize) -> Option<usize> {
     ok(re.find_from_pos(s, pos)).filter(|m| m.start() == pos).map(|m| m.end())
@@ -1362,6 +1410,7 @@ fn scan_visible(text: &str, source: Option<&str>, r#where: &str, whitelist: &[St
         let t = Text::new(text);
         let mut c = Collector::new(&t);
         labeled(&mut c, &t);
+        address_tail(&mut c, &t);
         emails(&mut c, &t);
         context_names(&mut c, &t);
         context_ocr(&mut c, &t);

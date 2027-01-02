@@ -188,6 +188,8 @@ def _labeled(c: _Collector, text: str) -> None:
         # se recorta en el siguiente campo ("Nombre: X   RUT: Y", "Paciente: X · RUT: Y")
         value = re.split(r"[ \t]{3,}|\t|[ \t]+[·•;*:|][ \t]+|[ \t]+-[ \t]+(?=[\w ]{1,30}:)|\*\*", value)[0]
         if PLACEHOLDER_RE.match(value.lstrip()):
+            if any(rx.match(label) for rx, cat in _LABEL_CATS if cat == "NAME"):
+                _name_below(c, text, m.start("value"), label)  # «Nombre: [X]» + «Rojas, Diego»
             if any(rx.match(label) for rx, cat in _LABEL_CATS if cat == "ADDRESS"):
                 # «[DIRECCION_1]    Interior=403»: el resto de la misma línea (revisión de Codex 8bb6657)
                 _address_same_line(c, text, m.start("value"), label)
@@ -321,6 +323,39 @@ _SAME_LINE_UNIT_RE = re.compile(
     r"|(?:c\.?[ \t]?p\.?|c[oó]d(?:igo)?\.?[ \t]+postal|zip)(?![^\W\d_])[ \t]*[=:#]?[ \t]*\d{3,8}(?!\d)",
     re.IGNORECASE)
 _SAME_LINE_WORDS_RE = re.compile(rf"[{_UP}][{_L}]+(?:[ \t]+(?:de|del|la|las|los|el|y|[{_UP}][{_L}]+)){{0,3}}")
+
+
+# Una línea que es entera un nombre («Rojas, Diego», «Pérez Soto»): propia del verificador.
+_NAME_LINE_RE = re.compile(rf"(?m)^[ \t]*(?P<n>[{_UP}][{_LO}'’\-]+(?:,?[ \t]+(?:(?:de|del|la|los|las|y)[ \t]+){{0,2}}"
+                           rf"[{_UP}][{_LO}'’\-]+){{1,3}})[ \t.]*$")
+
+
+def _name_below(c: _Collector, text: str, pos: int, label: str) -> None:
+    """«Nombre: [PACIENTE_1]» y el resto del nombre en la línea de abajo (revisión de Codex aa02ac8)."""
+    end = text.find("\n", pos)
+    if end < 0:
+        return
+    line_end = text.find("\n", end + 1)
+    line_end = len(text) if line_end < 0 else line_end
+    m = _NAME_LINE_RE.match(text, end + 1, line_end)
+    if not m or m.group("n").count(",") > 1:
+        return
+    words = [_plain(w) for w in _WORD_RE.findall(m.group("n"))]
+    if any(w in _COMMON or w in _CLINICAL for w in words if w not in _CONT_PARTICLES):
+        return
+    c.add("NAME", f"label:{_plain(label)}", REVIEW, m.start("n"), m.end("n"))
+
+
+# Tras un marcador de dirección, el resto de la calle con su número: «[DIRECCION_1] de Julio 4532»
+# (revisión de Codex aa02ac8). Nunca una dosis («[DIRECCION_1] 5U de insulina»).
+_ADDRESS_TAIL_RE = re.compile(
+    rf"\[(?:DIRECCI[OÓ]N|ADDRESS)(?:_\d+)?\][ \t]+(?P<tail>(?:de|del)[ \t]+(?:(?i:{_MONTHS})|[{_UP}][{_L}]+)"
+    rf"(?:[ \t]+[{_UP}][{_L}]+){{0,2}}[ \t]+\d{{1,5}}(?![\d.,]|[ \t]*(?i:mg|ml|g|u|ui|kg|l|%|mmhg|lpm)(?![{_L}])))")
+
+
+def _address_tail(c: _Collector, text: str) -> None:
+    for m in _ADDRESS_TAIL_RE.finditer(text):
+        c.add("ADDRESS", "address_tail", CRITICAL, m.start("tail"), m.end("tail"))
 
 
 def _address_same_line(c: _Collector, text: str, pos: int, label: str) -> None:
@@ -905,6 +940,7 @@ def _scan(text: str, source: str | None, where: str, whitelist: list[str] | None
         spans = _exception_spans(text, [w for w in (whitelist or []) if len(w.strip()) >= 3])
         c = _Collector(text)
         _labeled(c, text)
+        _address_tail(c, text)
         _emails(c, text)
         _context_names(c, text)
         _context_ocr(c, text)

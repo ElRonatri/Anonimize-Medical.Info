@@ -423,6 +423,9 @@ def _cut_value(rest: str) -> str:
     stop = rules.VALUE_STOP_RE.search(rest)
     if stop:
         rest = rest[: stop.start()]
+    result = rules.VALUE_RESULT_RE.search(rest)
+    if result and result.start() > 0:
+        rest = rest[: result.start()]
     nxt = rules.NEXT_LABEL_RE.search(rest)
     if nxt and nxt.start() > 0:
         rest = rest[: nxt.start()]
@@ -499,6 +502,15 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
             _register_value(knowledge, rule, value)
             if rule.kind == "name":
                 name_spans.append((m.end(), span_end))
+                if span_end == line_end and line_end < length and len(parse_name(value)) <= 2:
+                    # «Nombre: Jara» + «Rojas, Diego»: el nombre sigue en la línea de abajo (revisión de
+                    # Codex aa02ac8, fuzz-00050). Sólo si esa línea entera es un nombre.
+                    next_end = text.find("\n", line_end + 1)
+                    next_end = length if next_end < 0 else next_end
+                    below = text[line_end + 1:next_end]
+                    if _name_continuation(below):
+                        _register_value(knowledge, rule, below.strip().rstrip("."))
+                        name_spans.append((line_end + 1, next_end))
             if rule.kind == "address" and span_end == line_end:
                 # el resto de la misma línea tras un hueco, «|», «;» o « - »: «Interior=403», «CP 7500000»,
                 # «Depto 12», la comuna (revisión de Codex 8bb6657)
@@ -527,6 +539,17 @@ def _extract_labeled(knowledge: Knowledge, text: str, opts: Options) -> list[tup
                 if _UNIT_LINE_RE.match(cont.strip()):
                     _register_value(knowledge, rule, cont)
     return name_spans
+
+
+def _name_continuation(line: str) -> bool:
+    """Una línea que es entera un nombre de 2 a 4 palabras («Rojas, Diego», «Pérez Soto»)."""
+    line = line.strip().rstrip(".")
+    if not line or ":" in line or line.count(",") > 1 or len(line) > 60:
+        return False
+    tokens = parse_name(line)
+    if not 2 <= len(tokens) <= 4 or " ".join(tokens) != " ".join(line.replace(",", " ").split()):
+        return False
+    return not any(norm(t) in _context_rejects() or norm(t) in _NON_NAME_NORM for t in tokens)
 
 
 def _next_line(text: str, line_end: int) -> tuple[str, int]:
