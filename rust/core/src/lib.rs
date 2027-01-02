@@ -3,6 +3,7 @@
 //! Posiciones: siempre en bytes UTF-8 (Python usa caracteres; el resultado es el mismo).
 //! Donde Python compara longitudes (`len`), aquí se cuentan caracteres.
 
+pub mod clinical;
 pub mod detector;
 pub mod document;
 pub mod export;
