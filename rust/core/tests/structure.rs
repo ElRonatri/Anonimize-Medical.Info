@@ -59,7 +59,13 @@ fn limits_and_pages_send_the_field_to_review() {
 #[test]
 fn a_result_on_the_first_line_closes_the_address() {
     // revisión de Codex 8bb6657 (como Python)
-    for line in ["Domicilio: Av. Los Aromos 2345 Na+=139", "Domicilio: Av. Los Aromos 2345 SpO₂=98%\nDepto 5"] {
+    // y con carga negativa (revisión de Codex aa02ac8)
+    for line in [
+        "Domicilio: Av. Los Aromos 2345 Na+=139",
+        "Domicilio: Av. Los Aromos 2345 SpO₂=98%\nDepto 5",
+        "Domicilio: Av. Los Aromos 2345 Cl-=103",
+        "Domicilio: Av. Los Aromos 2345 HCO3⁻=24",
+    ] {
         let (values, f) = address(line, &[0]);
         assert!(values == ["Av. Los Aromos 2345"] && !f.ambiguous, "{values:?}");
     }

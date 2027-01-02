@@ -54,7 +54,7 @@ _MEASURE_RE = re.compile(
     r"|meses|años?|°c|ºc)(?![^\W\d_])|(?<!\d)\d{1,3}[ \t]*/[ \t]*\d{1,3}(?!\d)|\d[.,]\d", re.IGNORECASE)
 # Comienzo de un resultado en la misma línea («Hb=13.2», «Na+: 139»): cierra el segmento. La fase 2
 # (reconocedores clínicos) lo reemplazará.
-_RESULT_START_RE = re.compile(r"(?<![\w°º⁺₀-₉])[A-Za-z][A-Za-z0-9°º⁺+₀-₉]{0,11}[ \t]*[=:][ \t]*[-+<>]?\d")
+_RESULT_START_RE = re.compile(r"(?<![\w°º⁺₀-₉])[A-Za-z][A-Za-z0-9°º⁺+₀-₉]{0,11}[\-−⁻]?[ \t]*[=:][ \t]*[-+<>]?\d")
 _WORD_RE = re.compile(r"[^\W\d_]+")
 _CAP_WORD_RE = re.compile(r"^[^\W\d_a-záéíóúñü]")
 _PARTICLES = frozenset({"de", "del", "la", "las", "los", "el", "y"})

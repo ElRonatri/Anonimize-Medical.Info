@@ -93,3 +93,11 @@ def test_lines_sections_and_records():
     assert kinds == ["heading", "label", "heading", "heading", "record", "record", "blank"]
     assert [s.kind for s in lay.sections] == ["personal", "clinical", "unknown"]
     assert [text[r.start:r.end].split("\n")[0] for r in lay.records] == ["Cama 1: Ana | HTA", "Cama 2: Luis | DM2"]
+
+
+@pytest.mark.parametrize("result", ["Cl-=103", "HCO3-=24", "Cl−=103", "HCO3⁻=24"])
+def test_a_result_with_a_negative_charge_closes_the_address(result):
+    """Revisión de Codex aa02ac8 (#35): «Cl-=103» quedaba dentro del domicilio."""
+    text = f"Domicilio: Av. Los Aromos 2345 {result}"
+    layout = structure.analyze(text, [0], lambda w: False)
+    assert [text[a:b] for f in layout.fields for a, b in f.segments] == ["Av. Los Aromos 2345"]

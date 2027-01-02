@@ -64,7 +64,7 @@ static MEASURE_RE: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static RESULT_START_RE: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?<![\w°º⁺₀-₉])[A-Za-z][A-Za-z0-9°º⁺+₀-₉]{0,11}[ \t]*[=:][ \t]*[-+<>]?\d"));
+    LazyLock::new(|| rx(r"(?<![\w°º⁺₀-₉])[A-Za-z][A-Za-z0-9°º⁺+₀-₉]{0,11}[\-−⁻]?[ \t]*[=:][ \t]*[-+<>]?\d"));
 static WORD_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"[^\W\d_]+"));
 static CAP_WORD_RE: LazyLock<Regex> = LazyLock::new(|| rx(r"^[^\W\d_a-záéíóúñü]"));
 const PARTICLES: &[&str] = &["de", "del", "la", "las", "los", "el", "y"];
