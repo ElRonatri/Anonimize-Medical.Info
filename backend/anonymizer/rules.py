@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -194,8 +195,8 @@ LABEL_RULES: tuple[LabelRule, ...] = (
 )
 
 _NUMBER_MARK = r"(?:\s*(?:n[°º]|no\.|nro\.?|núm\.?|num\.?|#))?"
-_SEP_REQUIRED = _NUMBER_MARK + r"\s*(?:[:：](?:\s*\|)?|\|)\s*"
-_SEP_OPTIONAL = _NUMBER_MARK + r"\s*(?:[:：#,](?:\s*\|)?|\||-\s|\s)\s*"  # "," : OCR de ":"
+_SEP_REQUIRED = _NUMBER_MARK + r"\s*(?:[:：=](?:\s*\|)?|\|)\s*"
+_SEP_OPTIONAL = _NUMBER_MARK + r"\s*(?:[:：=#,](?:\s*\|)?|\||-\s|\s)\s*"  # "," : OCR de ":"
 
 
 def _alternation(labels: Iterable[str]) -> str:
@@ -250,9 +251,9 @@ _ALL_LABELS = (PATIENT_LABELS + PROFESSIONAL_LABELS + PERSON_LABELS + RECORD_LAB
                + ID_LABELS_STRONG + ID_LABELS_WEAK + BIRTH_LABELS + PHONE_LABELS
                + ADDRESS_LABELS + EMAIL_LABELS + STOP_LABELS)
 
-# Corta el valor al comenzar otra etiqueta "Etiqueta:" en la misma línea.
+# Corta el valor al comenzar otra etiqueta "Etiqueta:" o "Etiqueta=" en la misma línea.
 NEXT_LABEL_RE = re.compile(
-    rf"(?<![\w])(?:{_alternation(_ALL_LABELS)})(?![\w]){_NUMBER_MARK}\s*[:：]", re.IGNORECASE)
+    rf"(?<![\w])(?:{_alternation(_ALL_LABELS)})(?![\w]){_NUMBER_MARK}\s*[:：=]", re.IGNORECASE)
 VALUE_STOP_RE = re.compile(r"\s{3,}|\t|\||;|\s+-\s+")
 # Resultado clínico pegado a un valor rotulado («Domicilio: Los Aromos 2345 Na+=139»): el valor termina antes.
 # Analito con carga o subíndice («Na+», «Cl-», «HCO3-», «SpO₂») o de una lista corta, seguido de «=» o «:» y número.
@@ -261,6 +262,32 @@ _RESULT_SYMBOL = (r"(?:na|k|cl|ca|mg|p|hb|hto|hct|pcr|ph|po2|pco2|hco3|spo2|sato
 VALUE_RESULT_RE = re.compile(
     r"(?<![\w])(?:[A-Za-z]{1,4}[0-9₀-₉]{0,2}(?:[+\-−⁺⁻]{1,2}|[0-9₀-₉](?<=[₀-₉]))|"
     rf"{_RESULT_SYMBOL}|T[°º])[ \t]*[=:][ \t]*[+\-−]?\d", re.IGNORECASE)
+# Un resultado clínico tras el valor («Hb= 13.2», «pH = 7.35», «Na+=139», «SpO₂=98%», «Tº=37,2»): es
+# otro campo, no parte del dato («Domicilio= Los Aromos 1234 Hb= 13.2»). Sólo nombres clínicos
+# conocidos: «Depto=503», «Interior=403» o «CP=7500000» siguen siendo parte del domicilio (revisión de
+# Codex 3421c1b). Misma lista en `rust/core/src/rules.rs`.
+EQUATION_RE = re.compile(r"(?<![\w°º⁺₀-₉])(?P<name>[A-Za-z][A-Za-z0-9°º⁺+₀-₉⁰-⁹]{0,11}[\-−⁻]?)[ \t]*=[ \t]*[-+<>]?\d")
+EQUATION_NAMES = frozenset("""
+hb hgb hto hct hcto gb gr leuc leucocitos plaq plaquetas vcm hcm chcm rdw pcr vhs na k cl ca mg p
+glu glic glicemia glucosa hgt bun urea crea creat creatinina ph pco2 po2 pao2 paco2 hco3 be eb
+lactato lact sat sato2 spo2 sao2 fio2 etco2 fc fr pa pas pad pam t temp tax peso talla imc inr tp
+ttpa tsh t3 t4 t4l ldl hdl tg col ct hba1c alb bt bd got gpt ast alt ggt fa ldh ck cpk trop tnt tni
+eva gcs glasgow diuresis
+""".split())
+
+
+def equation_name(name: str) -> str:
+    """«Tº» -> «t», «SpO₂» -> «spo2», «Na+» -> «na», «Cl-» / «HCO3⁻» -> «cl» / «hco3»."""
+    name = "".join(c for c in name if c not in "°º+⁺-−⁻")
+    return unicodedata.normalize("NFKD", name).lower()
+
+
+def clinical_equation_start(text: str) -> int | None:
+    for m in EQUATION_RE.finditer(text):
+        if equation_name(m.group("name")) in EQUATION_NAMES:
+            return m.start()
+    return None
+
 
 # --------------------------------------------------------------------------- patrones
 

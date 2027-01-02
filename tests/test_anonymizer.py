@@ -209,3 +209,73 @@ def test_only_custom_respects_restored_values():
         "custom_terms": ["Juan", "Juanita"], "only_custom": True, "exclude": ["Juanita"],
         "output_format": "text"})["text"]
     assert "Juanita" in out and "Juan visitó" not in out
+
+
+def test_equals_separator_for_labels_preserves_clinical_equations():
+    text = (
+        "Nombre= Paula Catalina González\n"
+        "RUT= 13.775.513-0\n"
+        "Fecha de nacimiento= 21/08/1985\n"
+        "Paciente = Luis Soto Edad = 45 años\n"
+        "Teléfono= +56 9 7123 4567\n"
+        "Dirección= Av. Los Leones 1234\n"
+        "pH = 7.35 · PaCO2 = 40 · Hb = 13.2 · Na= 139 · K= 4.1\n"
+    )
+    out = anonymize_document(load_text(text), {"output_format": "text", "region": "CL"})["text"]
+    for leaked in ("Paula", "Catalina", "González", "13.775.513-0", "21/08/1985",
+                   "Luis", "Soto", "7123 4567", "Los Leones 1234"):
+        assert leaked not in out, f"Fugó {leaked!r} en:\n{out}"
+    for clinical in ("45 años", "pH = 7.35", "PaCO2 = 40", "Hb = 13.2", "Na= 139", "K= 4.1"):
+        assert clinical in out, f"Se perdió valor clínico {clinical!r} en:\n{out}"
+
+
+
+@pytest.mark.parametrize("line,leaks,clinical", [
+    ("Domicilio= Los Aromos 1234 Hb= 13.2", ["Aromos", "1234"], "Hb= 13.2"),
+    ("Nombre= Paula Soto pH = 7.35", ["Paula", "Soto"], "pH = 7.35"),
+    ("RUT= 13.775.513-0 K= 4.1", ["13.775.513-0"], "K= 4.1"),
+    ("Teléfono= +56 9 7123 4567 Na=139", ["7123 4567"], "Na=139"),
+    ("Dirección: Los Leones 1234 PaCO2=40", ["Leones"], "PaCO2=40"),
+    ("Domicilio= Los Aromos 1234 T°=37,2", ["Aromos", "1234"], "T°=37,2"),
+    ("Domicilio= Los Aromos 1234 SatO2=98%", ["Aromos", "1234"], "SatO2=98%"),
+    ("Domicilio: Los Aromos 1234 Na+=139", ["Aromos", "1234"], "Na+=139"),
+    ("Domicilio: Los Aromos 1234 K+=4,1", ["Aromos", "1234"], "K+=4,1"),
+    ("Domicilio: Los Aromos 1234 SpO₂=98%", ["Aromos", "1234"], "SpO₂=98%"),
+    ("Domicilio: Los Aromos 1234 Tº=37,2", ["Aromos", "1234"], "Tº=37,2"),
+])
+def test_an_equation_after_a_sensitive_field_is_kept(line, leaks, clinical):
+    out = anonymize_document(load_text(line), {"output_format": "text", "region": "CL"})["text"]
+    for leak in leaks:
+        assert leak not in out, out
+    assert clinical in out, out
+
+
+@pytest.mark.parametrize("line", ["Domicilio: Los Aromos 1234 Depto=503, Providencia",
+                                  "Domicilio: Los Aromos 1234 Block=2, Providencia",
+                                  "Domicilio: Los Aromos 1234 Piso=5, Providencia",
+                                  "Domicilio: Los Aromos 1234 Depto.=503, Providencia",
+                                  "Domicilio: Los Aromos 1234 Interior=403, Providencia",
+                                  "Domicilio: Los Aromos 1234 CP=7500000, Providencia",
+                                  # revisión de Codex 8bb6657: otro campo del domicilio con «=»
+                                  "Domicilio: Los Aromos 1234 Código postal=7500000",
+                                  "Domicilio: Los Aromos 1234 Unidad=905"])
+def test_an_address_part_with_equals_is_not_a_lab_result(line):
+    out = anonymize_document(load_text(line), {"output_format": "text", "region": "CL"})["text"]
+    for leak in ("Aromos", "503", "=2", "=5", "403", "7500000", "Providencia", "905"):
+        assert leak not in out, out
+
+
+@pytest.mark.parametrize("line", ["Código postal: 7500000", "Código postal=7500000", "Zip code: 94110"])
+def test_a_postal_code_alone_is_hidden_with_its_label(line):
+    # revisión de Codex 8bb6657: un valor de domicilio sin letras no se registraba y quedaba visible
+    out = anonymize_document(load_text(line + "\nPA 120/80 mmHg\nHb=13.2"), {"output_format": "text", "region": "CL"})
+    assert line.split()[-1].lstrip(":=") not in out["text"], out["text"]
+    assert "PA 120/80 mmHg" in out["text"] and "Hb=13.2" in out["text"]
+
+
+@pytest.mark.parametrize("result", ["Cl-=103", "HCO3-=24", "Cl−=103", "HCO3⁻=24", "Na+=139"])
+def test_a_result_with_a_charge_after_the_address_is_kept(result):
+    """Revisión de Codex aa02ac8 (#27 rules.py:262): el cloruro y el bicarbonato se perdían."""
+    out = anonymize_document(load_text(f"Domicilio: Los Aromos 2345 {result}\nPA 120/80", "x.txt"),
+                             {"region": "CL", "output_format": "text"})["text"]
+    assert result in out and "Aromos" not in out and "2345" not in out, out

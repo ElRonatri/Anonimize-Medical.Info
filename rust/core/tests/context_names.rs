@@ -139,3 +139,66 @@ fn split_addresses_are_hidden_and_clinical_lines_are_kept() {
         assert!(o.contains(kept) && !o.contains("[DIRECCION"), "{line} -> {o}");
     }
 }
+
+#[test]
+fn an_equation_after_a_sensitive_field_is_kept() {
+    // revisión de Codex 639e77f (como test_an_equation_after_a_sensitive_field_is_kept de Python)
+    for (line, leaks, clinical) in [
+        ("Domicilio= Los Aromos 1234 Hb= 13.2", &["Aromos", "1234"][..], "Hb= 13.2"),
+        ("Nombre= Paula Soto pH = 7.35", &["Paula", "Soto"][..], "pH = 7.35"),
+        ("RUT= 13.775.513-0 K= 4.1", &["13.775.513-0"][..], "K= 4.1"),
+        ("Teléfono= +56 9 7123 4567 Na=139", &["7123 4567"][..], "Na=139"),
+        ("Dirección: Los Leones 1234 PaCO2=40", &["Leones"][..], "PaCO2=40"),
+        ("Domicilio= Los Aromos 1234 T°=37,2", &["Aromos", "1234"][..], "T°=37,2"),
+        ("Domicilio= Los Aromos 1234 SatO2=98%", &["Aromos", "1234"][..], "SatO2=98%"),
+        ("Domicilio: Los Aromos 1234 Na+=139", &["Aromos", "1234"][..], "Na+=139"),
+        ("Domicilio: Los Aromos 1234 K+=4,1", &["Aromos", "1234"][..], "K+=4,1"),
+        ("Domicilio: Los Aromos 1234 SpO₂=98%", &["Aromos", "1234"][..], "SpO₂=98%"),
+        ("Domicilio: Los Aromos 1234 Tº=37,2", &["Aromos", "1234"][..], "Tº=37,2"),
+    ] {
+        let o = out(line);
+        for leak in leaks {
+            assert!(!o.contains(leak), "{o:?}");
+        }
+        assert!(o.contains(clinical), "{o:?}");
+    }
+}
+
+#[test]
+fn an_address_part_with_equals_is_not_a_lab_result() {
+    // revisión de Codex 4d258f6 (como Python)
+    for line in [
+        "Domicilio: Los Aromos 1234 Depto=503, Providencia",
+        "Domicilio: Los Aromos 1234 Block=2, Providencia",
+        "Domicilio: Los Aromos 1234 Piso=5, Providencia",
+        "Domicilio: Los Aromos 1234 Depto.=503, Providencia",
+        "Domicilio: Los Aromos 1234 Interior=403, Providencia",
+        "Domicilio: Los Aromos 1234 CP=7500000, Providencia",
+        // revisión de Codex 8bb6657: otro campo del domicilio con «=»
+        "Domicilio: Los Aromos 1234 Código postal=7500000",
+        "Domicilio: Los Aromos 1234 Unidad=905",
+    ] {
+        let o = out(line);
+        for leak in ["Aromos", "503", "=2", "=5", "403", "7500000", "Providencia", "905"] {
+            assert!(!o.contains(leak), "{o:?}");
+        }
+    }
+}
+
+#[test]
+fn a_postal_code_alone_is_hidden_with_its_label() {
+    // revisión de Codex 8bb6657 (como Python)
+    for (line, code) in [("Código postal: 7500000", "7500000"), ("Código postal=7500000", "7500000"), ("Zip code: 94110", "94110")] {
+        let o = out(&format!("{line}\nPA 120/80 mmHg\nHb=13.2"));
+        assert!(!o.contains(code) && o.contains("PA 120/80 mmHg") && o.contains("Hb=13.2"), "{o:?}");
+    }
+}
+
+#[test]
+fn a_result_with_a_charge_after_the_address_is_kept() {
+    // Revisión de Codex aa02ac8 (#27): «Cl-=103» y «HCO3-=24» se perdían dentro del domicilio.
+    for result in ["Cl-=103", "HCO3-=24", "Cl−=103", "HCO3⁻=24", "Na+=139"] {
+        let o = out(&format!("Domicilio: Los Aromos 2345 {result}\nPA 120/80"));
+        assert!(o.contains(result) && !o.contains("Aromos") && !o.contains("2345"), "{o}");
+    }
+}
