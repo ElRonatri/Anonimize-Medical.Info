@@ -458,6 +458,42 @@ fn capitalized(name: &str) -> String {
 }
 
 /// Nombre tras un contexto de persona, con o sin mayúsculas; "" si no hay (`_context_person_name`).
+// Terminaciones de adjetivos clínicos habituales: tras la coma no son nombre de pila (como Python).
+static CLINICAL_ADJ_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:ic[oa]|ad[oa]|id[oa]|ente|il|os[oa]|iv[oa]|dor[a]?|ant[e])s?$").unwrap());
+static COMMA_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^([^\W\d_]{2,})(?:[ \t]+([^\W\d_]{2,}))?[ \t]*(?=$|\n|[|;\t]|[ \t]{2,})").unwrap()
+});
+
+/// «díaz quispe, paula»: apellidos rotulados en minúscula, coma y nombre de pila (como Python
+/// `_comma_given_names`). Devuelve (texto tal cual, nombre de pila).
+fn comma_given_names(value: &str, loose: &str) -> Option<(String, String)> {
+    let words: Vec<&str> = loose.split_whitespace().collect();
+    if words.len() > 3 {
+        return None;
+    }
+    let escaped: Vec<String> = words.iter().map(|w| fancy_regex::escape(w).into_owned()).collect();
+    let head = Regex::new(&format!(r"{}[ \t]*,[ \t]*", escaped.join(r"[ \t]+"))).ok()?;
+    let m = head.find(value).ok()??;
+    let caps = COMMA_TAIL_RE.captures(&value[m.end()..]).ok()??;
+    let given: Vec<&str> = (1..=2).filter_map(|i| caps.get(i).map(|g| g.as_str())).collect();
+    for w in &given {
+        let key = norm(w);
+        if CONTEXT_REJECTS.contains(&key)
+            || is_context_particle(w)
+            || PERSON_CONTEXT_STOP.contains(key.as_str())
+            || PERSON_CONTEXT_LEAD.contains(key.as_str())
+            || rules::NON_NAME_WORDS.contains(&w.to_lowercase().as_str())
+            || rules::NON_NAME_WORDS.contains(&key.as_str())
+            || CLINICAL_ADJ_RE.is_match(&key).unwrap_or(false)
+        {
+            return None;
+        }
+    }
+    let end = m.end() + caps.get(0)?.end();
+    Some((value[m.start()..end].trim_end().to_string(), given.join(" ")))
+}
+
 fn context_person_name(rest: &str) -> String {
     let words: Vec<&str> = rest.split_whitespace().take(12).collect();
     let mut i = 0;
@@ -705,8 +741,13 @@ fn register_value(knowledge: &mut Knowledge, rule: &LabelRule, value: &str) {
                 knowledge.add_name(rule.category, &fixed);
             } else if parse_name(value).len() < 2 && !context_person_name(value).is_empty() {
                 // en minúscula o con un parentesco delante («Contacto: hermano jürgen müller»)
-                let loose = context_person_name(value);
+                let mut loose = context_person_name(value);
                 knowledge.add_value(rule.category, &loose, None);
+                if let Some((raw, given)) = comma_given_names(value, &loose) {
+                    // «paciente: díaz quispe, paula»: el nombre de pila tras la coma (como Python)
+                    knowledge.add_value(rule.category, &raw, None);
+                    loose = format!("{loose} {given}");
+                }
                 knowledge.add_name(rule.category, &capitalized(&loose));
             } else {
                 knowledge.add_name(rule.category, value);

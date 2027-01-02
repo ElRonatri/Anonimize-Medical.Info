@@ -517,6 +517,10 @@ def _register_value(knowledge: Knowledge, rule: rules.LabelRule, value: str) -> 
             # en minúscula o con un parentesco delante ("Contacto: hermano jürgen müller"): igual
             # que tras un contexto de persona
             knowledge.add_value(rule.category, loose)
+            if given := _comma_given_names(value, loose):
+                # «paciente: díaz quispe, paula»: el nombre de pila tras la coma (fuzz, minúsculas)
+                knowledge.add_value(rule.category, given[0])
+                loose = f"{loose} {given[1]}"
             value = _capitalized(loose)
         knowledge.add_name(rule.category, value)
     elif kind == "date":
@@ -619,6 +623,38 @@ def _context_rejects() -> frozenset[str]:
 
 def _capitalized(name: str) -> str:
     return " ".join(t if norm(t) in _CONTEXT_PARTICLES else t[:1].upper() + t[1:] for t in name.split())
+
+
+# Terminaciones de adjetivos clínicos habituales («diabetico», «consciente», «orientada», «afebril»):
+# tras la coma no se toman como nombre de pila, para no ocultar el estado del paciente.
+_CLINICAL_ADJ_RE = re.compile(r"(?:ic[oa]|ad[oa]|id[oa]|ente|il|os[oa]|iv[oa]|dor[a]?|ant[e])s?$")
+
+
+def _comma_given_names(value: str, loose: str) -> tuple[str, str] | None:
+    """«díaz quispe, paula»: apellidos de un nombre rotulado, coma y nombre de pila, en minúscula.
+
+    Devuelve (texto tal cual desde los apellidos hasta el nombre de pila, nombre de pila) o None. Como
+    en `parse_name`, hasta tres palabras antes de la coma; después, una o dos palabras que terminan el
+    campo (fin de línea o separador) y no son términos clínicos ni palabras comunes.
+    """
+    words = loose.split()
+    if len(words) > 3:
+        return None
+    m = re.search(r"[ \t]+".join(map(re.escape, words)) + r"[ \t]*,[ \t]*", value)
+    if not m:
+        return None
+    tail = re.match(r"([^\W\d_]{2,})(?:[ \t]+([^\W\d_]{2,}))?[ \t]*(?=$|\n|[|;\t]|[ \t]{2,})", value[m.end():])
+    if not tail:
+        return None
+    rejects = _context_rejects()
+    given = [w for w in tail.groups() if w]
+    for w in given:
+        key = norm(w)
+        if (key in rejects or key in _CONTEXT_PARTICLES or key in rules.PERSON_CONTEXT_STOP
+                or key in rules.PERSON_CONTEXT_LEAD or w.lower() in rules.NON_NAME_WORDS
+                or key in rules.NON_NAME_WORDS or _CLINICAL_ADJ_RE.search(key)):
+            return None
+    return value[m.start():m.end() + tail.end()].rstrip(), " ".join(given)
 
 
 def _context_person_name(rest: str) -> str:
