@@ -262,7 +262,7 @@ def alive(pid):
     try:
         with open(f"/proc/{pid}/status") as f:
             return "\nState:\tZ" not in f.read()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # el proceso terminó entre abrir y leer
         return False
 
 if __name__ == "__main__":
