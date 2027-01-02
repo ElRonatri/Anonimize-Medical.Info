@@ -112,7 +112,9 @@ _LABELS = [
 ]
 _LABEL_RE = re.compile(
     # «**Domicilio:** …», «**Domicilio**: …»: la negrita de Markdown no esconde el valor
-    r"(?im)(?:^|(?<=[\s|*]))(?P<label>" + "|".join(f"(?:{p})" for p, _ in _LABELS) + r")(?:\*\*|__)?[ \t]*[:=#]"
+    # «paciente - valentina vasquez»: el guion con espacios también separa (fuzz con #27 integrado)
+    r"(?im)(?:^|(?<=[\s|*]))(?P<label>" + "|".join(f"(?:{p})" for p, _ in _LABELS)
+    + r")(?:\*\*|__)?(?:[ \t]*[:=#]|[ \t]+[-–](?=[ \t]))"
     r"(?:\*\*|__)?[ \t]*"
     r"(?P<value>[^\n|]{1,120})")
 # Campo siguiente en la misma línea: una etiqueta conocida («Fecha de nacimiento:») o la palabra justo
@@ -183,6 +185,9 @@ class _Collector:
 
 def _labeled(c: _Collector, text: str) -> None:
     for m in _LABEL_RE.finditer(text):
+        if text[m.end("label"):m.start("value")].strip(" \t*_") in ("-", "–") \
+                and text[text.rfind("\n", 0, m.start()) + 1:m.start()].strip(" \t*#>-•"):
+            continue  # con guion, sólo una etiqueta al comienzo de la línea («epicrisis paciente - …» no)
         label = " ".join(m.group("label").split())
         value = m.group("value")
         # se recorta en el siguiente campo ("Nombre: X   RUT: Y", "Paciente: X · RUT: Y")

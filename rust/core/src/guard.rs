@@ -147,7 +147,8 @@ const LABELS: &[(&str, &str)] = &[
 static LABEL_RE: LazyLock<Regex> = LazyLock::new(|| {
     let alts: Vec<String> = LABELS.iter().map(|(p, _)| format!("(?:{p})")).collect();
     rx(&format!(
-        r"(?im)(?:^|(?<=[\s|*]))(?P<label>{})(?:\*\*|__)?[ \t]*[:=#](?:\*\*|__)?[ \t]*(?P<value>[^\n|]{{1,120}})",
+        // «paciente - valentina vasquez»: el guion con espacios también separa (como Python)
+        r"(?im)(?:^|(?<=[\s|*]))(?P<label>{})(?:\*\*|__)?(?:[ \t]*[:=#]|[ \t]+[-–](?=[ \t]))(?:\*\*|__)?[ \t]*(?P<value>[^\n|]{{1,120}})",
         alts.join("|")
     ))
 });
@@ -365,6 +366,13 @@ fn labeled(c: &mut Collector, t: &Text) {
         let (Some(lm), Some(vm)) = (caps.name("label"), caps.name("value")) else {
             continue;
         };
+        let sep = t.s[lm.end()..vm.start()].trim_matches(|c| matches!(c, ' ' | '\t' | '*' | '_'));
+        let line_start = t.s[..caps.get(0).unwrap().start()].rfind('\n').map_or(0, |i| i + 1);
+        let before = t.s[line_start..caps.get(0).unwrap().start()]
+            .trim_matches(|c| matches!(c, ' ' | '\t' | '*' | '#' | '>' | '-' | '•'));
+        if matches!(sep, "-" | "–") && !before.is_empty() {
+            continue; // con guion, sólo una etiqueta al comienzo de la línea (como Python)
+        }
         let label = lm.as_str().split_whitespace().collect::<Vec<_>>().join(" ");
         let mut value = vm.as_str();
         if let Some(m) = ok(VALUE_SPLIT_RE.find(value)) {
