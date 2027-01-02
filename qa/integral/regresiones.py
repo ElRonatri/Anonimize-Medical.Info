@@ -20,6 +20,10 @@ CASES = [
 ]
 
 
+for variant in ("Rojas Diego", "Rojas, diego", "rojas, diego", "Rojas / Diego", "Rojas,\nDiego"):
+    CASES.append(("continuacion", f"Nombre: Jara\n{variant}\nPA 120/80", ("Rojas", "Diego"), "PA 120/80"))
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         os.environ[appdata.ENV_DATA_DIR] = tmp
